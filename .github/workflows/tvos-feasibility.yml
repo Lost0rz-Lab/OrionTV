@@ -101,6 +101,7 @@ jobs:
           cd ios
           pod install 2>&1 | tee ../evidence/pods.log
       - name: Resolve scheme and compile tvOS simulator Release
+        id: sim_build
         run: |
           set -euo pipefail
           workspaces=(ios/*.xcworkspace)
@@ -117,6 +118,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -x AppleTVSimulator
           echo "TVOS_SIMULATOR_RELEASE_BUILD=PASS" | tee evidence/simulator-receipt.txt
       - name: Boot and launch standalone simulator app
+        id: sim_launch
         run: |
           set -euo pipefail
           xcrun simctl list devices available -j > evidence/devices.json
@@ -129,11 +131,33 @@ jobs:
           bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
           xcrun simctl install "$udid" "$app"
           xcrun simctl launch "$udid" "$bundle" | tee evidence/launch.txt
+          pid="$(awk -v bundle="$bundle:" '$1 == bundle && $2 ~ /^[0-9]+$/ {print $2}' evidence/launch.txt)"
+          [[ "$pid" =~ ^[1-9][0-9]*$ ]]
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          printf '%s\n' "$pid" > evidence/launch-pid.txt
           sleep 15
-          xcrun simctl spawn "$udid" launchctl list | tee evidence/processes.txt | grep -F "$bundle"
           xcrun simctl io "$udid" screenshot evidence/launch.png
+          # simctl launch returns a host PID. A launchd label need not contain the bundle ID.
+          ps -ww -p "$pid" -o stat= -o comm= | tee evidence/processes.txt
+          read -r state process < evidence/processes.txt
+          [[ "$state" != Z* && "${process##*/}" == "$executable" ]]
           echo "TVOS_SIMULATOR_PROCESS_ALIVE=PASS" | tee evidence/launch-receipt.txt
+      - name: Collect simulator app diagnostics
+        if: ${{ !cancelled() && steps.sim_launch.outcome != 'skipped' }}
+        run: |
+          set -u
+          if [ -s evidence/ci-simulator-udid.txt ]; then
+            udid="$(cat evidence/ci-simulator-udid.txt)"
+            app="$RUNNER_TEMP/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
+            executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+            xcrun simctl spawn "$udid" log show --last 3m --style compact --predicate "process == \"$executable\"" > evidence/simulator-app.log 2>&1 || true
+            if [ ! -s evidence/launch.png ]; then
+              xcrun simctl io "$udid" screenshot evidence/launch.png || true
+            fi
+          fi
       - name: Build unsigned physical-device Release
+        id: device_build
+        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' }}
         run: |
           set -euo pipefail
           workspaces=(ios/*.xcworkspace)
@@ -169,6 +193,7 @@ jobs:
           path: evidence/
           retention-days: 7
       - name: Upload unsigned device artifact
+        if: ${{ !cancelled() && steps.device_build.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: OrionTV-tvos-unsigned
