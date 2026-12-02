@@ -3,8 +3,6 @@ name: tvOS feasibility
 on:
   push:
     branches: [ci/tvos-feasibility]
-  pull_request:
-    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -28,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -57,7 +55,31 @@ jobs:
           test -f ios/Podfile
           grep -nE 'tvos|appletv|platform' ios/Podfile || true
           grep -nE 'SDKROOT|TVOS_DEPLOYMENT_TARGET|SUPPORTED_PLATFORMS' ios/*.xcodeproj/project.pbxproj | tee evidence/target.txt
+      - name: Fetch exact locked Hermes debug and release archives
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('react-native/package.json').version")"
+          test "$version" = '0.74.2-0'
+          grep -q HERMES_ARTIFACT_FROM_MAVEN_LOCAL node_modules/react-native/sdks/hermes-engine/hermes-utils.rb
+          relative="io/github/react-native-tvos/react-native-artifacts/$version"
+          local_dir="/tmp/maven-local/$relative"
+          mkdir -p "$local_dir"
+          for config in debug release; do
+            name="react-native-artifacts-$version-hermes-ios-$config.tar.gz"
+            url="https://repo.maven.apache.org/maven2/$relative/$name"
+            curl --fail --silent --show-error --location --connect-timeout 15 --max-time 180 --retry 2 --retry-max-time 400 --speed-time 30 --speed-limit 10240 "$url" -o "$local_dir/$name.part"
+            curl --fail --silent --show-error --location --connect-timeout 15 --max-time 30 --retry 2 "$url.sha1" -o "$local_dir/$name.sha1"
+            expected="$(awk '{print $1}' "$local_dir/$name.sha1")"
+            [[ "$expected" =~ ^[[:xdigit:]]{40}$ ]]
+            actual="$(shasum -a 1 "$local_dir/$name.part" | awk '{print $1}')"
+            test "$actual" = "$expected"
+            tar -tzf "$local_dir/$name.part" > /dev/null
+            mv "$local_dir/$name.part" "$local_dir/$name"
+            shasum -a 256 "$local_dir/$name" | tee -a evidence/hermes-sha256.txt
+          done
       - name: CocoaPods
+        env:
+          HERMES_ARTIFACT_FROM_MAVEN_LOCAL: '1'
         run: |
           set -euo pipefail
           cd ios
