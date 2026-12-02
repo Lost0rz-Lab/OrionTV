@@ -110,7 +110,7 @@ jobs:
           xcodebuild -list -json -workspace "$workspace" > evidence/schemes.json
           scheme="$(python3 -c 'import json; d=json.load(open("evidence/schemes.json")); print(next(s for s in d["workspace"]["schemes"] if s.lower()=="oriontv"))')"
           printf '%s\n' "$scheme" > evidence/scheme.txt
-          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk appletvsimulator -destination 'generic/platform=tvOS Simulator' -derivedDataPath "$RUNNER_TEMP/orion-sim" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/simulator-build.log
+          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk appletvsimulator -destination 'generic/platform=tvOS Simulator' -derivedDataPath "$RUNNER_TEMP/orion-sim" TVOS_DEPLOYMENT_TARGET=15.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/simulator-build.log
           app="$RUNNER_TEMP/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
           test -d "$app"
           test -s "$app/main.jsbundle"
@@ -138,7 +138,7 @@ jobs:
           set -euo pipefail
           workspaces=(ios/*.xcworkspace)
           scheme="$(cat evidence/scheme.txt)"
-          xcodebuild -workspace "${workspaces[0]}" -scheme "$scheme" -configuration Release -sdk appletvos -destination 'generic/platform=tvOS' -derivedDataPath "$RUNNER_TEMP/orion-device" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/device-build.log
+          xcodebuild -workspace "${workspaces[0]}" -scheme "$scheme" -configuration Release -sdk appletvos -destination 'generic/platform=tvOS' -derivedDataPath "$RUNNER_TEMP/orion-device" TVOS_DEPLOYMENT_TARGET=15.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/device-build.log
           app="$RUNNER_TEMP/orion-device/Build/Products/Release-appletvos/OrionTV.app"
           test -d "$app"
           test -s "$app/main.jsbundle"
