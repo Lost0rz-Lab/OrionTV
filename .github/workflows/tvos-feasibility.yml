@@ -1,0 +1,128 @@
+name: tvOS feasibility
+
+on:
+  push:
+    branches: [ci/tvos-feasibility]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tvos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tvos:
+    if: github.repository == 'Lost0rz-Lab/OrionTV'
+    runs-on: macos-15
+    timeout-minutes: 55
+    env:
+      EXPO_TV: '1'
+      EXPO_USE_METRO_WORKSPACE_ROOT: '1'
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Toolchain and SDK inventory
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          {
+            git rev-parse HEAD
+            sw_vers
+            xcodebuild -version
+            xcodebuild -showsdks
+            xcrun simctl list runtimes
+            node --version
+            yarn --version
+            pod --version
+          } | tee evidence/toolchain.txt
+          xcrun --sdk appletvsimulator --show-sdk-path
+          xcrun --sdk appletvos --show-sdk-path
+      - name: Install locked JavaScript dependencies
+        run: yarn install --frozen-lockfile --non-interactive
+      - name: Generate native project
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/expo prebuild --platform ios --clean --no-install 2>&1 | tee evidence/prebuild.log
+          test -f ios/Podfile
+          grep -nE 'tvos|appletv|platform' ios/Podfile || true
+          grep -nE 'SDKROOT|TVOS_DEPLOYMENT_TARGET|SUPPORTED_PLATFORMS' ios/*.xcodeproj/project.pbxproj | tee evidence/target.txt
+      - name: CocoaPods
+        run: |
+          set -euo pipefail
+          cd ios
+          pod install 2>&1 | tee ../evidence/pods.log
+      - name: Resolve scheme and compile tvOS simulator Release
+        run: |
+          set -euo pipefail
+          workspaces=(ios/*.xcworkspace)
+          test "${#workspaces[@]}" -eq 1
+          test -d "${workspaces[0]}"
+          workspace="${workspaces[0]}"
+          xcodebuild -list -json -workspace "$workspace" > evidence/schemes.json
+          scheme="$(python3 -c 'import json; d=json.load(open("evidence/schemes.json")); print(next(s for s in d["workspace"]["schemes"] if s.lower()=="oriontv"))')"
+          printf '%s\n' "$scheme" > evidence/scheme.txt
+          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk appletvsimulator -destination 'generic/platform=tvOS Simulator' -derivedDataPath "$RUNNER_TEMP/orion-sim" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/simulator-build.log
+          app="$RUNNER_TEMP/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
+          test -d "$app"
+          test -s "$app/main.jsbundle"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -x AppleTVSimulator
+          echo "TVOS_SIMULATOR_RELEASE_BUILD=PASS" | tee evidence/simulator-receipt.txt
+      - name: Boot and launch standalone simulator app
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > evidence/devices.json
+          udid="$(python3 -c 'import json; d=json.load(open("evidence/devices.json"))["devices"]; print(next(x["udid"] for k,v in d.items() if "tvOS" in k for x in v if x.get("isAvailable") and "Apple TV" in x["name"]))')"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          app="$RUNNER_TEMP/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
+          bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          xcrun simctl install "$udid" "$app"
+          xcrun simctl launch "$udid" "$bundle" | tee evidence/launch.txt
+          sleep 15
+          xcrun simctl spawn "$udid" launchctl list | tee evidence/processes.txt | grep -F "$bundle"
+          xcrun simctl io "$udid" screenshot evidence/launch.png
+          echo "TVOS_SIMULATOR_PROCESS_ALIVE=PASS" | tee evidence/launch-receipt.txt
+      - name: Build unsigned physical-device Release
+        run: |
+          set -euo pipefail
+          workspaces=(ios/*.xcworkspace)
+          scheme="$(cat evidence/scheme.txt)"
+          xcodebuild -workspace "${workspaces[0]}" -scheme "$scheme" -configuration Release -sdk appletvos -destination 'generic/platform=tvOS' -derivedDataPath "$RUNNER_TEMP/orion-device" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/device-build.log
+          app="$RUNNER_TEMP/orion-device/Build/Products/Release-appletvos/OrionTV.app"
+          test -d "$app"
+          test -s "$app/main.jsbundle"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -x AppleTVOS
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          lipo -archs "$app/$executable" | tee evidence/device-arch.txt | grep -w arm64
+          xcrun vtool -show-build "$app/$executable" | tee evidence/device-platform.txt
+          grep -Eq 'platform[[:space:]]+TVOS([[:space:]]|$)' evidence/device-platform.txt
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" artifacts
+          ditto "$app" "$RUNNER_TEMP/ipa/Payload/OrionTV.app"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/artifacts/OrionTV-tvos-unsigned.ipa" Payload)
+          shasum -a 256 artifacts/*.ipa > evidence/SHA256SUMS
+          echo "TVOS_UNSIGNED_DEVICE_BUILD=PASS" | tee evidence/device-receipt.txt
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvos-evidence-${{ github.sha }}
+          path: evidence/
+          retention-days: 7
+      - name: Upload unsigned device artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrionTV-tvos-unsigned
+          path: artifacts/*.ipa
+          if-no-files-found: error
+          retention-days: 7
