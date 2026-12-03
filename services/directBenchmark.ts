@@ -50,7 +50,8 @@ export function parsePlaylist(text:string,base:string):{url:string;resolution?:s
 }
 const hash=(value:string)=>{let h=2166136261;for(let i=0;i<value.length;i++)h=Math.imul(h^value.charCodeAt(i),16777619);return(h>>>0).toString(16);};
 export const sourceSampleKey=(item:SearchResult,index=0)=>item.source+":"+item.id+":"+index+":"+hash(directEpisode(item,index)||"");
-type Cached={key:string;sample:DirectSample};
+type Cached=Record<string,DirectSample>;
+let cacheWrite:Promise<unknown>=Promise.resolve();
 const memory=new Map<string,DirectSample>();
 let active=0;
 const waiting:(()=>void)[]=[];
@@ -61,7 +62,7 @@ async function withSlot<T>(fn:()=>Promise<T>):Promise<T>{
 }
 const inflight=new Map<string,Promise<DirectSample>>();
 export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSignal):Promise<DirectSample>{
-  const direct=directEpisode(item,index),key=storageConfig.scopedKey("orion_direct_speed_v1:"+sourceSampleKey(item,index));
+  const direct=directEpisode(item,index),id=sourceSampleKey(item,index),table=storageConfig.scopedKey("orion_direct_speed_table_v1"),key=table+":"+id;
   if(!direct||!directBenchmarkAvailable())return {status:"unavailable",at:Date.now()};
   const cached=memory.get(key);
   if(cached&&Date.now()-cached.at<ttl)return cached;
@@ -69,9 +70,9 @@ export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSig
   const run=withSlot(async()=>{
     if(signal?.aborted)return {status:"unavailable",at:Date.now()} as DirectSample;
     try{
-      const raw=await AsyncStorage.getItem(key);
-      const parsed=raw?JSON.parse(raw) as Cached:null;
-      if(parsed?.key===key&&parsed.sample?.status==="ok"&&Date.now()-parsed.sample.at<ttl&&Date.now()>=parsed.sample.at)return parsed.sample;
+      const raw=await AsyncStorage.getItem(table);
+      const parsed=raw?(JSON.parse(raw) as Cached)[id]:null;
+      if(parsed?.status==="ok"&&Date.now()-parsed.at<ttl&&Date.now()>=parsed.at){memory.set(key,parsed);return parsed;}
     }catch{}
     let result:DirectSample;
     try{
@@ -97,7 +98,12 @@ export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSig
     if(!signal?.aborted){
       memory.set(key,result);if(memory.size>250)memory.delete(memory.keys().next().value!);
       // Persist only one bounded table per storage scope (no signed URLs).
-      if(result.status==="ok")void AsyncStorage.setItem(key,JSON.stringify({key,sample:result})).catch(()=>{});
+      if(result.status==="ok")cacheWrite=cacheWrite.catch(()=>{}).then(async()=>{
+        const raw=await AsyncStorage.getItem(table);const entries:Cached=raw?JSON.parse(raw):{};
+        entries[id]=result;
+        const bounded=Object.fromEntries(Object.entries(entries).filter(([,s])=>Date.now()-s.at<ttl).sort((a,b)=>b[1].at-a[1].at).slice(0,250));
+        await AsyncStorage.setItem(table,JSON.stringify(bounded));
+      }).catch(()=>{});
     }
     return result;
   });
