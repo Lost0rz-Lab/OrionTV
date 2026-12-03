@@ -4,6 +4,7 @@ import { AVPlaybackStatus, Video } from "expo-av";
 import { RefObject } from "react";
 import { PlayRecord, PlayRecordManager, PlayerSettingsManager } from "@/services/storage";
 import useDetailStore, { episodesSelectorBySource } from "./detailStore";
+import {directEpisode} from "@/services/directBenchmark";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('PlayerStore');
@@ -11,6 +12,7 @@ const logger = Logger.withTag('PlayerStore');
 interface Episode {
   url: string;
   title: string;
+  fallbackUrl?: string;
 }
 
 interface PlayerState {
@@ -209,7 +211,8 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       
       const episodesMappingStart = performance.now();
       const mappedEpisodes = episodes.map((ep, index) => ({
-        url: ep,
+        url: detail&&detail.episodes[index]===ep?directEpisode(detail,index)||ep:ep,
+        fallbackUrl:detail&&detail.episodes[index]===ep&&directEpisode(detail,index)?ep:undefined,
         title: `第 ${index + 1} 集`,
       }));
       const episodesMappingEnd = performance.now();
@@ -483,6 +486,16 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
     
+    const episode=get().episodes[currentEpisodeIndex];
+    if(!episode||episode.url!==failedUrl)return;
+    // One proxy fallback for this exact direct route, not another speed sample.
+    if(episode.fallbackUrl&&episode.fallbackUrl!==failedUrl){
+      const next=[...get().episodes];next[currentEpisodeIndex]={...episode,url:episode.fallbackUrl,fallbackUrl:undefined};
+      const status=get().status;
+      set({episodes:next,initialPosition:status?.isLoaded?status.positionMillis:get().initialPosition,isLoading:true});
+      Toast.show({type:"info",text1:"直连播放失败，尝试中转"});
+      return;
+    }
     // 标记当前source为失败
     const currentSource = detail.source;
     const errorReason = `${errorType} error: ${failedUrl.substring(0, 100)}...`;
@@ -512,7 +525,8 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       const newEpisodes = fallbackSource.episodes || [];
       if (newEpisodes.length > currentEpisodeIndex) {
         const mappedEpisodes = newEpisodes.map((ep, index) => ({
-          url: ep,
+          url: directEpisode(fallbackSource,index)||ep,
+          fallbackUrl:directEpisode(fallbackSource,index)?ep:undefined,
           title: `第 ${index + 1} 集`,
         }));
         
