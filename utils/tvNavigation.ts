@@ -35,3 +35,11 @@ export function heroItems<T extends {title:string;poster:string}>(shelves: Recor
   }
   return result;
 }
+
+// Native Pressable refs may detach and reattach during the same commit.
+// Publish only a changed final snapshot, never the transient ref events.
+export function reconcileFocusNodes(previous: Record<string,number>, live: Record<string,number>): Record<string,number> {
+  const keys=Object.keys(live);
+  return keys.length===Object.keys(previous).length && keys.every(key=>previous[key]===live[key])
+    ? previous : {...live};
+}
