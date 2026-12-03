@@ -40,6 +40,7 @@ const useAuthStore = create<AuthState>((set, get) => ({
     observedBase = base;
     manualLogin = true;
     verifiedBase = "";
+    set({ isLoggedIn: false });
     const current = () => api.baseURL === base && authGeneration === generation;
     try {
       const result = await api.login(undefined, password);
@@ -56,6 +57,8 @@ const useAuthStore = create<AuthState>((set, get) => ({
       storageConfig.setScope(base + ":" + session.role);
       verifiedBase = base;
       set({ isLoggedIn: true, isLoginModalVisible: false });
+      if (api.getSessionDiagnostics().persistence === "failed")
+        Toast.show({ type: "error", text1: "登录成功，但会话保存失败，重启后可能需要重新登录" });
     } catch (error) {
       if (current()) {
         storageConfig.setScope(base + ":anonymous");
