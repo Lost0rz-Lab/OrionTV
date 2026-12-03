@@ -109,7 +109,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
     const { apiBaseUrl } = useSettingsStore.getState();
     await useAuthStore.getState().checkLoginStatus(apiBaseUrl);
     if (api.isLibreTV && !useAuthStore.getState().isLoggedIn) {
-      set({ loading: false });
+      set({ loading: false, contentData: [], pageStart: 0, hasMore: false });
       return;
     }
 
@@ -172,6 +172,10 @@ const useHomeStore = create<HomeState>((set, get) => ({
     const { selectedCategory, pageStart, loadingMore, hasMore } = get();
     if (loadingMore || !hasMore || (api.isLibreTV && !useAuthStore.getState().isLoggedIn)) return;
 
+    const requestBase = api.baseURL, requestScope = storageConfig.scope;
+    const requestKey = getCacheKey(selectedCategory);
+    const current = () => api.baseURL === requestBase && storageConfig.scope === requestScope &&
+      getCacheKey(get().selectedCategory) === requestKey && (!api.isLibreTV || useAuthStore.getState().isLoggedIn);
     if (pageStart > 0) {
       set({ loadingMore: true });
     }
@@ -184,6 +188,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
           return;
         }
         const records = await PlayRecordManager.getAll();
+        if (!current()) return;
         const rowItems = Object.entries(records)
           .map(([key, record]) => {
             const [source, id] = key.split("+");
@@ -211,6 +216,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
           20,
           pageStart
         );
+        if (!current()) return;
 
         const newItems = result.list.map((item) => ({
           ...item,
@@ -218,7 +224,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
           source: "douban",
         })) as RowItem[];
 
-        const cacheKey = getCacheKey(selectedCategory);
+        const cacheKey = requestKey;
 
         if (pageStart === 0) {
           // 清理过期缓存
@@ -281,6 +287,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
         set({ hasMore: false });
       }
     } catch (err: any) {
+      if (!current()) return;
       let errorMessage = "加载失败，请重试";
 
       if (err.message === "API_URL_NOT_SET") {
