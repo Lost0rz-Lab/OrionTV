@@ -75,7 +75,7 @@ RCT_EXPORT_METHOD(readSessionCookie:(NSString *)baseURL
   if (![parts.scheme.lowercaseString isEqualToString:@"https"] ||
       parts.host.length == 0 || parts.user.length || parts.password.length ||
       ![parts.path isEqualToString:@"/orion"]) {
-    resolve((id)kCFNull);
+    resolve([NSNull null]);
     return;
   }
   parts.path = @"/orion/api/session";
@@ -92,7 +92,7 @@ RCT_EXPORT_METHOD(readSessionCookie:(NSString *)baseURL
       return;
     }
   }
-  resolve((id)kCFNull);
+  resolve([NSNull null]);
 }
 @end
 
