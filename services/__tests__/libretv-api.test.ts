@@ -59,3 +59,25 @@ test("cold session validation does not require an iOS-only cookie module", async
   global.fetch = jest.fn(async () => response({ok:true,role:"viewer"})) as typeof fetch;
   await expect(api.getSession()).resolves.toEqual({ok:true,role:"viewer"});
 });
+
+test("failed later source cursor preserves results and completes queued pages", async () => {
+  const api = new API("https://tv.example.org/orion");
+  const fetcher = jest.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/one"))
+      return response({ results: [item("2", "a")], nextPage: null, truncated: false });
+    if (url.searchParams.get("cursor") === "0")
+      return response({ results: [item("1", "a")], pendingPages: [{ source: "a", page: 2 }], nextCursor: "s:a" });
+    return response({}, 502);
+  });
+  global.fetch = fetcher as typeof fetch;
+  const result = await api.searchVideos("Test");
+  expect(result.results.map(r => r.id)).toEqual(["1", "2"]);
+  expect(result.partial).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+test("initial source cursor failure remains an error", async () => {
+  const api = new API("https://tv.example.org/orion");
+  global.fetch = jest.fn(async () => response({}, 502)) as typeof fetch;
+  await expect(api.searchVideos("Test")).rejects.toThrow("502");
+});
