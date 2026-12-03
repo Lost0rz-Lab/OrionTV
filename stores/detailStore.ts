@@ -75,6 +75,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
     // full multi-source/pagination crawl before rendering a playable detail.
     if (api.isLibreTV) {
       let selected: SearchResult | undefined;
+      let favoriteIdentity = "";
       const exactRequested = !!preferredSource && preferredSource !== "douban" && !!id;
       const enabled = (x: SearchResult) => videoSource.enabledAll || videoSource.sources[x.source];
       const playable = (x: SearchResult) => Array.isArray(x.episodes) && x.episodes.length > 0;
@@ -94,16 +95,26 @@ const useDetailStore = create<DetailState>((set, get) => ({
         const results = Array.from(unique.values());
         set(state => {
           const active = state.detail && results.find(x => x.source === state.detail?.source && String(x.id) === String(state.detail?.id));
+          const detail = (active && playable(active) ? active : results.find(playable)) || primary;
           return {
             searchResults: results,
             sources: results.map(x => ({source:x.source,source_name:x.source_name,resolution:undefined})),
-            detail: active || (!playable(primary) ? results.find(playable) : primary) || primary,
+            detail,
             loading: false, error: null,
           };
         });
+        const shown = get().detail;
+        if (shown && favoriteIdentity !== shown.source + ":" + shown.id) {
+          favoriteIdentity = shown.source + ":" + shown.id;
+          void FavoriteManager.isFavorited(shown.source, String(shown.id)).then(isFavorited => {
+            if (current() && get().detail?.source === shown.source && String(get().detail?.id) === String(shown.id))
+              set({isFavorited});
+          }).catch(() => {});
+        }
       };
       let deadline: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
+      let abortDiscovery: (() => void) | undefined;
       try {
         // Bound detail discovery as a whole. Partial confirmed sources survive.
         const discovery = (async () => {
@@ -132,6 +143,10 @@ const useDetailStore = create<DetailState>((set, get) => ({
             }
             resolve();
           }, 30000);
+        }), new Promise<void>(resolve => {
+          abortDiscovery = resolve;
+          if (signal.aborted) resolve();
+          else signal.addEventListener("abort", resolve, {once:true});
         })]);
         if (current() && !get().detail) set({error:"未找到可播放片源，请重试"});
       } catch (error) {
@@ -139,15 +154,9 @@ const useDetailStore = create<DetailState>((set, get) => ({
           error:get().detail ? null : "片源搜索失败，请检查网络后重试"});
       } finally {
         if (deadline !== undefined) clearTimeout(deadline);
+        if (abortDiscovery) signal.removeEventListener("abort", abortDiscovery);
         if (current() || (timedOut && get().controller === newController && api.baseURL === base))
           set({loading:false,allSourcesLoaded:true});
-      }
-      const shown = get().detail;
-      if (current() && shown) {
-        void FavoriteManager.isFavorited(shown.source, String(shown.id)).then(isFavorited => {
-          if (current() && get().detail?.source === shown.source && String(get().detail?.id) === String(shown.id))
-            set({isFavorited});
-        }).catch(() => {});
       }
       return;
     }
