@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Modal, View, TextInput, StyleSheet, ActivityIndicator, Alert, Keyboard, InteractionManager } from "react-native";
+import { Modal, View, TextInput, StyleSheet, ActivityIndicator, Alert, Keyboard, InteractionManager, Platform, Pressable, TVFocusGuideView } from "react-native";
 import { usePathname } from "expo-router";
 import Toast from "react-native-toast-message";
 import useAuthStore from "@/stores/authStore";
@@ -18,6 +18,9 @@ const LoginModal = () => {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [status, setStatus] = useState("");
+  const submitting = useRef(false);
+  const tvOS = Platform.OS === "ios" && Platform.isTV;
   const usernameInputRef = useRef<TextInput>(null);
   const passwordInputRef = useRef<TextInput>(null);
   const pathname = usePathname();
@@ -30,6 +33,7 @@ const LoginModal = () => {
     if (isLoginModalVisible && !isSettingsPage) {
             // 先确保键盘状态清理
       Keyboard.dismiss();
+      setStatus("");
 
       const loadCredentials = async () => {
         if (api.isLibreTV) { setUsername(""); setPassword(""); return; }
@@ -55,7 +59,7 @@ const LoginModal = () => {
 
   // Focus management with better TV remote handling
   useEffect(() => {
-    if (isModalReady && isLoginModalVisible && !isSettingsPage) {
+    if (!tvOS && isModalReady && isLoginModalVisible && !isSettingsPage) {
       const isUsernameVisible = serverConfig?.StorageType !== "localstorage";
 
       // Use a small delay to ensure the modal is fully rendered
@@ -69,7 +73,7 @@ const LoginModal = () => {
 
       return () => clearTimeout(focusTimeout);
     }
-  }, [isModalReady, isLoginModalVisible, serverConfig, isSettingsPage]);
+  }, [isModalReady, isLoginModalVisible, serverConfig, isSettingsPage, tvOS]);
 
   // 清理 effect - 确保 Modal 关闭时清理所有状态
   useEffect(() => {
@@ -80,58 +84,38 @@ const LoginModal = () => {
   }, []);
 
   const handleLogin = async () => {
+    if (submitting.current) return;
     const isLocalStorage = serverConfig?.StorageType === "localstorage";
     if (!password || (!isLocalStorage && !username)) {
-      Toast.show({ type: "error", text1: "请输入用户名和密码" });
+      setStatus(isLocalStorage ? "请输入密码" : "请输入用户名和密码");
       return;
     }
+    submitting.current = true;
     setIsLoading(true);
+    setStatus("正在验证密码…");
+    Keyboard.dismiss();
     try {
       const result = await api.login(isLocalStorage ? undefined : username, password);
-      if (!result.ok) throw new Error("登录失败");
+      if (!result.ok) throw new Error("服务器未确认登录");
+      setStatus("密码已提交，正在验证会话…");
       await checkLoginStatus(apiBaseUrl);
-      if (!useAuthStore.getState().isLoggedIn) throw new Error("会话验证失败，请重新登录");
-      await refreshPlayRecords();
-
-      // Save credentials on successful login
+      if (!useAuthStore.getState().isLoggedIn) throw new Error("会话验证失败，请重试");
       if (!api.isLibreTV) await LoginCredentialsManager.save({ username, password });
       else setPassword("");
-
+      hideLoginModal();
+      setIsModalReady(false);
       Toast.show({ type: "success", text1: "登录成功" });
-      // hideLoginModal();
-
-      // // Show disclaimer alert after successful login
-      // Alert.alert(
-      //   "免责声明",
-      //   "本应用仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。",
-      //   [{ text: "确定" }]
-      // );
-
-            // 在登录成功后清理状态，再显示 Alert
-      const hideAndAlert = () => {
-        hideLoginModal();
-        setIsModalReady(false);
-        Keyboard.dismiss();
-
-        setTimeout(() => {
-          Alert.alert(
-            "免责声明",
-            "本应用仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。",
-            [{ text: "确定" }]
-          );
-        }, 100);
-      };
-
-      // 使用 InteractionManager 确保 UI 稳定后再执行
-      InteractionManager.runAfterInteractions(hideAndAlert);
-
-    } catch (error) {
-      Toast.show({
-        type: "error",
-        text1: "登录失败",
-        text2: error instanceof Error ? error.message : "用户名或密码错误",
+      // Refresh data after authentication; never make it a condition for dismissing the login dialog.
+      void refreshPlayRecords().catch(() => {});
+      if (!tvOS) InteractionManager.runAfterInteractions(() => {
+        Alert.alert("免责声明", "本应用仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。", [{ text: "确定" }]);
       });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "登录请求失败";
+      setStatus(message);
+      useAuthStore.getState().showLoginModal();
     } finally {
+      submitting.current = false;
       setIsLoading(false);
     }
   };
@@ -141,14 +125,9 @@ const LoginModal = () => {
     passwordInputRef.current?.focus();
   };
 
-  return (
-    <Modal
-      transparent={true}
-      visible={isLoginModalVisible && !isSettingsPage}
-      animationType="fade"
-      onRequestClose={hideLoginModal}
-    >
-      <View style={styles.overlay}>
+  const FocusContainer = tvOS ? TVFocusGuideView : View;
+  const dialog = (
+      <FocusContainer style={styles.overlay} {...(tvOS ? { autoFocus: true, trapFocusUp: true, trapFocusDown: true } : {})}>
         <ThemedView style={styles.container}>
           <ThemedText style={styles.title}>需要登录</ThemedText>
           <ThemedText style={styles.subtitle}>服务器需要验证您的身份</ThemedText>
@@ -176,7 +155,13 @@ const LoginModal = () => {
             returnKeyType="go"
             onSubmitEditing={handleLogin}
           />
-          <StyledButton
+          {status ? <ThemedText style={styles.status}>{status}</ThemedText> : null}
+          {tvOS ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="登录" focusable hasTVPreferredFocus={!isLoading}
+              onPress={handleLogin} style={({ focused }) => [styles.tvButton, focused && styles.tvFocused]}>
+              <ThemedText style={styles.tvButtonText}>{isLoading ? "登录中…" : "登录"}</ThemedText>
+            </Pressable>
+          ) : <StyledButton
             text={isLoading ? "" : "登录"}
             onPress={handleLogin}
             disabled={isLoading}
@@ -184,11 +169,14 @@ const LoginModal = () => {
             hasTVPreferredFocus={!serverConfig || serverConfig.StorageType === "localstorage"}
           >
             {isLoading && <ActivityIndicator color="#fff" />}
-          </StyledButton>
+          </StyledButton>}
         </ThemedView>
-      </View>
-    </Modal>
+      </FocusContainer>
   );
+  // UIKit modal presentation can steal the focus engine from the app scene on tvOS.
+  // Keep the dialog in the existing scene; non-tvOS retains the native modal.
+  if (tvOS) return isLoginModalVisible && !isSettingsPage ? <View style={styles.tvOverlay}>{dialog}</View> : null;
+  return <Modal transparent visible={isLoginModalVisible && !isSettingsPage} animationType="fade" onRequestClose={hideLoginModal}>{dialog}</Modal>;
 };
 
 const styles = StyleSheet.create({
@@ -228,6 +216,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#555",
   },
+  status: { color: "#fff", fontSize: 16, textAlign: "center", marginBottom: 12 },
+  tvOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 999 },
+  tvButton: { width: "100%", minHeight: 50, borderRadius: 8, borderWidth: 2, borderColor: "transparent", backgroundColor: "#147d48", justifyContent: "center", alignItems: "center" },
+  tvFocused: { borderColor: "#fff", backgroundColor: "#199c5c" },
+  tvButtonText: { color: "#fff", fontSize: 20, fontWeight: "600" },
   button: {
     width: "100%",
     height: 50,
