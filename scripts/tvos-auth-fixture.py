@@ -7,6 +7,7 @@ import json
 import ssl
 import base64
 import gzip
+from urllib.parse import urlparse, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -80,9 +81,28 @@ class Handler(BaseHTTPRequestHandler):
                 status = self.media_reply(PLAYLIST, "application/vnd.apple.mpegurl")
             else:
                 status = self.media_reply(SEGMENT, "video/mp2t")
+        elif route == "/fixture-poster.png":
+            # A synthetic opaque pixel; no external image requests.
+            status = self.media_reply(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII="), "image/png")
         elif not identity or not origin:
             self.reply(403, {"error":"identity_or_origin"})
             status = 403
+        elif route == "/orion/api/server-config" and self.command == "GET":
+            self.reply(200, {"SiteName":"CI LibreTV","StorageType":"localstorage","AuthRequired":True,
+                             "AuthMode":"password","ApiVersion":"libretv-orion-v1",
+                             "Categories":{"movie":["热门","豆瓣高分"],"tv":["热门","国产剧","日本动画","纪录片"]}})
+            status = 200
+        elif urlparse(route).path == "/orion/api/douban" and self.command == "GET":
+            if cookie != TOKEN:
+                self.reply(401, {"error":"login_required"})
+                status = 401
+            else:
+                query = parse_qs(urlparse(route).query)
+                category = query.get("type", ["movie"])[0] + "-" + query.get("tag", ["热门"])[0]
+                self.reply(200, {"code":200,"message":"ok","list":[
+                    {"title":category+" fixture "+str(i),"poster":expected_origin+"/fixture-poster.png","rate":"8.5"}
+                    for i in range(1,4)],"hasMore":False})
+                status = 200
         elif route == "/orion/api/login" and self.command == "POST":
             try:
                 payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
