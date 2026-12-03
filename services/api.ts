@@ -3,11 +3,18 @@ import { NativeModules } from "react-native";
 
 // region: --- Interface Definitions ---
 export interface DoubanItem {
+  id?: string;
+  mediaType?: "movie"|"tv";
+  year?: string;
   title: string;
   poster: string;
   rate?: string;
 }
 
+export interface DoubanDetail {
+  id:string; title:string; year?:string; rating?:string; ratingCount?:number;
+  synopsis?:string; directors?:string[]; actors?:string[]; genres?:string[];
+}
 export interface DoubanResponse {
   code: number;
   message: string;
@@ -36,6 +43,7 @@ export interface SearchResult {
   title: string;
   poster: string;
   episodes: string[];
+  directEpisodes?: (string|null)[];
   source: string;
   source_name: string;
   class?: string;
@@ -80,6 +88,7 @@ export interface ServerConfig {
   AuthMode?: "password";
   ApiVersion?: string;
   Categories?: { movie: string[]; tv: string[] };
+  Capabilities?: {doubanDetail?:boolean;directEpisodes?:boolean};
 }
 
 export class API {
@@ -491,6 +500,14 @@ export class API {
       } catch { return ""; }
     }
     return `${this.baseURL}/api/image-proxy?url=${encodeURIComponent(imageUrl)}`;
+  }
+
+  async getDoubanDetail(id:string,type:"movie"|"tv",mode:"quick"|"full"|"auto"="auto"):Promise<DoubanDetail> {
+    if(!/^\d{4,15}$/.test(id))throw new Error("INVALID_DOUBAN_ID");
+    const response=await this._fetch("/api/douban-detail?id="+encodeURIComponent(id)+"&type="+type+"&mode="+mode);
+    const data=await response.json();
+    if(data?.id!==id)throw new Error("INVALID_DOUBAN_DETAIL");
+    return data;
   }
 
   async getDoubanData(
