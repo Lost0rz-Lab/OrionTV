@@ -95,6 +95,7 @@ export class API {
   }
 
   private nativeCookie = "";
+  private readonly libreTVUserAgent = "OrionTV/1.3.14";
   public get isLibreTV(): boolean {
     try { return new URL(this.baseURL).pathname.replace(/\/$/, "") === "/orion"; }
     catch { return false; }
@@ -119,11 +120,15 @@ export class API {
   }
 
   public getPlaybackHeaders(url: string): Record<string, string> | undefined {
-    if (!this.isLibreTV || !this.nativeCookie) return undefined;
+    if (!this.isLibreTV) return undefined;
     try {
       const target = new URL(url), base = new URL(this.baseURL);
-      if (target.origin === base.origin && target.pathname === "/orion/api/play")
-        return { Cookie: this.nativeCookie };
+      if (target.origin === base.origin && target.protocol === "https:" &&
+          target.pathname === "/orion/api/play") {
+        const headers: Record<string, string> = { "User-Agent": this.libreTVUserAgent };
+        if (this.nativeCookie) headers.Cookie = this.nativeCookie;
+        return headers;
+      }
     } catch { /* Never attach credentials to an unrelated destination. */ }
     return undefined;
   }
@@ -151,6 +156,7 @@ export class API {
         throw new Error("LIBRETV_HTTPS_REQUIRED");
       const headers = new Headers(options.headers);
       headers.set("Origin", origin.origin);
+      headers.set("User-Agent", this.libreTVUserAgent);
       // Do not attach a previous session to a fresh login or to public configuration.
       if (this.nativeCookie && url !== "/api/login" && url !== "/api/server-config")
         headers.set("Cookie", this.nativeCookie);
@@ -161,6 +167,10 @@ export class API {
 
     if (response.status === 401) {
       if (this.isLibreTV) this.nativeCookie = "";
+      if (this.isLibreTV && url === "/api/login") {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error === "invalid_password" ? "密码错误（HTTP 401）" : "登录请求未获授权（HTTP 401）");
+      }
       // 会话过期：自动重登后重试一次（登录接口本身除外，避免循环）
       if (this.sessionRestorer && !url.startsWith("/api/login") && url !== "/api/session" && url !== "/api/logout") {
         const restored = await this.sessionRestorer();
@@ -179,6 +189,11 @@ export class API {
     }
 
     if (!response.ok) {
+      if (this.isLibreTV) {
+        if (response.status === 403) throw new Error("服务器拒绝访问（HTTP 403），请检查安全规则或请求来源");
+        if (response.status === 429) throw new Error("请求过于频繁（HTTP 429），请稍后再试");
+        if (response.status === 503) throw new Error("服务器暂不可用（HTTP 503）");
+      }
       throw new Error(`HTTP error! status: ${response.status}`);
     }
 
