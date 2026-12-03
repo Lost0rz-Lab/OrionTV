@@ -3,6 +3,9 @@ import { View, Text, StyleSheet, Modal, FlatList } from "react-native";
 import { StyledButton } from "./StyledButton";
 import useDetailStore from "@/stores/detailStore";
 import usePlayerStore from "@/stores/playerStore";
+import {api} from "@/services/api";
+import {useDirectSamples} from "@/hooks/useDirectSamples";
+import {directEpisode,directBenchmarkAvailable,sampleLabel,sourceSampleKey} from "@/services/directBenchmark";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('SourceSelectionModal');
@@ -10,6 +13,7 @@ const logger = Logger.withTag('SourceSelectionModal');
 export const SourceSelectionModal: React.FC = () => {
   const { showSourceModal, setShowSourceModal, loadVideo, currentEpisodeIndex, status } = usePlayerStore();
   const { searchResults, detail, setDetail } = useDetailStore();
+  const samples=useDirectSamples(searchResults,Math.max(0,currentEpisodeIndex),showSourceModal);
 
   const onSelectSource = (index: number) => {
     logger.debug("onSelectSource", index, searchResults[index].source, detail?.source);
@@ -41,12 +45,12 @@ export const SourceSelectionModal: React.FC = () => {
           <Text style={styles.modalTitle}>选择播放源</Text>
           <FlatList
             data={searchResults}
-            numColumns={3}
+            numColumns={2}
             contentContainerStyle={styles.sourceList}
             keyExtractor={(item, index) => `source-${item.source}-${index}`}
             renderItem={({ item, index }) => (
               <StyledButton
-                text={item.source_name}
+                text={api.isLibreTV?item.source_name+"\n"+(!directEpisode(item,Math.max(0,currentEpisodeIndex))?"无 HTTPS 直连":!directBenchmarkAvailable()?"测速不可用":sampleLabel(samples[sourceSampleKey(item,Math.max(0,currentEpisodeIndex))])):item.source_name}
                 onPress={() => onSelectSource(index)}
                 isSelected={detail?.source === item.source}
                 hasTVPreferredFocus={detail?.source === item.source}
@@ -89,7 +93,7 @@ const styles = StyleSheet.create({
     margin: 4,
     marginLeft: 10,
     marginRight: 8,
-    width: "30%",
+    width: "46%",
   },
   sourceItemText: {
     fontSize: 14,
