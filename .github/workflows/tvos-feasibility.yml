@@ -179,6 +179,57 @@ jobs:
           app="$ORION_JOB_ROOT/sim-delivery/OrionTV.app"
           bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
           xcrun simctl install "$udid" "$app"
+          # Fresh CI simulator only: install a short-lived local test CA, never disable TLS verification.
+          tls="$ORION_JOB_ROOT/auth-fixture"
+          mkdir -p "$tls"
+          chmod 700 "$tls"
+          umask 077
+          cat > "$tls/ca.cnf" <<'EOF'
+          [req]
+          distinguished_name=dn
+          x509_extensions=ca_ext
+          prompt=no
+          [dn]
+          CN=OrionTV ephemeral CI test CA
+          [ca_ext]
+          basicConstraints=critical,CA:TRUE
+          keyUsage=critical,keyCertSign,cRLSign
+          subjectKeyIdentifier=hash
+          EOF
+          cat > "$tls/leaf.ext" <<'EOF'
+          basicConstraints=critical,CA:FALSE
+          keyUsage=critical,digitalSignature,keyEncipherment
+          extendedKeyUsage=serverAuth
+          subjectAltName=IP:127.0.0.1
+          authorityKeyIdentifier=keyid,issuer
+          EOF
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 -config "$tls/ca.cnf" -keyout "$tls/ca.key" -out "$tls/ca.crt" >/dev/null 2>&1
+          openssl req -new -newkey rsa:2048 -nodes -subj "/CN=127.0.0.1" -keyout "$tls/leaf.key" -out "$tls/leaf.csr" >/dev/null 2>&1
+          openssl x509 -req -in "$tls/leaf.csr" -CA "$tls/ca.crt" -CAkey "$tls/ca.key" -CAcreateserial -days 1 -sha256 -extfile "$tls/leaf.ext" -out "$tls/leaf.crt" >/dev/null 2>&1
+          xcrun simctl keychain "$udid" add-root-cert "$tls/ca.crt" 2>&1 | tee evidence/native-auth-ca-install.txt
+          python3 scripts/tvos-auth-fixture.py --cert "$tls/leaf.crt" --key "$tls/leaf.key" --port-file "$tls/port" --evidence "$GITHUB_WORKSPACE/evidence/native-auth-wire.jsonl" &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true; rm -rf "$tls"' EXIT
+          for n in {1..50}; do [ ! -s "$tls/port" ] || break; sleep 0.2; done
+          test -s "$tls/port"
+          port="$(cat "$tls/port")"
+          data="$(xcrun simctl get_app_container "$udid" "$bundle" data)"
+          mkdir -p "$data/Library/Caches"
+          receipt="$data/Library/Caches/orion-native-auth-test.txt"
+          rm -f "$receipt"
+          SIMCTL_CHILD_ORION_NATIVE_AUTH_TEST_BASE="https://127.0.0.1:$port/orion" xcrun simctl launch "$udid" "$bundle" | tee evidence/native-auth-launch.txt
+          for n in {1..90}; do [ ! -s "$receipt" ] || break; sleep 1; done
+          if [ -s "$receipt" ]; then cp "$receipt" evidence/native-auth-receipt.txt; else echo "FAIL:NO_NATIVE_RECEIPT" > evidence/native-auth-receipt.txt; fi
+          cat evidence/native-auth-receipt.txt
+          grep -qx PASS evidence/native-auth-receipt.txt
+          python3 -c 'import json; from pathlib import Path; rows=[json.loads(x) for x in Path("evidence/native-auth-wire.jsonl").read_text().splitlines()]; assert [r["route"] for r in rows]==["/orion/api/login","/orion/api/session","/orion/api/session","/orion/api/logout"],rows; assert all(r["status"]==200 and r["identity"] and r["origin"] for r in rows),rows; assert [r["cookie_present"] for r in rows]==[False,True,True,True],rows'
+          echo "TVOS_NATIVE_AUTH_WIRE=PASS" | tee evidence/native-auth-wire-receipt.txt
+          xcrun simctl terminate "$udid" "$bundle"
+          kill "$fixture_pid" 2>/dev/null || true
+          wait "$fixture_pid" 2>/dev/null || true
+          rm -rf "$tls"
+          trap - EXIT
+          umask 022
           xcrun simctl launch "$udid" "$bundle" | tee evidence/launch.txt
           pid="$(awk -v bundle="$bundle:" '$1 == bundle && $2 ~ /^[0-9]+$/ {print $2}' evidence/launch.txt)"
           [[ "$pid" =~ ^[1-9][0-9]*$ ]]
