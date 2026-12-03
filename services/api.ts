@@ -224,8 +224,7 @@ export class API {
   }
 
   public getPlaybackHeaders(url: string): Record<string, string> | undefined {
-    return this.scopedResourceHeaders(url, ["/orion/api/play", "/media-proxy"]) ||
-      (this.isLibreTV?{"User-Agent":this.libreTVUserAgent}:undefined);
+    return this.scopedResourceHeaders(url, ["/orion/api/play", "/media-proxy"]);
   }
 
   public getImageSource(imageUrl: string): { uri: string; headers?: Record<string, string> } {
