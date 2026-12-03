@@ -146,3 +146,69 @@ test("a pre-login 401 cannot invalidate the newly authenticated session", async 
   expect(restore).not.toHaveBeenCalled();
   expect(api.getPlaybackHeaders("https://tv.example.org/orion/api/play")?.Cookie).toBe("__Host-lt_session=abc.def");
 });
+
+jest.mock("../../stores/settingsStore", () => ({
+  useSettingsStore: { getState: () => ({
+    apiBaseUrl: "https://state.example.org/orion",
+    serverConfig: { StorageType: "localstorage", AuthRequired: true, ApiVersion: "libretv-orion-v1",
+      Categories: { tv: ["热门","国产剧","纪录片"], movie: ["热门","豆瓣高分"] } }
+  }) },
+  getServerConfigPromise: () => null
+}));
+jest.mock("../storage", () => ({
+  LoginCredentialsManager: { get: jest.fn(), clear: jest.fn(), save: jest.fn() },
+  PlayRecordManager: { getAll: jest.fn(async () => ({})) }
+}));
+jest.mock("../../utils/Logger", () => ({
+  __esModule: true, default: { withTag: () => ({ error: jest.fn(), warn: jest.fn() }) }
+}));
+jest.mock("react-native-toast-message", () => ({
+  __esModule: true, default: { show: jest.fn() }
+}));
+test("manual login owns the session state; late checks cannot reopen the prompt", async () => {
+  const { api } = require("../api") as typeof import("../api");
+  const auth = require("../../stores/authStore").default as typeof import("../../stores/authStore").default;
+  api.setBaseUrl("https://state.example.org/orion");
+  auth.setState({ isLoggedIn: false, isLoginModalVisible: true });
+  let release!: (r: Response) => void;
+  let count = 0;
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/api/login"))
+      return response({ok:true}, 200, "__Host-lt_session=abc.def; Path=/; Secure; HttpOnly");
+    count++;
+    if (count === 1) return new Promise<Response>(resolve => { release = resolve; });
+    return response({ok:true,role:"viewer"});
+  }) as typeof fetch;
+  const stale = auth.getState().checkLoginStatus(api.baseURL);
+  await auth.getState().loginLibreTV("test-only", () => {});
+  release(response({error:"login_required"},401));
+  await stale;
+  expect(auth.getState().isLoggedIn).toBe(true);
+  expect(auth.getState().isLoginModalVisible).toBe(false);
+  await auth.getState().checkLoginStatus(api.baseURL);
+  expect(count).toBe(2);
+});
+test("home refresh preserves selected category identity and avoids protected loads before login", async () => {
+  const { api } = require("../api") as typeof import("../api");
+  const auth = require("../../stores/authStore").default as typeof import("../../stores/authStore").default;
+  const home = require("../../stores/homeStore").default as typeof import("../../stores/homeStore").default;
+  api.setBaseUrl("https://state.example.org/orion");
+  const originalCheck = auth.getState().checkLoginStatus;
+  const originalLoad = home.getState().loadMoreData;
+  const load = jest.fn(async () => {});
+  auth.setState({ checkLoginStatus: async () => {}, isLoggedIn: false });
+  home.setState({ loadMoreData: load, selectedCategory: { title:"热门剧集", type:"tv", tag:"热门" } });
+  try {
+    await home.getState().fetchInitialData();
+    expect(load).not.toHaveBeenCalled();
+    auth.setState({ isLoggedIn:true });
+    await home.getState().fetchInitialData();
+    const selected = home.getState().selectedCategory;
+    await home.getState().fetchInitialData();
+    expect(home.getState().selectedCategory).toBe(selected);
+    expect(load).toHaveBeenCalledTimes(2);
+  } finally {
+    auth.setState({ checkLoginStatus: originalCheck });
+    home.setState({ loadMoreData: originalLoad });
+  }
+});
