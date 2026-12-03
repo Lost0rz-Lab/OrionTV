@@ -25,7 +25,22 @@ const LOAD_MORE_THRESHOLD = 200;
 export default function HomeScreen() {
   const base = useSettingsStore(s=>s.apiBaseUrl);
   const libre = /\/orion\/?$/.test(base);
-  return Platform.isTV && libre ? <TVHomeScreen key={base}/> : <LegacyHomeScreen/>;
+  return Platform.isTV && libre ? <HomeRecoveryBoundary key={base}><TVHomeScreen key={base}/></HomeRecoveryBoundary> : <LegacyHomeScreen/>;
+}
+
+class HomeRecoveryBoundary extends React.Component<{children:React.ReactNode},{failed:boolean;legacy:boolean}> {
+  state={failed:false,legacy:false};
+  static getDerivedStateFromError(){return {failed:true};}
+  componentDidCatch(error:Error){console.error("ORION_HOME_RENDER_FAILURE",error.message);}
+  render(){
+    if(this.state.legacy)return <LegacyHomeScreen/>;
+    if(this.state.failed)return <View style={{flex:1,backgroundColor:"#101014",alignItems:"center",justifyContent:"center",gap:16}}>
+      <ThemedText type="subtitle">新版首页加载失败</ThemedText>
+      <StyledButton text="重试新版首页" hasTVPreferredFocus onPress={()=>this.setState({failed:false})}/>
+      <StyledButton text="进入兼容首页" onPress={()=>this.setState({legacy:true})}/>
+    </View>;
+    return this.props.children;
+  }
 }
 
 function LegacyHomeScreen() {
