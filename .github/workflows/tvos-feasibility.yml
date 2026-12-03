@@ -65,7 +65,7 @@ jobs:
       - name: Install locked JavaScript dependencies
         run: yarn install --frozen-lockfile --non-interactive
       - name: Verify LibreTV client contract
-        run: ./node_modules/.bin/jest --ci --runInBand --no-cache services/__tests__/libretv-api.test.ts
+        run: ./node_modules/.bin/jest --ci --runInBand --no-cache services/__tests__/libretv-api.test.ts stores/__tests__/settingsStore.test.ts
       - name: Generate native project
         run: |
           set -euo pipefail
@@ -263,7 +263,7 @@ jobs:
           fi
       - name: Build unsigned physical-device Release
         id: device_build
-        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' && steps.sim_launch.outcome == 'success' }}
         run: |
           set -euo pipefail
           workspaces=(ios/*.xcworkspace)
@@ -310,7 +310,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Upload unsigned device artifact
-        if: ${{ !cancelled() && steps.device_build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.device_build.outcome == 'success' && steps.sim_launch.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: OrionTV-tvos-unsigned
