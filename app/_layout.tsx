@@ -42,9 +42,7 @@ export default function RootLayout() {
   }, [loadSettings]);
 
   useEffect(() => {
-    if (apiBaseUrl) {
-      checkLoginStatus(apiBaseUrl);
-    }
+    checkLoginStatus(apiBaseUrl);
   }, [apiBaseUrl, checkLoginStatus]);
 
   useEffect(() => {
