@@ -18,6 +18,8 @@ export type RowItem = (SearchResult | PlayRecord) & {
   totalEpisodes?: number;
   year?: string;
   rate?: string;
+  doubanId?: string;
+  mediaType?: "movie"|"tv";
 };
 
 export interface Category {
