@@ -3,7 +3,7 @@ import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
-import { Platform, View, StyleSheet } from "react-native";
+import { Platform, View, StyleSheet, NativeModules } from "react-native";
 import Toast from "react-native-toast-message";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -15,6 +15,7 @@ import { useUpdateStore, initUpdateStore } from "@/stores/updateStore";
 import { UpdateModal } from "@/components/UpdateModal";
 import { UPDATE_CONFIG } from "@/constants/UpdateConfig";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
+import { SettingsManager } from "@/services/storage";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('RootLayout');
@@ -35,14 +36,19 @@ export default function RootLayout() {
 
   useEffect(() => {
     const initializeApp = async () => {
-      await loadSettings();
+      const fixture = NativeModules.OrionSessionCookies?.homeFixtureBase;
+      if (typeof fixture === "string" && /^https:\/\/127\.0\.0\.1:\d+\/orion$/.test(fixture)) {
+        await SettingsManager.save({apiBaseUrl:fixture});
+        await loadSettings();
+        await useAuthStore.getState().loginLibreTV("fixture-only",()=>{});
+      } else await loadSettings();
     };
-    initializeApp();
+    void initializeApp().catch(error=>logger.error("App initialization failed",error));
     initUpdateStore(); // 初始化更新存储
   }, [loadSettings]);
 
   useEffect(() => {
-    checkLoginStatus(apiBaseUrl);
+    if (!NativeModules.OrionSessionCookies?.homeFixtureBase) checkLoginStatus(apiBaseUrl);
   }, [apiBaseUrl, checkLoginStatus]);
 
   useEffect(() => {
