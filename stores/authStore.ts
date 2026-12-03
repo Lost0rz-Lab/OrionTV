@@ -44,7 +44,11 @@ const useAuthStore = create<AuthState>((set, get) => ({
       if (!current()) throw new Error("服务器已变更");
       if (!result.ok) throw new Error("服务器未确认登录");
       onSession();
-      const session = await api.getSession();
+      const session = await api.getSession().catch(error => {
+        if (error instanceof Error && error.message === "UNAUTHORIZED")
+          throw new Error("密码验证成功，但服务器拒绝会话（HTTP 401）");
+        throw error;
+      });
       if (!current()) throw new Error("服务器已变更");
       if (!session.ok || !["admin", "viewer"].includes(session.role)) throw new Error("会话验证失败");
       storageConfig.setScope(base + ":" + session.role);
