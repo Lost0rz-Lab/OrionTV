@@ -106,7 +106,7 @@ static inline NSDictionary *OrionMediaAssetOptions(NSURL *url, NSDictionary *ori
 av_player = av_dir / "EXAVPlayerData.m"
 av_source = av_player.read_text()
 av_source = once(av_source,
-    "  AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:assetUrl options:@{AVURLAssetHTTPCookiesKey : cookies, @\\"AVURLAssetHTTPHeaderFieldsKey\\": _headers}];",
+    '  AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:assetUrl options:@{AVURLAssetHTTPCookiesKey : cookies, @"AVURLAssetHTTPHeaderFieldsKey": _headers}];',
     """#if TARGET_OS_TV
   AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:assetUrl options:OrionMediaAssetOptions(assetUrl, _headers)];
 #else
@@ -333,7 +333,7 @@ static void OrionRunMediaFixture(NSString *base, NSString *cookie, void (^comple
       ![parts.scheme isEqualToString:@"https"] || ![parts.path isEqualToString:@"/orion"]) return;
   NSString *receipt = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/orion-native-auth-test.txt"];
   void (^finish)(NSString *) = ^(NSString *result) {
-    [result writeToFile:receipt atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    [result writeToFile:receipt atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     NSLog(@"ORION_NATIVE_AUTH_TEST=%@", result);
   };
   RCTPromiseRejectBlock fail = ^(NSString *code, NSString *message, NSError *error) {
@@ -342,7 +342,7 @@ static void OrionRunMediaFixture(NSString *base, NSString *cookie, void (^comple
   BOOL (^ok)(id, NSString *) = ^BOOL(id value, NSString *role) {
     if (![value isKindOfClass:[NSDictionary class]] || [value[@"status"] integerValue] != 200) return NO;
     NSData *data = [value[@"body"] dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary *body = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    NSDictionary *body = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
     return [body isKindOfClass:[NSDictionary class]] && [body[@"ok"] boolValue] && [body[@"role"] isEqualToString:role];
   };
   [self requestJSON:base path:@"/api/login" method:@"POST" body:@"{\\"password\\":\\"fixture-only\\"}" cookie:@""
