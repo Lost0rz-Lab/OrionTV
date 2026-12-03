@@ -151,6 +151,37 @@ RCT_EXPORT_METHOD(requestJSON:(NSString *)baseURL
   [task resume];
 }
 
+RCT_EXPORT_METHOD(writeSessionCookie:(NSString *)baseURL
+                  cookie:(NSString *)cookie
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSURLComponents *base = [NSURLComponents componentsWithString:baseURL];
+  if (![base.scheme.lowercaseString isEqualToString:@"https"] || !base.host.length ||
+      base.user.length || base.password.length || base.query || base.fragment ||
+      ![base.path isEqualToString:@"/orion"] ||
+      (cookie.length && [cookie rangeOfString:@"^__Host-lt_session=[A-Za-z0-9_.-]+$" options:NSRegularExpressionSearch].location == NSNotFound)) {
+    reject(@"ORION_COOKIE", @"Invalid session cookie destination or format", nil);
+    return;
+  }
+  base.path = @"/orion/api/session";
+  NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+  for (NSHTTPCookie *old in [storage cookiesForURL:base.URL]) {
+    if ([old.name isEqualToString:@"__Host-lt_session"] &&
+        [old.domain.lowercaseString isEqualToString:base.host.lowercaseString] &&
+        [old.path isEqualToString:@"/"]) [storage deleteCookie:old];
+  }
+  if (cookie.length) {
+    NSString *header = [cookie stringByAppendingString:@"; Path=/; Max-Age=604800; HttpOnly; Secure; SameSite=Lax"];
+    for (NSHTTPCookie *entry in [NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie":header} forURL:base.URL]) {
+      if ([entry.name isEqualToString:@"__Host-lt_session"] && entry.isSecure &&
+          [entry.domain.lowercaseString isEqualToString:base.host.lowercaseString] &&
+          [entry.path isEqualToString:@"/"]) [storage setCookie:entry];
+    }
+  }
+  resolve(@YES);
+}
+
 RCT_EXPORT_METHOD(readSessionCookie:(NSString *)baseURL
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
