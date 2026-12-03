@@ -36,11 +36,11 @@ export function useTVHomeCatalog(){
     try{
       const result=await api.getDoubanData(shelf.type,shelf.tag,PAGE,next);
       if(!valid(key,gen))return;
-      const page=result.list.map(item=>({...item,id:item.title,source:"douban"})) as RowItem[];
+      const page=result.list.map(item=>({...item,id:item.id||item.title,doubanId:item.id,mediaType:shelf.type,source:"douban"})) as RowItem[];
       setCatalog(prev=>{
         if(prev.scope!==key)return prev;
         const old=prev.rows[shelf.key]||blank;
-        const items=Array.from(new Map([...(next===0?[]:old.items),...page].map(item=>[item.title,item])).values()).slice(0,MAX);
+        const items=Array.from(new Map([...(next===0?[]:old.items),...page].map(item=>[item.id,item])).values()).slice(0,MAX);
         const cursor=result.nextStart??next+page.length;
         return {...prev,rows:{...prev.rows,[shelf.key]:{items,loading:false,error:false,next:cursor,
           more:(result.hasMore??page.length===PAGE)&&cursor>next&&items.length<MAX}}};
@@ -81,5 +81,6 @@ export function useTVHomeCatalog(){
     if(!scope||row?.loading||row?.more===false&&!row?.error)return;
     void load(shelf,scope,generation.current,row?.next||0);
   },[scope,load]);
-  return {definitions,rows:catalog.scope===scope?catalog.rows:{},records:catalog.scope===scope?catalog.records:[],more,refreshRecords,signedIn};
+  const refreshShelf=useCallback((shelf:Shelf)=>{if(scope)void load(shelf,scope,generation.current,0);},[scope,load]);
+  return {definitions,rows:catalog.scope===scope?catalog.rows:{},records:catalog.scope===scope?catalog.records:[],more,refreshShelf,refreshRecords,signedIn};
 }
