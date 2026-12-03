@@ -222,7 +222,7 @@ jobs:
           if [ -s "$receipt" ]; then cp "$receipt" evidence/native-auth-receipt.txt; else echo "FAIL:NO_NATIVE_RECEIPT" > evidence/native-auth-receipt.txt; fi
           cat evidence/native-auth-receipt.txt
           grep -qx PASS evidence/native-auth-receipt.txt
-          python3 -c 'import json; from pathlib import Path; rows=[json.loads(x) for x in Path("evidence/native-auth-wire.jsonl").read_text().splitlines()]; assert [r["route"] for r in rows]==["/orion/api/login","/orion/api/session","/orion/api/session","/orion/api/logout"],rows; assert all(r["status"]==200 and r["identity"] and r["origin"] for r in rows),rows; assert [r["cookie_present"] for r in rows]==[False,True,True,True],rows'
+          python3 -c 'import json; from pathlib import Path; rows=[json.loads(x) for x in Path("evidence/native-auth-wire.jsonl").read_text().splitlines()]; media=[r for r in rows if r["route"] in ("/orion/api/play","/media-proxy?fixture=playlist","/media-proxy?fixture=segment")]; auth=[r for r in rows if r not in media]; assert [r["route"] for r in auth]==["/orion/api/login","/orion/api/session","/orion/api/session","/orion/api/logout"],rows; assert all(r["status"]==200 and r["identity"] and r["origin"] for r in auth),rows; assert [r["cookie_present"] for r in auth]==[False,True,True,True],rows; assert set(r["route"] for r in media)=={"/orion/api/play","/media-proxy?fixture=playlist","/media-proxy?fixture=segment"},rows; assert all(r["status"] in (200,206) and r["cookie_present"] for r in media),rows'
           echo "TVOS_NATIVE_AUTH_WIRE=PASS" | tee evidence/native-auth-wire-receipt.txt
           xcrun simctl terminate "$udid" "$bundle"
           kill "$fixture_pid" 2>/dev/null || true
