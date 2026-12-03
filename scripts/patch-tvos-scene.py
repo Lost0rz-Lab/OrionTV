@@ -60,12 +60,96 @@ app = delegate.read_text()
 app = once(app, "@implementation AppDelegate", """#if TARGET_OS_TV
 #import <React/RCTBridgeModule.h>
 
-@interface OrionSessionCookies : NSObject <RCTBridgeModule>
+@interface OrionSessionCookies : NSObject <RCTBridgeModule, NSURLSessionTaskDelegate>
 @end
 
 @implementation OrionSessionCookies
 RCT_EXPORT_MODULE(OrionSessionCookies)
 + (BOOL)requiresMainQueueSetup { return NO; }
+
+// Never follow redirects carrying an authentication request or cookie.
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+    newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completionHandler
+{
+  completionHandler(nil);
+}
+
+RCT_EXPORT_METHOD(requestJSON:(NSString *)baseURL
+                  path:(NSString *)path
+                  method:(NSString *)method
+                  body:(NSString *)body
+                  cookie:(NSString *)cookie
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSURLComponents *base = [NSURLComponents componentsWithString:baseURL];
+  NSURLComponents *target = [NSURLComponents componentsWithString:[baseURL stringByAppendingString:path]];
+  if (![base.scheme.lowercaseString isEqualToString:@"https"] || !base.host.length ||
+      base.user.length || base.password.length || base.query || base.fragment ||
+      ![base.path isEqualToString:@"/orion"] || ![path hasPrefix:@"/api/"] ||
+      ![target.host.lowercaseString isEqualToString:base.host.lowercaseString] ||
+      ![target.scheme isEqualToString:base.scheme] ||
+      !((target.port == base.port) || [target.port isEqual:base.port]) ||
+      ![target.path hasPrefix:@"/orion/api/"] || target.fragment ||
+      ![@[@"GET", @"POST", @"DELETE", @"HEAD", @"PUT"] containsObject:method]) {
+    reject(@"ORION_URL", @"Invalid LibreTV API destination", nil);
+    return;
+  }
+  NSURLComponents *origin = [base copy];
+  origin.path = @"";
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:target.URL];
+  request.HTTPMethod = method;
+  request.timeoutInterval = 15;
+  request.HTTPShouldHandleCookies = NO;
+  [request setValue:@"OrionTV/1.3.14" forHTTPHeaderField:@"User-Agent"];
+  [request setValue:origin.string forHTTPHeaderField:@"Origin"];
+  [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+  if (body.length) {
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    request.HTTPBody = [body dataUsingEncoding:NSUTF8StringEncoding];
+  }
+  if (cookie.length && ![target.path isEqualToString:@"/orion/api/login"] &&
+      ![target.path isEqualToString:@"/orion/api/server-config"]) {
+    if ([cookie rangeOfString:@"^__Host-lt_session=[A-Za-z0-9_.-]+$" options:NSRegularExpressionSearch].location == NSNotFound) {
+      reject(@"ORION_COOKIE", @"Invalid session cookie format", nil);
+      return;
+    }
+    [request setValue:cookie forHTTPHeaderField:@"Cookie"];
+  }
+  NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+  config.HTTPCookieStorage = nil;
+  config.HTTPShouldSetCookies = NO;
+  config.timeoutIntervalForRequest = 15;
+  config.timeoutIntervalForResource = 20;
+  NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
+  NSURLSessionDataTask *task = [session dataTaskWithRequest:request
+    completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+      [session finishTasksAndInvalidate];
+      if (error || ![response isKindOfClass:[NSHTTPURLResponse class]]) {
+        reject(@"ORION_NETWORK", @"LibreTV native network request failed", nil);
+        return;
+      }
+      NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+      NSString *setCookie = @"";
+      if ([target.path isEqualToString:@"/orion/api/login"] && http.statusCode == 200) {
+        for (NSHTTPCookie *received in [NSHTTPCookie cookiesWithResponseHeaderFields:http.allHeaderFields forURL:target.URL]) {
+          if ([received.name isEqualToString:@"__Host-lt_session"] && received.isSecure &&
+              [received.path isEqualToString:@"/"] &&
+              [received.domain.lowercaseString isEqualToString:base.host.lowercaseString] &&
+              received.value.length && received.value.length <= 2048 &&
+              [received.value rangeOfString:@"^[A-Za-z0-9_.-]+$" options:NSRegularExpressionSearch].location != NSNotFound) {
+            setCookie = [@"__Host-lt_session=" stringByAppendingString:received.value];
+            break;
+          }
+        }
+      }
+      NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
+      // Status and body are returned only to the app; never log headers or credentials.
+      resolve(@{@"status": @(http.statusCode), @"body": text ?: @"", @"sessionCookie": setCookie});
+    }];
+  [task resume];
+}
 
 RCT_EXPORT_METHOD(readSessionCookie:(NSString *)baseURL
                   resolver:(RCTPromiseResolveBlock)resolve
