@@ -5,6 +5,8 @@ import { Colors } from "@/constants/Colors";
 import { useButtonAnimation } from "@/hooks/useAnimation";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 
+import { useTVFocusTarget } from "@/components/tv/TVFocusScope";
+
 interface StyledButtonProps extends PressableProps {
   children?: React.ReactNode;
   text?: string;
@@ -16,6 +18,8 @@ interface StyledButtonProps extends PressableProps {
 
 export const StyledButton = forwardRef<View, StyledButtonProps>(
   ({ children, text, variant = "default", isSelected = false, style, textStyle, ...rest }, ref) => {
+    const focusTarget = useTVFocusTarget(ref);
+    const {onFocus,onBlur,...buttonProps} = rest;
     const colorScheme = "dark";
     const colors = Colors[colorScheme];
     const [isFocused, setIsFocused] = React.useState(false);
@@ -111,16 +115,16 @@ export const StyledButton = forwardRef<View, StyledButtonProps>(
       <Animated.View style={[animationStyle, style]}>
         <Pressable
           android_ripple={Platform.isTV || deviceType !== 'tv'? { color: 'transparent' } : { color: Colors.dark.link }}
-          ref={ref}
-          onFocus={() => setIsFocused(true)}
-          onBlur={() => setIsFocused(false)}
+          {...focusTarget}
+          onFocus={event => {setIsFocused(true);onFocus?.(event);}}
+          onBlur={event => {setIsFocused(false);onBlur?.(event);}}
           style={({ focused }) => [
             styles.button,
             variantStyles[variant].button,
             isSelected && (variantStyles[variant].selectedButton ?? styles.selectedButton),
             focused && (variantStyles[variant].focusedButton ?? styles.focusedButton),
           ]}
-          {...rest}
+          {...buttonProps}
         >
           {text ? (
             <ThemedText
