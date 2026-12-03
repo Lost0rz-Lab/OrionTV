@@ -95,6 +95,8 @@ export class API {
   }
 
   private nativeCookie = "";
+  private cookieLoaded = false;
+  private get nativeTransport() { return this.isLibreTV ? NativeModules.OrionSessionCookies : undefined; }
   private authEpoch = 0;
   private readonly libreTVUserAgent = "OrionTV/1.3.14";
   public get isLibreTV(): boolean {
@@ -103,7 +105,7 @@ export class API {
   }
 
   public setBaseUrl(url: string) {
-    if (this.baseURL !== url) { this.nativeCookie = ""; this.authEpoch++; }
+    if (this.baseURL !== url) { this.nativeCookie = ""; this.cookieLoaded = false; this.authEpoch++; }
     this.baseURL = url;
   }
 
@@ -139,10 +141,55 @@ export class API {
   }
 
   public async getSession(): Promise<{ ok: boolean; role: string }> {
+    const base = this.baseURL, epoch = this.authEpoch;
+    if (this.nativeTransport?.requestJSON && !this.cookieLoaded) {
+      this.cookieLoaded = true;
+      await this.refreshNativeCookie();
+    }
     const result = await this._fetch("/api/session");
     const session = await result.json();
-    await this.refreshNativeCookie();
+    if (base !== this.baseURL || epoch !== this.authEpoch) throw new Error("STALE_AUTH_REQUEST");
+    if (this.nativeTransport?.requestJSON) {
+      if (session.ok && this.nativeCookie && ["admin", "viewer"].includes(session.role)) {
+        const bridge = this.nativeTransport;
+        if (bridge.writeSessionCookie) {
+          // Persistence is best effort and never a condition for authentication.
+          void bridge.writeSessionCookie(base, this.nativeCookie).catch(() => {});
+        }
+      }
+    } else {
+      await this.refreshNativeCookie();
+    }
     return session;
+  }
+
+  private async send(base: string, path: string, options: RequestInit): Promise<Response> {
+    const bridge = this.nativeTransport;
+    if (!bridge?.requestJSON) return fetch(base + path, options);
+    const signal = options.signal;
+    if (signal?.aborted) throw new Error("REQUEST_CANCELLED");
+    const cookie = path === "/api/login" || path === "/api/server-config" ? "" : this.nativeCookie;
+    const pending = bridge.requestJSON(base, path, options.method || "GET",
+      typeof options.body === "string" ? options.body : "", cookie);
+    const abort = () => {};
+    let onAbort = abort;
+    try {
+      const raw = await Promise.race([
+        pending,
+        new Promise<never>((_, reject) => {
+          onAbort = () => reject(new Error("REQUEST_CANCELLED"));
+          signal?.addEventListener("abort", onAbort);
+        }),
+      ]);
+      if (signal?.aborted) throw new Error("REQUEST_CANCELLED");
+      if (!Number.isInteger(raw?.status) || typeof raw?.body !== "string") throw new Error("INVALID_NATIVE_RESPONSE");
+      return {
+        status: raw.status,
+        ok: raw.status >= 200 && raw.status < 300,
+        headers: { get: (name: string) => name.toLowerCase() === "set-cookie" ? raw.sessionCookie || null : null },
+        json: async () => JSON.parse(raw.body),
+      } as Response;
+    } finally { signal?.removeEventListener("abort", onAbort); }
   }
 
   public setSessionRestorer(restorer: (() => Promise<boolean>) | null) {
@@ -175,7 +222,7 @@ export class API {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         response = await Promise.race([
-          fetch(`${base}${url}`, { ...options, signal: controller.signal }),
+          this.send(base, url, { ...options, signal: controller.signal }),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               reject(new Error("认证请求超时（15 秒），请检查网络后重试"));
@@ -187,13 +234,18 @@ export class API {
         if (timer !== undefined) clearTimeout(timer);
       }
     } else {
-      response = await fetch(`${base}${url}`, options);
+      response = await this.send(base, url, options);
     }
     if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
     if (this.isLibreTV && epoch !== this.authEpoch && url !== "/api/server-config") throw new Error("STALE_AUTH_REQUEST");
 
     if (response.status === 401) {
-      if (this.isLibreTV) this.nativeCookie = "";
+      if (this.isLibreTV) {
+        this.nativeCookie = "";
+        this.cookieLoaded = true;
+        const bridge = this.nativeTransport;
+        if (bridge?.writeSessionCookie) void bridge.writeSessionCookie(base, "").catch(() => {});
+      }
       if (this.isLibreTV && url === "/api/login") {
         const body = await response.json().catch(() => null);
         throw new Error(body?.error === "invalid_password" ? "密码错误（HTTP 401）" : "登录请求未获授权（HTTP 401）");
@@ -202,7 +254,7 @@ export class API {
       if (this.sessionRestorer && !url.startsWith("/api/login") && url !== "/api/session" && url !== "/api/logout") {
         const restored = await this.sessionRestorer();
         if (restored && this.baseURL === base) {
-          const retryResponse = await fetch(`${base}${url}`, options);
+          const retryResponse = await this.send(base, url, options);
           if (retryResponse.status === 401) {
             throw new Error("UNAUTHORIZED");
           }
@@ -228,7 +280,7 @@ export class API {
   }
 
   async login(username?: string | undefined, password?: string): Promise<{ ok: boolean }> {
-    if (this.isLibreTV) { this.authEpoch++; this.nativeCookie = ""; }
+    if (this.isLibreTV) { this.authEpoch++; this.nativeCookie = ""; this.cookieLoaded = true; }
     const base = this.baseURL, epoch = this.authEpoch;
     const response = await this._fetch("/api/login", {
       method: "POST",
@@ -241,6 +293,7 @@ export class API {
     if (this.isLibreTV) {
       const match = cookies?.match(/(?:^|,\s*)__Host-lt_session=([\w.-]+)/);
       this.nativeCookie = match ? "__Host-lt_session=" + match[1] : "";
+      if (!this.nativeCookie && this.nativeTransport?.requestJSON) throw new Error("密码验证成功，但原生网络未收到有效会话 Cookie");
       if (!this.nativeCookie) await this.refreshNativeCookie();
       if (base !== this.baseURL || epoch !== this.authEpoch) throw new Error("STALE_AUTH_REQUEST");
     } else if (cookies) {
@@ -256,6 +309,9 @@ export class API {
       method: "POST",
     });
     this.nativeCookie = "";
+    this.cookieLoaded = true;
+    const bridge = this.nativeTransport;
+    if (bridge?.writeSessionCookie) await bridge.writeSessionCookie(this.baseURL, "").catch(() => {});
     await AsyncStorage.setItem("authCookies", '');
     return response.json();
   }
