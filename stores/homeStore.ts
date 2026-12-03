@@ -108,6 +108,10 @@ const useHomeStore = create<HomeState>((set, get) => ({
   fetchInitialData: async () => {
     const { apiBaseUrl } = useSettingsStore.getState();
     await useAuthStore.getState().checkLoginStatus(apiBaseUrl);
+    if (api.isLibreTV && !useAuthStore.getState().isLoggedIn) {
+      set({ loading: false });
+      return;
+    }
 
     const config = useSettingsStore.getState().serverConfig;
     if (api.isLibreTV && config?.Categories) {
@@ -126,7 +130,16 @@ const useHomeStore = create<HomeState>((set, get) => ({
       const match = adapted.find(c => c.title === selected.title);
       const next = match && (!selected.tag || match.tag === selected.tag || match.tags?.includes(selected.tag))
         ? { ...match, tag: selected.tag } : adapted[0];
-      if (next) set({ categories: adapted, selectedCategory: next });
+      if (next) {
+        // Preserve object identity when the category is unchanged. The home screen
+        // effect depends on selectedCategory and would otherwise reload forever.
+        const sameCategory = JSON.stringify(next) === JSON.stringify(selected);
+        const sameCategories = JSON.stringify(adapted) === JSON.stringify(get().categories);
+        if (!sameCategory || !sameCategories) {
+          set({ categories: sameCategories ? get().categories : adapted,
+            selectedCategory: sameCategory ? selected : next });
+        }
+      }
     }
     const { selectedCategory } = get();
     const cacheKey = getCacheKey(selectedCategory);
@@ -157,7 +170,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
 
   loadMoreData: async () => {
     const { selectedCategory, pageStart, loadingMore, hasMore } = get();
-    if (loadingMore || !hasMore) return;
+    if (loadingMore || !hasMore || (api.isLibreTV && !useAuthStore.getState().isLoggedIn)) return;
 
     if (pageStart > 0) {
       set({ loadingMore: true });
