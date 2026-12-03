@@ -71,6 +71,11 @@ jobs:
           test -f ios/Podfile
           grep -nE 'tvos|appletv|platform' ios/Podfile || true
           grep -nE 'SDKROOT|TVOS_DEPLOYMENT_TARGET|SUPPORTED_PLATFORMS' ios/*.xcodeproj/project.pbxproj | tee evidence/target.txt
+      - name: Adopt single-window UIKit scene lifecycle for tvOS
+        run: |
+          set -euo pipefail
+          python3 scripts/patch-tvos-scene.py | tee evidence/scene-patch.txt
+          /usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest' ios/OrionTV/Info.plist | tee evidence/scene-manifest.txt
       - name: Fetch exact locked Hermes debug and release archives
         run: |
           set -euo pipefail
@@ -175,6 +180,9 @@ jobs:
             app="$ORION_JOB_ROOT/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
             executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
             xcrun simctl spawn "$udid" log show --last 3m --style compact --predicate "process == \"$executable\"" > evidence/simulator-app.log 2>&1 || true
+            tail -n 100 evidence/simulator-app.log || true
+            mkdir -p evidence/crashes
+            find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -type f -name 'OrionTV*' -mmin -5 -exec cp {} evidence/crashes/ \; 2>/dev/null || true
             if [ ! -s evidence/launch.png ]; then
               xcrun simctl io "$udid" screenshot evidence/launch.png || true
             fi
