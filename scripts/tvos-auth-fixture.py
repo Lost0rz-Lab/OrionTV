@@ -81,6 +81,13 @@ class Handler(BaseHTTPRequestHandler):
                 status = self.media_reply(PLAYLIST, "application/vnd.apple.mpegurl")
             else:
                 status = self.media_reply(SEGMENT, "video/mp2t")
+        elif route == "/direct-fixture/sample.ts":
+            # No LibreTV credentials may reach the direct origin, even during CI.
+            if cookie or self.headers.get("Authorization"):
+                self.reply(403, {"error":"credential_leak"})
+                status = 403
+            else:
+                status = self.media_reply(SEGMENT * 20, "video/mp2t")
         elif route == "/fixture-poster.png":
             # A synthetic opaque pixel; no external image requests.
             status = self.media_reply(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII="), "image/png")
@@ -89,9 +96,19 @@ class Handler(BaseHTTPRequestHandler):
             status = 403
         elif route == "/orion/api/server-config" and self.command == "GET":
             self.reply(200, {"SiteName":"CI LibreTV","StorageType":"localstorage","AuthRequired":True,
-                             "AuthMode":"password","ApiVersion":"libretv-orion-v1",
+                             "AuthMode":"password","ApiVersion":"libretv-orion-v1","Capabilities":{"doubanDetail":True,"directEpisodes":True},
                              "Categories":{"movie":["热门","豆瓣高分"],"tv":["热门","国产剧","日本动画","纪录片"]}})
             status = 200
+        elif urlparse(route).path == "/orion/api/douban-detail" and self.command == "GET":
+            if cookie != TOKEN:
+                self.reply(401, {"error":"login_required"})
+                status = 401
+            else:
+                subject = parse_qs(urlparse(route).query).get("id", [""])[0]
+                self.reply(200, {"id":subject,"title":"CI metadata fixture","year":"2026","rating":"8.5",
+                                 "ratingCount":321,"synopsis":"CI authenticated plot metadata","directors":["CI director"],
+                                 "actors":["CI actor"],"genres":["剧情"]})
+                status = 200
         elif urlparse(route).path == "/orion/api/douban" and self.command == "GET":
             if cookie != TOKEN:
                 self.reply(401, {"error":"login_required"})
@@ -100,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
                 query = parse_qs(urlparse(route).query)
                 category = query.get("type", ["movie"])[0] + "-" + query.get("tag", ["热门"])[0]
                 self.reply(200, {"code":200,"message":"ok","list":[
-                    {"title":category+" fixture "+str(i),"poster":expected_origin+"/fixture-poster.png","rate":"8.5"}
+                    {"id":str((10000 if query.get("type",["movie"])[0]=="movie" else 20000)+i),"mediaType":query.get("type",["movie"])[0],"title":category+" fixture "+str(i),"poster":expected_origin+"/fixture-poster.png","rate":"8.5"}
                     for i in range(1,4)],"hasMore":False})
                 status = 200
         elif route == "/orion/api/login" and self.command == "POST":
