@@ -5,6 +5,13 @@
 
 static BOOL OrionPublicDirectURL(NSURL *url) {
   NSString *host = url.host.lowercaseString;
+#if TARGET_OS_SIMULATOR
+  NSURL *fixture=[NSURL URLWithString:NSProcessInfo.processInfo.environment[@"ORION_HOME_FIXTURE_BASE"] ?: @""];
+  if ([fixture.host isEqualToString:@"127.0.0.1"] && [fixture.scheme isEqualToString:@"https"] &&
+      [fixture.path isEqualToString:@"/orion"] && fixture.port && [url.port isEqual:fixture.port] &&
+      [host isEqualToString:fixture.host] && [url.scheme isEqualToString:@"https"] &&
+      [url.path isEqualToString:@"/direct-fixture/sample.ts"] && !url.user.length && !url.password.length && !url.query.length && !url.fragment.length) return YES;
+#endif
   if (![url.scheme.lowercaseString isEqualToString:@"https"] || !host.length ||
       url.user.length || url.password.length || url.fragment.length ||
       (url.port && url.port.integerValue != 443) || ![host containsString:@"."] ||
