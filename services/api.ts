@@ -101,6 +101,7 @@ export class API {
   private persistenceQueue: Promise<void> = Promise.resolve();
   private persistedCookie = "";
   private persistenceStatus: "unknown" | "saved" | "failed" | "cleared" = "unknown";
+  private notifiedEpoch = -1;
   private get nativeTransport() { return this.isLibreTV ? NativeModules.OrionSessionCookies : undefined; }
   private authEpoch = 0;
   private readonly libreTVUserAgent = "OrionTV/1.3.14";
@@ -132,6 +133,7 @@ export class API {
       if (this.baseURL === base && this.authEpoch === epoch && typeof value === "string" && /^[\w.-]+$/.test(value)) {
         this.nativeCookie = "__Host-lt_session=" + value;
         this.persistedCookie = this.nativeCookie;
+        this.persistenceStatus = "saved";
       }
     } catch { /* Cookie jar behavior is verified by the session endpoint. */ }
   }
@@ -153,7 +155,19 @@ export class API {
       }
     };
     this.persistenceQueue = this.persistenceQueue.then(task, task);
-    return this.persistenceQueue;
+    return this.waitForPersistence(base, epoch);
+  }
+
+  private async waitForPersistence(base: string, epoch: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([this.persistenceQueue, new Promise<void>(resolve => {
+        timer = setTimeout(() => {
+          if (this.baseURL === base && this.authEpoch === epoch) this.persistenceStatus = "failed";
+          resolve();
+        }, 2000);
+      })]);
+    } finally { if (timer !== undefined) clearTimeout(timer); }
   }
 
   public getSessionDiagnostics() {
@@ -166,7 +180,7 @@ export class API {
     const base = this.baseURL, epoch = this.authEpoch;
     if (this.cookieLookup?.epoch === epoch) return this.cookieLookup.promise;
     const promise = (async () => {
-      await this.persistenceQueue;
+      await this.waitForPersistence(base, epoch);
       if (base !== this.baseURL || epoch !== this.authEpoch) throw new Error("STALE_AUTH_REQUEST");
       await this.refreshNativeCookie();
       if (base !== this.baseURL || epoch !== this.authEpoch) throw new Error("STALE_AUTH_REQUEST");
@@ -327,7 +341,8 @@ export class API {
           await this.getSession();
         } catch (error) {
           if (base === this.baseURL && this.authEpoch === epoch + 1 &&
-              error instanceof Error && error.message === "UNAUTHORIZED" && this.sessionRestorer) {
+              error instanceof Error && error.message === "UNAUTHORIZED" && this.sessionRestorer && this.notifiedEpoch !== this.authEpoch) {
+            this.notifiedEpoch = this.authEpoch;
             await this.sessionRestorer();
           }
           throw error;
@@ -394,7 +409,7 @@ export class API {
       if (base === this.baseURL && epoch === this.authEpoch) {
         if (this.isLibreTV) {
           this.invalidateSession(base, epoch);
-          await this.persistenceQueue;
+          await this.waitForPersistence(base, this.authEpoch);
         }
         await AsyncStorage.setItem("authCookies", '');
       }
