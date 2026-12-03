@@ -12,7 +12,7 @@ import { ThemedText } from "./ThemedText";
 import { StyledButton } from "./StyledButton";
 
 const LoginModal = () => {
-  const { isLoginModalVisible, hideLoginModal, checkLoginStatus } = useAuthStore();
+  const { isLoginModalVisible, hideLoginModal, checkLoginStatus, loginLibreTV } = useAuthStore();
   const { serverConfig, apiBaseUrl } = useSettingsStore();
   const { refreshPlayRecords } = useHomeStore();
   const [username, setUsername] = useState("");
@@ -32,7 +32,7 @@ const LoginModal = () => {
   useEffect(() => {
     if (isLoginModalVisible && !isSettingsPage) {
             // 先确保键盘状态清理
-      Keyboard.dismiss();
+      if (!tvOS) Keyboard.dismiss();
       setStatus("");
 
       const loadCredentials = async () => {
@@ -55,7 +55,7 @@ const LoginModal = () => {
         setIsModalReady(false);
       };
     }
-  }, [isLoginModalVisible, isSettingsPage]);
+  }, [isLoginModalVisible, isSettingsPage, tvOS]);
 
   // Focus management with better TV remote handling
   useEffect(() => {
@@ -93,15 +93,18 @@ const LoginModal = () => {
     submitting.current = true;
     setIsLoading(true);
     setStatus("正在验证密码…");
-    Keyboard.dismiss();
+    if (!tvOS) Keyboard.dismiss();
     try {
-      const result = await api.login(isLocalStorage ? undefined : username, password);
-      if (!result.ok) throw new Error("服务器未确认登录");
-      setStatus("密码已提交，正在验证会话…");
-      await checkLoginStatus(apiBaseUrl);
-      if (!useAuthStore.getState().isLoggedIn) throw new Error("会话验证失败，请重试");
-      if (!api.isLibreTV) await LoginCredentialsManager.save({ username, password });
-      else setPassword("");
+      if (api.isLibreTV) {
+        await loginLibreTV(password, () => setStatus("密码已提交，正在验证会话…"));
+        setPassword("");
+      } else {
+        const result = await api.login(isLocalStorage ? undefined : username, password);
+        if (!result.ok) throw new Error("服务器未确认登录");
+        await checkLoginStatus(apiBaseUrl);
+        if (!useAuthStore.getState().isLoggedIn) throw new Error("会话验证失败，请重试");
+        await LoginCredentialsManager.save({ username, password });
+      }
       hideLoginModal();
       setIsModalReady(false);
       Toast.show({ type: "success", text1: "登录成功" });
@@ -113,7 +116,7 @@ const LoginModal = () => {
     } catch (error) {
       const message = error instanceof Error ? error.message : "登录请求失败";
       setStatus(message);
-      useAuthStore.getState().showLoginModal();
+      if (!api.isLibreTV) useAuthStore.getState().showLoginModal();
     } finally {
       submitting.current = false;
       setIsLoading(false);
@@ -127,7 +130,7 @@ const LoginModal = () => {
 
   const FocusContainer = tvOS ? TVFocusGuideView : View;
   const dialog = (
-      <FocusContainer style={styles.overlay} {...(tvOS ? { autoFocus: true, trapFocusUp: true, trapFocusDown: true } : {})}>
+      <FocusContainer style={styles.overlay} {...(tvOS ? { trapFocusUp: true, trapFocusDown: true, trapFocusLeft: true, trapFocusRight: true } : {})}>
         <ThemedView style={styles.container}>
           <ThemedText style={styles.title}>需要登录</ThemedText>
           <ThemedText style={styles.subtitle}>服务器需要验证您的身份</ThemedText>
@@ -153,11 +156,12 @@ const LoginModal = () => {
             value={password}
             onChangeText={setPassword}
             returnKeyType="go"
-            onSubmitEditing={handleLogin}
+            // tvOS keyboard Return only finishes text entry; the explicit button submits.
+            onSubmitEditing={tvOS ? () => passwordInputRef.current?.blur() : handleLogin}
           />
           {status ? <ThemedText style={styles.status}>{status}</ThemedText> : null}
           {tvOS ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="登录" focusable hasTVPreferredFocus={!isLoading}
+            <Pressable accessibilityRole="button" accessibilityLabel="登录" focusable
               onPress={handleLogin} style={({ focused }) => [styles.tvButton, focused && styles.tvFocused]}>
               <ThemedText style={styles.tvButtonText}>{isLoading ? "登录中…" : "登录"}</ThemedText>
             </Pressable>
