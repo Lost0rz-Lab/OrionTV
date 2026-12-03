@@ -41,6 +41,6 @@ export function useTVFocusTarget(forwarded?:React.ForwardedRef<View>) {
 // A full-width native focus guide covers gaps in incomplete rows. Directional
 // destinations on each real Pressable additionally route to the intended cell.
 export function TVFocusRow({children,style,...props}:ViewProps) {
-  if(!Platform.isTV)return <View style={style} {...props}>{children}</View>;
+  if(!Platform.isTV||!TVFocusGuideView)return <View style={style} {...props}>{children}</View>;
   return <TVFocusGuideView autoFocus style={style} {...props}>{children}</TVFocusGuideView>;
 }
