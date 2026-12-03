@@ -28,30 +28,27 @@ export default function DetailScreen() {
     loading,
     error,
     allSourcesLoaded,
+    sourceSearchPartial,
     init,
     setDetail,
-    abort,
     isFavorited,
     toggleFavorite,
   } = useDetailStore();
 
   useEffect(() => {
-    if (q) {
-      init(q, source, id);
-    }
-    return () => {
-      abort();
-    };
-  }, [abort, init, q, source, id]);
+    if (!q) return;
+    void init(q, source, id);
+    const owned = useDetailStore.getState().controller;
+    return () => { owned?.abort(); };
+  }, [init, q, source, id]);
 
   const handlePlay = (episodeIndex: number) => {
     if (!detail) return;
-    abort(); // Cancel any ongoing fetches
     router.push({
       pathname: "/play",
       params: {
         // Pass necessary identifiers, the rest will be in the store
-        q: detail.title,
+        title: detail.title,
         source: detail.source,
         id: detail.id.toString(),
         episodeIndex: episodeIndex.toString(),
@@ -59,7 +56,7 @@ export default function DetailScreen() {
     });
   };
 
-  if (loading) {
+  if (loading && !detail) {
     return <VideoLoadingAnimation showProgressBar={false} />;
   }
 
@@ -69,6 +66,7 @@ export default function DetailScreen() {
         <ThemedText type="subtitle" style={commonStyles.textMedium}>
           {error}
         </ThemedText>
+        <StyledButton text="重试" onPress={() => { if (q) void init(q, source, id); }} hasTVPreferredFocus />
       </ThemedView>
     );
 
@@ -144,6 +142,7 @@ export default function DetailScreen() {
             <View style={dynamicStyles.sourcesTitleContainer}>
               <ThemedText style={dynamicStyles.sourcesTitle}>播放源 ({searchResults.length})</ThemedText>
               {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
+                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { if (q) void init(q, source, id); }} />}
             </View>
             <View style={dynamicStyles.sourceList}>
               {searchResults.map((item, index) => {
@@ -226,6 +225,7 @@ export default function DetailScreen() {
               <View style={dynamicStyles.sourcesTitleContainer}>
                 <ThemedText style={dynamicStyles.sourcesTitle}>选择播放源 共 {searchResults.length} 个</ThemedText>
                 {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
+                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { if (q) void init(q, source, id); }} />}
               </View>
               <View style={dynamicStyles.sourceList}>
                 {searchResults.map((item, index) => {
