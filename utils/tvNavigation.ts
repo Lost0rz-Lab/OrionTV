@@ -22,7 +22,7 @@ export const SHELVES: Shelf[] = [
   {key:"documentary",title:"纪录片",type:"tv",tag:"纪录片"}
 ];
 export function supportedShelves(categories?: {movie:string[];tv:string[]}): Shelf[] {
-  return categories ? SHELVES.filter(s => categories[s.type].includes(s.tag)) : [];
+  return categories ? SHELVES.filter(s => Array.isArray(categories[s.type]) && categories[s.type].includes(s.tag)) : [];
 }
 export function heroItems<T extends {title:string;poster:string}>(shelves: Record<string,T[]>): T[] {
   const result:T[]=[]; const seen=new Set<string>();
