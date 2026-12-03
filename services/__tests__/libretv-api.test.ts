@@ -108,3 +108,23 @@ test("LibreTV login distinguishes security rejection, invalid password and rate 
     await expect(api.login(undefined, "test-only")).rejects.toThrow(message);
   }
 });
+
+test("a stalled login request times out and can be retried", async () => {
+  jest.useFakeTimers();
+  try {
+    const api = new API("https://tv.example.org/orion");
+    let signal: AbortSignal | null | undefined;
+    global.fetch = jest.fn((_input: RequestInfo | URL, options?: RequestInit) => {
+      signal = options?.signal;
+      return new Promise<Response>(() => {});
+    }) as typeof fetch;
+    const result = expect(api.login(undefined, "test-only")).rejects.toThrow("认证请求超时");
+    jest.advanceTimersByTime(15000);
+    await result;
+    expect(signal?.aborted).toBe(true);
+    global.fetch = jest.fn(async () => response({ok:true}, 200, "__Host-lt_session=abc.def; Path=/; Secure; HttpOnly")) as typeof fetch;
+    await expect(api.login(undefined, "test-only")).resolves.toEqual({ok:true});
+  } finally {
+    jest.useRealTimers();
+  }
+});
