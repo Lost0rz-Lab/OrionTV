@@ -46,6 +46,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence
+          job_root="$(mktemp -d "$RUNNER_TEMP/orion-job.XXXXXXXX")"
+          printf 'ORION_JOB_ROOT=%s\n' "$job_root" >> "$GITHUB_ENV"
           {
             git rev-parse HEAD
             sw_vers
@@ -76,21 +78,40 @@ jobs:
           test "$version" = '0.74.2-0'
           grep -q HERMES_ARTIFACT_FROM_MAVEN_LOCAL node_modules/react-native/sdks/hermes-engine/hermes-utils.rb
           relative="io/github/react-native-tvos/react-native-artifacts/$version"
-          # Keep the upstream local-artifact mechanism but isolate its cache per job.
-          python3 -c 'import os,pathlib; p=pathlib.Path("node_modules/react-native/sdks/hermes-engine/hermes-utils.rb"); s=p.read_text(); assert s.count("/tmp/maven-local/")==1; p.write_text(s.replace("/tmp/maven-local/",os.environ["RUNNER_TEMP"]+"/orion-maven-local/"))'
-          local_dir="$RUNNER_TEMP/orion-maven-local/$relative"
+          # Preserve the upstream local-artifact mechanism with a unique per-job root.
+          python3 -c 'import os,pathlib; p=pathlib.Path("node_modules/react-native/sdks/hermes-engine/hermes-utils.rb"); s=p.read_text(); assert s.count("/tmp/maven-local/")==1; p.write_text(s.replace("/tmp/maven-local/",os.environ["ORION_JOB_ROOT"]+"/orion-maven-local/"))'
+          local_dir="$ORION_JOB_ROOT/orion-maven-local/$relative"
           mkdir -p "$local_dir"
           for config in debug release; do
             name="react-native-artifacts-$version-hermes-ios-$config.tar.gz"
             url="https://repo.maven.apache.org/maven2/$relative/$name"
-            curl --fail --silent --show-error --location --connect-timeout 15 --max-time 180 --retry 2 --retry-max-time 400 --speed-time 30 --speed-limit 10240 "$url" -o "$local_dir/$name.part"
-            curl --fail --silent --show-error --location --connect-timeout 15 --max-time 30 --retry 2 "$url.sha1" -o "$local_dir/$name.sha1"
-            expected="$(awk '{print $1}' "$local_dir/$name.sha1")"
-            [[ "$expected" =~ ^[[:xdigit:]]{40}$ ]]
-            actual="$(shasum -a 1 "$local_dir/$name.part" | awk '{print $1}')"
-            test "$actual" = "$expected"
-            tar -tzf "$local_dir/$name.part" > /dev/null
-            mv "$local_dir/$name.part" "$local_dir/$name"
+            # SHA256 values from successful run 46922290264, which verified upstream SHA1.
+            case "$config" in
+              debug) pinned=897a92f54ade18c2e06490fb094eda22ce5388c61181fa9a8176fae1e23477d6 ;;
+              release) pinned=345d9c3398282ec2ac8bd648d2a0a1798fa41d10f259928f6f34db02bad429f3 ;;
+              *) exit 1 ;;
+            esac
+            verified=0
+            for attempt in 1 2 3 4; do
+              rm -f "$local_dir/$name.part" "$local_dir/$name.sha1"
+              echo "Hermes $config: attempt $attempt/4" | tee -a evidence/hermes-download.log
+              if curl --fail --silent --show-error --location --connect-timeout 15 --max-time 180 --speed-time 30 --speed-limit 10240 "$url" -o "$local_dir/$name.part" &&
+                 curl --fail --silent --show-error --location --connect-timeout 15 --max-time 30 "$url.sha1" -o "$local_dir/$name.sha1"; then
+                expected="$(awk '{print $1}' "$local_dir/$name.sha1")"
+                actual="$(shasum -a 1 "$local_dir/$name.part" | awk '{print $1}')"
+                sha256="$(shasum -a 256 "$local_dir/$name.part" | awk '{print $1}')"
+                if [[ "$expected" =~ ^[[:xdigit:]]{40}$ ]] && [[ "$actual" == "$expected" && "$sha256" == "$pinned" ]] &&
+                   tar -tzf "$local_dir/$name.part" > /dev/null; then
+                  mv "$local_dir/$name.part" "$local_dir/$name"
+                  verified=1
+                  break
+                fi
+              fi
+              echo "Hermes $config: transfer or integrity check failed" | tee -a evidence/hermes-download.log
+              rm -f "$local_dir/$name.part" "$local_dir/$name.sha1"
+              if [ "$attempt" -lt 4 ]; then sleep "$((attempt * 5))"; fi
+            done
+            test "$verified" -eq 1
             shasum -a 256 "$local_dir/$name" | tee -a evidence/hermes-sha256.txt
           done
       - name: CocoaPods
@@ -111,8 +132,8 @@ jobs:
           xcodebuild -list -json -workspace "$workspace" > evidence/schemes.json
           scheme="$(python3 -c 'import json; d=json.load(open("evidence/schemes.json")); print(next(s for s in d["workspace"]["schemes"] if s.lower()=="oriontv"))')"
           printf '%s\n' "$scheme" > evidence/scheme.txt
-          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk appletvsimulator -destination 'generic/platform=tvOS Simulator' -derivedDataPath "$RUNNER_TEMP/orion-sim" TVOS_DEPLOYMENT_TARGET=15.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/simulator-build.log
-          app="$RUNNER_TEMP/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
+          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk appletvsimulator -destination 'generic/platform=tvOS Simulator' -derivedDataPath "$ORION_JOB_ROOT/orion-sim" TVOS_DEPLOYMENT_TARGET=15.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/simulator-build.log
+          app="$ORION_JOB_ROOT/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
           test -d "$app"
           test -s "$app/main.jsbundle"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -x AppleTVSimulator
@@ -127,7 +148,7 @@ jobs:
           printf '%s\n' "$udid" > evidence/ci-simulator-udid.txt
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
-          app="$RUNNER_TEMP/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
+          app="$ORION_JOB_ROOT/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
           bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
           xcrun simctl install "$udid" "$app"
           xcrun simctl launch "$udid" "$bundle" | tee evidence/launch.txt
@@ -135,12 +156,15 @@ jobs:
           [[ "$pid" =~ ^[1-9][0-9]*$ ]]
           executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
           printf '%s\n' "$pid" > evidence/launch-pid.txt
-          sleep 15
-          xcrun simctl io "$udid" screenshot evidence/launch.png
-          # simctl launch returns a host PID. A launchd label need not contain the bundle ID.
-          ps -ww -p "$pid" -o stat= -o comm= | tee evidence/processes.txt
-          read -r state process < evidence/processes.txt
-          [[ "$state" != Z* && "${process##*/}" == "$executable" ]]
+          # Require the same live process at both 15s and 60s; retain both screenshots.
+          for checkpoint in 15 60; do
+            if [ "$checkpoint" -eq 15 ]; then sleep 15; else sleep 45; fi
+            xcrun simctl io "$udid" screenshot "evidence/launch-$checkpoint.png"
+            ps -ww -p "$pid" -o stat= -o comm= | tee "evidence/processes-$checkpoint.txt"
+            read -r state process < "evidence/processes-$checkpoint.txt"
+            [[ "$state" != Z* && "${process##*/}" == "$executable" ]]
+          done
+          cp evidence/launch-60.png evidence/launch.png
           echo "TVOS_SIMULATOR_PROCESS_ALIVE=PASS" | tee evidence/launch-receipt.txt
       - name: Collect simulator app diagnostics
         if: ${{ !cancelled() && steps.sim_launch.outcome != 'skipped' }}
@@ -148,7 +172,7 @@ jobs:
           set -u
           if [ -s evidence/ci-simulator-udid.txt ]; then
             udid="$(cat evidence/ci-simulator-udid.txt)"
-            app="$RUNNER_TEMP/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
+            app="$ORION_JOB_ROOT/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
             executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
             xcrun simctl spawn "$udid" log show --last 3m --style compact --predicate "process == \"$executable\"" > evidence/simulator-app.log 2>&1 || true
             if [ ! -s evidence/launch.png ]; then
@@ -162,8 +186,8 @@ jobs:
           set -euo pipefail
           workspaces=(ios/*.xcworkspace)
           scheme="$(cat evidence/scheme.txt)"
-          xcodebuild -workspace "${workspaces[0]}" -scheme "$scheme" -configuration Release -sdk appletvos -destination 'generic/platform=tvOS' -derivedDataPath "$RUNNER_TEMP/orion-device" TVOS_DEPLOYMENT_TARGET=15.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/device-build.log
-          app="$RUNNER_TEMP/orion-device/Build/Products/Release-appletvos/OrionTV.app"
+          xcodebuild -workspace "${workspaces[0]}" -scheme "$scheme" -configuration Release -sdk appletvos -destination 'generic/platform=tvOS' -derivedDataPath "$ORION_JOB_ROOT/orion-device" TVOS_DEPLOYMENT_TARGET=15.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/device-build.log
+          app="$ORION_JOB_ROOT/orion-device/Build/Products/Release-appletvos/OrionTV.app"
           test -d "$app"
           test -s "$app/main.jsbundle"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -x AppleTVOS
@@ -171,10 +195,11 @@ jobs:
           lipo -archs "$app/$executable" | tee evidence/device-arch.txt | grep -w arm64
           xcrun vtool -show-build "$app/$executable" | tee evidence/device-platform.txt
           grep -Eq 'platform[[:space:]]+TVOS([[:space:]]|$)' evidence/device-platform.txt
-          mkdir -p "$RUNNER_TEMP/ipa/Payload" artifacts
-          ditto "$app" "$RUNNER_TEMP/ipa/Payload/OrionTV.app"
-          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/artifacts/OrionTV-tvos-unsigned.ipa" Payload)
-          shasum -a 256 artifacts/*.ipa > evidence/SHA256SUMS
+          mkdir -p "$ORION_JOB_ROOT/ipa/Payload" artifacts
+          ditto "$app" "$ORION_JOB_ROOT/ipa/Payload/OrionTV.app"
+          (cd "$ORION_JOB_ROOT/ipa" && zip -qry "$GITHUB_WORKSPACE/artifacts/OrionTV-tvos-unsigned.ipa" Payload)
+          unzip -t artifacts/OrionTV-tvos-unsigned.ipa | tee evidence/ipa-integrity.txt
+          shasum -a 256 artifacts/OrionTV-tvos-unsigned.ipa > evidence/SHA256SUMS
           echo "TVOS_UNSIGNED_DEVICE_BUILD=PASS" | tee evidence/device-receipt.txt
       - name: Delete only CI-created simulator
         if: always()
