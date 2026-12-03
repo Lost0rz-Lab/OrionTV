@@ -10,6 +10,8 @@ const logger = Logger.withTag('SettingsStore');
 // 模块级引用：当前正在进行的 fetchServerConfig Promise。
 // 供 authStore.checkLoginStatus 直接 await，避免用固定超时轮询导致冷启动误判。
 let serverConfigPromise: Promise<void> | null = null;
+let configBase = "";
+let configGeneration = 0;
 
 /**
  * 获取当前正在进行的 fetchServerConfig Promise（若没有则返回 null）。
@@ -20,7 +22,8 @@ export function getServerConfigPromise(): Promise<void> | null {
 }
 
 interface SettingsState {
-  apiBaseUrl: string;
+  apiBaseUrl: string; // committed server address only
+  draftApiBaseUrl: string;
   m3uUrl: string;
   remoteInputEnabled: boolean;
   videoSource: {
@@ -31,6 +34,7 @@ interface SettingsState {
   };
   isModalVisible: boolean;
   serverConfig: ServerConfig | null;
+  serverConfigError: string | null;
   isLoadingServerConfig: boolean;
   loadSettings: () => Promise<void>;
   fetchServerConfig: () => Promise<void>;
@@ -45,11 +49,13 @@ interface SettingsState {
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   apiBaseUrl: "",
+  draftApiBaseUrl: "",
   m3uUrl: "",
   liveStreamSources: [],
   remoteInputEnabled: false,
   isModalVisible: false,
   serverConfig: null,
+  serverConfigError: null,
   isLoadingServerConfig: false,
   videoSource: {
     enabledAll: true,
@@ -57,55 +63,68 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
   loadSettings: async () => {
     const settings = await SettingsManager.get();
+    const base = settings.apiBaseUrl || "";
+    const changed = api.baseURL !== base || get().apiBaseUrl !== base;
+    if (changed) {
+      configGeneration++;
+      serverConfigPromise = null;
+      configBase = "";
+      api.setBaseUrl(base);
+      storageConfig.setScope(api.isLibreTV ? base + ":anonymous" : "");
+      storageConfig.setStorageType(undefined);
+    }
     set({
-      apiBaseUrl: settings.apiBaseUrl,
+      apiBaseUrl: base,
+      draftApiBaseUrl: base,
       m3uUrl: settings.m3uUrl,
       remoteInputEnabled: settings.remoteInputEnabled || false,
-      videoSource: settings.videoSource || {
-        enabledAll: true,
-        sources: {},
-      },
+      videoSource: settings.videoSource || { enabledAll: true, sources: {} },
+      ...(changed ? { serverConfig: null, serverConfigError: null, isLoadingServerConfig: false } : {})
     });
-    if (settings.apiBaseUrl) {
-      api.setBaseUrl(settings.apiBaseUrl);
-      storageConfig.setScope(api.isLibreTV ? settings.apiBaseUrl + ":anonymous" : "");
-      await get().fetchServerConfig();
-    }
+    if (base && !get().serverConfig) await get().fetchServerConfig();
   },
   fetchServerConfig: () => {
+    const base = api.baseURL;
+    if (!base || base !== get().apiBaseUrl) return Promise.resolve();
+    if (serverConfigPromise && configBase === base) return serverConfigPromise;
+    const generation = ++configGeneration;
+    configBase = base;
+    const current = () => configGeneration === generation && api.baseURL === base && get().apiBaseUrl === base;
     const p = (async () => {
-      set({ isLoadingServerConfig: true });
+      set({ isLoadingServerConfig: true, serverConfigError: null });
       try {
-        const base = api.baseURL;
         const config = await api.getServerConfig();
-        if (config && api.baseURL === base) {
+        if (config && current()) {
           storageConfig.setStorageType(config.StorageType);
           set({ serverConfig: config });
         }
       } catch (error) {
-        set({ serverConfig: null });
+        if (current()) set({ serverConfig: null, serverConfigError: error instanceof Error ? error.message : "服务器连接失败" });
         logger.error("Failed to fetch server config:", error);
       } finally {
-        set({ isLoadingServerConfig: false });
+        if (current()) {
+          serverConfigPromise = null;
+          set({ isLoadingServerConfig: false });
+        }
       }
     })();
     serverConfigPromise = p;
     return p;
   },
-  setApiBaseUrl: (url) => set({ apiBaseUrl: url }),
+  setApiBaseUrl: (url) => set({ draftApiBaseUrl: url }),
   setM3uUrl: (url) => set({ m3uUrl: url }),
   setRemoteInputEnabled: (enabled) => set({ remoteInputEnabled: enabled }),
   setVideoSource: (config) => set({ videoSource: config }),
   saveSettings: async () => {
-    const { apiBaseUrl, m3uUrl, remoteInputEnabled, videoSource } = get();
+    const { draftApiBaseUrl, m3uUrl, remoteInputEnabled, videoSource } = get();
     const currentSettings = await SettingsManager.get()
     const currentApiBaseUrl = currentSettings.apiBaseUrl;
-    let processedApiBaseUrl = apiBaseUrl.trim();
+    let processedApiBaseUrl = draftApiBaseUrl.trim();
     if (processedApiBaseUrl.endsWith("/")) {
       processedApiBaseUrl = processedApiBaseUrl.slice(0, -1);
     }
 
-    if (!/^https?:\/\//i.test(processedApiBaseUrl)) {
+    if (processedApiBaseUrl && !/^https?:\/\//i.test(processedApiBaseUrl)) {
       const hostPart = processedApiBaseUrl.split("/")[0];
       // Simple check for IP address format.
       const isIpAddress = /^((\d{1,3}\.){3}\d{1,3})(:\d+)?$/.test(hostPart);
@@ -119,22 +138,33 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       }
     }
 
+    if (processedApiBaseUrl) {
+      const parsed = new URL(processedApiBaseUrl);
+      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash)
+        throw new Error("服务器地址无效");
+      if (parsed.pathname.replace(/\/$/, "") === "/orion" && parsed.protocol !== "https:")
+        throw new Error("LibreTV 需要 HTTPS 地址");
+    }
     await SettingsManager.save({
       apiBaseUrl: processedApiBaseUrl,
       m3uUrl,
       remoteInputEnabled,
       videoSource,
     });
-    if ( currentApiBaseUrl !== processedApiBaseUrl) {
-      await AsyncStorage.setItem('authCookies', '');
+    const changed = api.baseURL !== processedApiBaseUrl || currentApiBaseUrl !== processedApiBaseUrl;
+    if (changed) {
+      await AsyncStorage.setItem("authCookies", "");
       await LoginCredentialsManager.clear();
-      set({ serverConfig: null });
+      configGeneration++;
+      serverConfigPromise = null;
+      configBase = "";
+      api.setBaseUrl(processedApiBaseUrl);
+      storageConfig.setScope(api.isLibreTV ? processedApiBaseUrl + ":anonymous" : "");
+      storageConfig.setStorageType(undefined);
     }
-    api.setBaseUrl(processedApiBaseUrl);
-    if (currentApiBaseUrl !== processedApiBaseUrl) storageConfig.setScope(api.isLibreTV ? processedApiBaseUrl + ":anonymous" : "");
-    // Also update the URL in the state so the input field shows the processed URL
-    set({ isModalVisible: false, apiBaseUrl: processedApiBaseUrl });
-    await get().fetchServerConfig();
+    set({ isModalVisible: false, apiBaseUrl: processedApiBaseUrl, draftApiBaseUrl: processedApiBaseUrl,
+      ...(changed ? { serverConfig: null, serverConfigError: null, isLoadingServerConfig: false } : {}) });
+    if (processedApiBaseUrl && (changed || !get().serverConfig)) await get().fetchServerConfig();
   },
   showModal: () => set({ isModalVisible: true }),
   hideModal: () => set({ isModalVisible: false }),
