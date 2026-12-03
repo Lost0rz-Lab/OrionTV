@@ -1,6 +1,6 @@
-import React,{createContext,useCallback,useContext,useMemo,useState} from "react";
+import React,{createContext,useCallback,useContext,useMemo,useState,useRef,useEffect} from "react";
 import {findNodeHandle,Platform,TVFocusGuideView,View,ViewProps} from "react-native";
-import {FocusRow,FocusSlot,slotKey,verticalTarget} from "@/utils/tvNavigation";
+import {FocusRow,FocusSlot,slotKey,verticalTarget,reconcileFocusNodes} from "@/utils/tvNavigation";
 
 type Registry={rows:FocusRow[];nodes:Record<string,number>;register:(key:string,tag:number|null)=>void};
 const Scope=createContext<Registry|null>(null);
@@ -9,11 +9,28 @@ const Slot=createContext<FocusSlot|null>(null);
 // Keep native handles in a screen-local registry, never share across routes.
 export function TVFocusScope({rows,children}:{rows:FocusRow[];children:React.ReactNode}) {
   const [nodes,setNodes]=useState<Record<string,number>>({});
+  const live=useRef<Record<string,number>>({});
+  const pending=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const mounted=useRef(true);
+  useEffect(()=>{
+    mounted.current=true;
+    return ()=>{
+      mounted.current=false;
+      if(pending.current!==null){clearTimeout(pending.current);pending.current=null;}
+    };
+  },[]);
   const register=useCallback((key:string,tag:number|null)=>{
-    setNodes(prev=>{
-      if(tag===null){if(!(key in prev))return prev;const next={...prev};delete next[key];return next;}
-      return prev[key]===tag?prev:{...prev,[key]:tag};
-    });
+    if(tag===null)delete live.current[key];
+    else live.current[key]=tag;
+    if(pending.current!==null||!mounted.current)return;
+    // Pressable can clear/reassign refs on rerender. Updating React state
+    // synchronously here creates a commit/ref/setState feedback loop.
+    pending.current=setTimeout(()=>{
+      pending.current=null;
+      if(!mounted.current)return;
+      const snapshot={...live.current};
+      setNodes(previous=>reconcileFocusNodes(previous,snapshot));
+    },0);
   },[]);
   const value=useMemo(()=>({rows,nodes,register}),[rows,nodes,register]);
   return <Scope.Provider value={Platform.isTV?value:null}>{children}</Scope.Provider>;
