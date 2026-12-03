@@ -126,6 +126,25 @@ app = once(app, "@implementation AppDelegate", """#if TARGET_OS_TV
 @implementation OrionSessionCookies
 RCT_EXPORT_MODULE(OrionSessionCookies)
 + (BOOL)requiresMainQueueSetup { return NO; }
+#if TARGET_OS_SIMULATOR
+- (NSDictionary *)constantsToExport
+{
+  NSString *raw = NSProcessInfo.processInfo.environment[@"ORION_HOME_FIXTURE_BASE"];
+  NSURLComponents *parts = raw.length ? [NSURLComponents componentsWithString:raw] : nil;
+  BOOL local = [parts.scheme isEqualToString:@"https"] &&
+      [parts.host isEqualToString:@"127.0.0.1"] && parts.port != nil &&
+      [parts.path isEqualToString:@"/orion"] && !parts.user && !parts.password &&
+      !parts.query && !parts.fragment;
+  return @{@"homeFixtureBase": local ? raw : @""};
+}
+
+RCT_EXPORT_METHOD(reportHomeLayout)
+{
+  if (![[self constantsToExport][@"homeFixtureBase"] length]) return;
+  NSString *cache = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+  [@"PASS" writeToFile:[cache stringByAppendingPathComponent:@"orion-home-layout.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+#endif
 
 // Never follow redirects carrying an authentication request or cookie.
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
