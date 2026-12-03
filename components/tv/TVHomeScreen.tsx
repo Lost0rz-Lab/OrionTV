@@ -26,11 +26,23 @@ export default function TVHomeScreen(){
   const [heroCategory,setHeroCategory]=useState("movie-hot");
   const [heroIndex,setHeroIndex]=useState(0);
   const [heroPaused,setHeroPaused]=useState(false);
+  const [heroBatch,setHeroBatch]=useState(0);
+  const [fixtureProbePassed,setFixtureProbePassed]=useState(false);
+  useEffect(()=>{
+    const fixture=NativeModules.OrionSessionCookies?.homeFixtureBase;
+    if(!fixture||!signedIn||!NativeModules.OrionDirectProbe?.sample)return;
+    let current=true;
+    void NativeModules.OrionDirectProbe.sample(fixture.replace(/\/orion$/,"/direct-fixture/sample.ts"),false).then((sample:any)=>{
+      if(current&&sample.bytes===196*1024&&sample.elapsedMs>0&&sample.responseMs>0)setFixtureProbePassed(true);
+    }).catch(()=>{});
+    return ()=>{current=false;};
+  },[signedIn]);
   const [meta,setMeta]=useState<{key:string;data?:DoubanDetail;error?:boolean}|null>(null);
   const [favorited,setFavorited]=useState(false);
   const cache=useRef(new Map<string,DoubanDetail>());
   const category=definitions.find(s=>s.key===heroCategory)||definitions[0];
-  const heroes=(category?rows[category.key]?.items||[]:[]).filter(item=>item.poster).slice(0,10);
+  const pool=(category?rows[category.key]?.items||[]:[]).filter(item=>item.poster);
+  const heroes=pool.slice(heroBatch*10,heroBatch*10+10);
   const hero=heroes[heroIndex%Math.max(1,heroes.length)];
   const heroKey=hero?storageConfig.scope+"|"+hero.mediaType+"|"+hero.id:"";
   const detail=meta?.key===heroKey?meta.data:undefined;
@@ -61,7 +73,7 @@ export default function TVHomeScreen(){
   const cycleCategory=()=>{
     if(!definitions.length)return;
     setHeroCategory(definitions[(definitions.findIndex(s=>s.key===category?.key)+1)%definitions.length].key);
-    setHeroIndex(0);
+    setHeroIndex(0);setHeroBatch(0);
   };
   const favoriteHero=async()=>{
     if(!hero||!signedIn)return;
@@ -139,7 +151,7 @@ export default function TVHomeScreen(){
                   style={{position:"absolute",top:0,bottom:0,left:(i*8)+"%",width:"8.1%",backgroundColor:"rgba(10,12,20,"+opacity+")"}}/>)}
                 <TVFocusRow style={styles.heroTop}>
                   <TVFocusCell row="hero-top" index={0}><StyledButton {...heroFocus} text={(category?.title||"热门电影")+" ▾"} onPress={cycleCategory}/></TVFocusCell>
-                  <TVFocusCell row="hero-top" index={1}><StyledButton {...heroFocus} text="换一批" onPress={()=>{if(category){if(rows[category.key]?.more){more(category);setHeroIndex(0);}else refreshShelf(category);}}}/></TVFocusCell>
+                  <TVFocusCell row="hero-top" index={1}><StyledButton {...heroFocus} text="换一批" onPress={()=>{if(category){if((heroBatch+1)*10<pool.length){setHeroBatch(b=>b+1);setHeroIndex(0);if(rows[category.key]?.more)more(category);}else if(rows[category.key]?.more){more(category);}else{setHeroBatch(0);setHeroIndex(0);refreshShelf(category);}}}}/></TVFocusCell>
                 </TVFocusRow>
                 <View style={styles.heroText}>
                   <Text style={styles.kicker}>豆瓣 · {category?.title||"精选推荐"}</Text>
@@ -179,7 +191,7 @@ export default function TVHomeScreen(){
               if(!row.items.length&&!row.error&&!row.more)return null;
               return renderShelf(s.key,s.title,row.items,extra);
             })}
-            {NativeModules.OrionSessionCookies?.homeFixtureBase && showHero && rows["movie-hot"]?.items.length>0 && rows["tv-hot"]?.items.length>0 && rows["movie-high"]?.items.length>0 && <View style={{height:2}} onLayout={()=>NativeModules.OrionSessionCookies.reportHomeLayout()}/>}
+            {NativeModules.OrionSessionCookies?.homeFixtureBase && showHero && fixtureProbePassed && !!detail?.synopsis && !!detail?.actors?.length && !!detail?.directors?.length && rows["movie-hot"]?.items.length>0 && rows["tv-hot"]?.items.length>0 && rows["movie-high"]?.items.length>0 && <View style={{height:2}} onLayout={()=>NativeModules.OrionSessionCookies.reportHomeLayout()}/>}
             {!shelves.length&&!showRecords&&<Text style={styles.message}>当前服务器没有可用的推荐分类</Text>}
           </ScrollView>
         </View>
