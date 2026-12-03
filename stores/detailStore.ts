@@ -17,6 +17,7 @@ interface DetailState {
   loading: boolean;
   error: string | null;
   allSourcesLoaded: boolean;
+  sourceSearchPartial: boolean;
   controller: AbortController | null;
   isFavorited: boolean;
   failedSources: Set<string>; // 记录失败的source列表
@@ -37,6 +38,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
   loading: true,
   error: null,
   allSourcesLoaded: false,
+  sourceSearchPartial: false,
   controller: null,
   isFavorited: false,
   failedSources: new Set(),
@@ -59,10 +61,97 @@ const useDetailStore = create<DetailState>((set, get) => ({
       detail: null,
       error: null,
       allSourcesLoaded: false,
+      sourceSearchPartial: false,
+      failedSources: new Set(),
+      sources: [],
+      isFavorited: false,
       controller: newController,
     });
 
     const { videoSource } = useSettingsStore.getState();
+    const base = api.baseURL;
+    const current = () => !signal.aborted && get().controller === newController && api.baseURL === base;
+    // LibreTV search already exposes progressive results. Never await the
+    // full multi-source/pagination crawl before rendering a playable detail.
+    if (api.isLibreTV) {
+      let selected: SearchResult | undefined;
+      const exactRequested = !!preferredSource && preferredSource !== "douban" && !!id;
+      const enabled = (x: SearchResult) => videoSource.enabledAll || videoSource.sources[x.source];
+      const playable = (x: SearchResult) => Array.isArray(x.episodes) && x.episodes.length > 0;
+      const sameWork = (x: SearchResult, y: SearchResult) => x.title === y.title &&
+        !!y.year && x.year === y.year && !!y.type_name && x.type_name === y.type_name;
+      const publish = (items: SearchResult[]) => {
+        if (!current()) return;
+        const matches = items.filter(x => x.title === q && enabled(x));
+        if (!selected) selected = matches.find(playable);
+        if (!selected) return;
+        const primary = selected;
+        const unique = new Map<string, SearchResult>([[primary.source, primary]]);
+        for (const item of items) {
+          if (enabled(item) && playable(item) && sameWork(item, primary) &&
+              !unique.has(item.source)) unique.set(item.source, item);
+        }
+        const results = Array.from(unique.values());
+        set(state => {
+          const active = state.detail && results.find(x => x.source === state.detail?.source && String(x.id) === String(state.detail?.id));
+          return {
+            searchResults: results,
+            sources: results.map(x => ({source:x.source,source_name:x.source_name,resolution:undefined})),
+            detail: active || (!playable(primary) ? results.find(playable) : primary) || primary,
+            loading: false, error: null,
+          };
+        });
+      };
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      try {
+        // Bound detail discovery as a whole. Partial confirmed sources survive.
+        const discovery = (async () => {
+          if (exactRequested) {
+            const exact = await api.getVideoDetail(preferredSource!, id!, signal);
+            if (!current()) return;
+            if (String(exact.id) !== String(id) || exact.source !== preferredSource) throw new Error("DETAIL_ID_MISMATCH");
+            selected = {...exact, episodes:exact.episodes || [], year:exact.year || ""} as SearchResult;
+            publish([selected]);
+          }
+          const result = await api.searchVideos(q, signal, publish);
+          if (!current()) return;
+          if (!selected) {
+            selected = result.results.filter(x => x.title === q && enabled(x)).find(playable);
+          }
+          publish(result.results);
+          if (current()) set({sourceSearchPartial: Boolean(result.partial)});
+        })();
+        await Promise.race([discovery, new Promise<void>(resolve => {
+          deadline = setTimeout(() => {
+            if (current()) {
+              timedOut = true;
+              set({loading:false,allSourcesLoaded:true,sourceSearchPartial:true,
+                error:get().detail ? null : "片源搜索超时，请重试"});
+              newController.abort();
+            }
+            resolve();
+          }, 30000);
+        })]);
+        if (current() && !get().detail) set({error:"未找到可播放片源，请重试"});
+      } catch (error) {
+        if (current()) set({sourceSearchPartial:true,
+          error:get().detail ? null : "片源搜索失败，请检查网络后重试"});
+      } finally {
+        if (deadline !== undefined) clearTimeout(deadline);
+        if (current() || (timedOut && get().controller === newController && api.baseURL === base))
+          set({loading:false,allSourcesLoaded:true});
+      }
+      const shown = get().detail;
+      if (current() && shown) {
+        void FavoriteManager.isFavorited(shown.source, String(shown.id)).then(isFavorited => {
+          if (current() && get().detail?.source === shown.source && String(get().detail?.id) === String(shown.id))
+            set({isFavorited});
+        }).catch(() => {});
+      }
+      return;
+    }
+
 
     const processAndSetResults = async (results: SearchResult[], merge = false) => {
       const resolutionStart = performance.now();
@@ -111,37 +200,8 @@ const useDetailStore = create<DetailState>((set, get) => ({
     };
 
     try {
-      // The LibreTV contract supports exact source+ID detail; do not substitute a same-name remake.
-      if (api.isLibreTV && preferredSource && preferredSource !== "douban" && id) {
-        const exact = await api.getVideoDetail(preferredSource, id, signal);
-        if (signal.aborted) return;
-        if (String(exact.id) !== String(id) || exact.source !== preferredSource)
-          throw new Error("DETAIL_ID_MISMATCH");
-        const selected = { ...exact, episodes: exact.episodes || [], year: exact.year || "" } as SearchResult;
-        await processAndSetResults([selected], false);
-        set({ loading: false });
-        try {
-          const response = await api.searchVideos(q, signal);
-          if (signal.aborted) return;
-          const alternatives = response.results.filter(x => x.title === selected.title &&
-            x.source !== selected.source && !!selected.year && x.year === selected.year &&
-            !!selected.type_name && x.type_name === selected.type_name &&
-            (videoSource.enabledAll || videoSource.sources[x.source]));
-          await processAndSetResults(alternatives, true);
-        } catch { /* Exact source stays selected even if alternatives fail. */ }
-      } else if (api.isLibreTV) {
-        const response = await api.searchVideos(q, signal);
-        if (signal.aborted) return;
-        const matches = response.results.filter(x => x.title === q &&
-          (videoSource.enabledAll || videoSource.sources[x.source]));
-        const selected = matches.find(x => x.episodes.length > 0) || matches[0];
-        const compatible = selected ? matches.filter(x => x === selected ||
-          (x.source !== selected.source && !!selected.year && x.year === selected.year &&
-          !!selected.type_name && x.type_name === selected.type_name)) : [];
-        await processAndSetResults(compatible, false);
-        set({ loading: false });
-      // Optimization for favorite navigation
-      } else if (preferredSource && id) {
+      // Original Orion server compatibility.
+      if (preferredSource && id) {
         const searchPreferredStart = performance.now();
         logger.info(`[PERF] API searchVideo (preferred) START - source: ${preferredSource}, query: "${q}"`);
         
@@ -348,7 +408,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
     set({ detail });
     const { source, id } = detail;
     const isFavorited = await FavoriteManager.isFavorited(source, id.toString());
-    set({ isFavorited });
+    if (get().detail?.source === source && String(get().detail?.id) === String(id)) set({ isFavorited });
   },
 
   abort: () => {
