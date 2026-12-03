@@ -128,3 +128,21 @@ test("a stalled login request times out and can be retried", async () => {
     jest.useRealTimers();
   }
 });
+
+test("a pre-login 401 cannot invalidate the newly authenticated session", async () => {
+  const api = new API("https://tv.example.org/orion");
+  let release!: (r: Response) => void;
+  const restore = jest.fn(async () => false);
+  api.setSessionRestorer(restore);
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/api/login"))
+      return response({ok:true}, 200, "__Host-lt_session=abc.def; Path=/; Secure; HttpOnly");
+    return new Promise<Response>(resolve => { release = resolve; });
+  }) as typeof fetch;
+  const stale = expect(api.getFavorites()).rejects.toThrow("STALE_AUTH_REQUEST");
+  await api.login(undefined, "test-only");
+  release(response({error:"login_required"},401));
+  await stale;
+  expect(restore).not.toHaveBeenCalled();
+  expect(api.getPlaybackHeaders("https://tv.example.org/orion/api/play")?.Cookie).toBe("__Host-lt_session=abc.def");
+});
