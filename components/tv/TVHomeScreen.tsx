@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from "react";
-import {ActivityIndicator,Image,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
+import {ActivityIndicator,Image,Modal,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useRouter} from "expo-router";
 
 import {api,DoubanDetail} from "@/services/api";
@@ -26,6 +26,7 @@ export default function TVHomeScreen(){
   const [heroCategory,setHeroCategory]=useState("movie-hot");
   const [heroIndex,setHeroIndex]=useState(0);
   const [heroPaused,setHeroPaused]=useState(false);
+  const [metadataOpen,setMetadataOpen]=useState(false);
   const [heroBatch,setHeroBatch]=useState(0);
   const [fixtureProbePassed,setFixtureProbePassed]=useState(false);
   useEffect(()=>{
@@ -65,10 +66,10 @@ export default function TVHomeScreen(){
     return ()=>{current=false;};
   },[heroKey,signedIn,screenFocused]);
   useEffect(()=>{
-    if(!screenFocused||heroPaused||filter!=="all"||heroes.length<2)return;
+    if(!screenFocused||heroPaused||metadataOpen||filter!=="all"||heroes.length<2)return;
     const timer=setInterval(()=>setHeroIndex(i=>(i+1)%heroes.length),7500);
     return ()=>clearInterval(timer);
-  },[screenFocused,heroPaused,filter,heroes.length,heroCategory]);
+  },[screenFocused,heroPaused,metadataOpen,filter,heroes.length,heroCategory]);
   const move=(delta:number)=>setHeroIndex(i=>(i+delta+heroes.length)%Math.max(1,heroes.length));
   const cycleCategory=()=>{
     if(!definitions.length)return;
@@ -125,6 +126,10 @@ export default function TVHomeScreen(){
     </View>
   );
   return <View style={styles.screen}>
+    {showHero&&art&&<View pointerEvents="none" style={StyleSheet.absoluteFillObject}>
+      <Image source={art} resizeMode="cover" blurRadius={18} style={styles.pageAmbient} onError={()=>setLargeFailed(heroKey)}/>
+      <View style={[StyleSheet.absoluteFillObject,{backgroundColor:"rgba(8,10,19,.74)"}]}/>
+    </View>}
     <TVFocusScope rows={focusRows}>
       <TVFocusRow style={styles.nav}>
         <Text style={styles.brand}>OrionTV</Text>
@@ -161,10 +166,10 @@ export default function TVHomeScreen(){
                   {!!(detail?.directors?.length||detail?.actors?.length)&&<Text numberOfLines={2} style={styles.people}>{[
                     detail?.directors?.length?"导演："+detail.directors.slice(0,2).join(" / "):null,
                     detail?.actors?.length?"主演："+detail.actors.slice(0,5).join(" / "):null].filter(Boolean).join("   ")}</Text>}
-                  <Text numberOfLines={4} style={styles.description}>{detail?.synopsis||(!metadataSupported?"服务器尚未提供豆瓣详情":meta?.key===heroKey&&meta.error?"豆瓣详情暂不可用，可直接搜索播放":"正在读取剧情简介…")}</Text>
+                  <Text numberOfLines={4} style={styles.description}>{detail?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.key===heroKey&&meta.error?"豆瓣详情暂不可用，可直接搜索播放":"正在读取剧情简介…")}</Text>
                   <TVFocusRow style={styles.heroChoices}>
                     <TVFocusCell row="hero-actions" index={0}><StyledButton {...heroFocus} text="▶ 搜索并播放" onPress={()=>open(hero)} textStyle={styles.navText}/></TVFocusCell>
-                    <TVFocusCell row="hero-actions" index={1}><StyledButton {...heroFocus} text="查看详情" onPress={()=>open(hero)} textStyle={styles.navText}/></TVFocusCell>
+                    <TVFocusCell row="hero-actions" index={1}><StyledButton {...heroFocus} text="查看详情" onPress={()=>setMetadataOpen(true)} textStyle={styles.navText}/></TVFocusCell>
                     <TVFocusCell row="hero-actions" index={2}><StyledButton {...heroFocus} text={favorited?"★ 已收藏":"☆ 收藏"} onPress={()=>void favoriteHero()} textStyle={styles.navText}/></TVFocusCell>
                   </TVFocusRow>
                 </View>
@@ -197,10 +202,36 @@ export default function TVHomeScreen(){
         </View>
       )}
     </TVFocusScope>
+    {hero&&<Modal visible={metadataOpen} animationType="fade" transparent onRequestClose={()=>setMetadataOpen(false)}>
+      <View style={styles.detailBackdrop}>
+        <View style={styles.detailPanel}>
+          <Image source={api.getImageSource(hero.poster)} resizeMode="contain" style={styles.detailPoster}/>
+          <View style={styles.detailBody}>
+            <Text style={styles.kicker}>豆瓣影片资料</Text>
+            <Text style={styles.heroTitle} numberOfLines={2}>{detail?.title||hero.title}</Text>
+            <Text style={styles.heroMeta}>{[detail?.rating||hero.rate?"豆瓣 "+(detail?.rating||hero.rate)+" / 10":null,detail?.year||hero.year,...(detail?.genres||[]),detail?.ratingCount?detail.ratingCount.toLocaleString()+" 人评价":null].filter(Boolean).join(" · ")}</Text>
+            {!!detail?.directors?.length&&<Text style={styles.people}>导演：{detail.directors.join(" / ")}</Text>}
+            {!!detail?.actors?.length&&<Text style={styles.people}>主演：{detail.actors.join(" / ")}</Text>}
+            <ScrollView style={styles.detailPlot}>
+              <Text style={styles.description}>{detail?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.key===heroKey&&meta.error?"暂时无法读取详情":"正在读取剧情简介…")}</Text>
+            </ScrollView>
+            <View style={styles.heroChoices}>
+              <StyledButton text="▶ 搜索并播放" hasTVPreferredFocus onPress={()=>{setMetadataOpen(false);open(hero);}}/>
+              <StyledButton text={favorited?"★ 已收藏":"☆ 收藏"} onPress={()=>void favoriteHero()}/>
+              <StyledButton text="返回" onPress={()=>setMetadataOpen(false)}/>
+            </View>
+          </View>
+        </View>
+      </View>
+    </Modal>}
   </View>;
 }
 const styles=StyleSheet.create({
   screen:{flex:1,backgroundColor:"#101014",paddingTop:28},
+  pageAmbient:{...StyleSheet.absoluteFillObject,width:"100%",height:"100%",opacity:.55},
+  detailBackdrop:{flex:1,backgroundColor:"rgba(0,0,0,.8)",alignItems:"center",justifyContent:"center",padding:56},
+  detailPanel:{width:"90%",maxHeight:"92%",backgroundColor:"#141922",borderRadius:20,padding:32,flexDirection:"row",gap:32},
+  detailPoster:{width:"27%",height:430,borderRadius:12},detailBody:{flex:1,minHeight:420},detailPlot:{maxHeight:230,marginBottom:12},
   nav:{flexDirection:"row",alignItems:"center",paddingHorizontal:48,paddingBottom:16,gap:12},
   brand:{fontSize:34,fontWeight:"800",color:"#fff",marginRight:28},
   navButton:{minWidth:100},navText:{fontSize:19,fontWeight:"600"},
