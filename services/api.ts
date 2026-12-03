@@ -146,6 +146,7 @@ export class API {
       this.cookieLoaded = true;
       await this.refreshNativeCookie();
     }
+    if (base !== this.baseURL || epoch !== this.authEpoch) throw new Error("STALE_AUTH_REQUEST");
     const result = await this._fetch("/api/session");
     const session = await result.json();
     if (base !== this.baseURL || epoch !== this.authEpoch) throw new Error("STALE_AUTH_REQUEST");
