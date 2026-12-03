@@ -12,6 +12,10 @@ const response = (body: any, status = 200, cookie?: string) => ({
 const item = (id: string, source: string) => ({
   id, source, title: "Test", poster: "", episodes: [], year: "2024", source_name: source
 });
+// A missing mock must never escape to a real network destination.
+beforeEach(() => {
+  global.fetch = jest.fn(async () => { throw new Error("UNMOCKED_TEST_NETWORK"); }) as typeof fetch;
+});
 afterEach(() => { global.fetch = originalFetch; jest.clearAllMocks(); });
 test("walks source cursors and per-source pages, preserving stable IDs and emitting progressive results", async () => {
   const api = new API("https://tv.example.org/orion");
@@ -271,7 +275,12 @@ test("business 401 does not erase a still-valid authoritative session", async ()
 test("concurrent cold session checks share one cookie read and one native request", async () => {
   const oldBridge = NativeModules.OrionSessionCookies;
   let release!: (value: string) => void;
-  const read = jest.fn(() => new Promise<string>(resolve => { release = resolve; }));
+  let announceRead!: () => void;
+  const readStarted = new Promise<void>(resolve => { announceRead = resolve; });
+  const read = jest.fn(() => new Promise<string>(resolve => {
+    release = resolve;
+    announceRead();
+  }));
   const requestJSON = jest.fn(async (_base: string, path: string, _method: string, _body: string, cookie: string) => {
     expect(path).toBe("/api/session");
     expect(cookie).toBe("__Host-lt_session=abc.def");
@@ -282,11 +291,12 @@ test("concurrent cold session checks share one cookie read and one native reques
     const api = new API("https://native.example.org/orion");
     const one = api.getSession();
     const two = api.getSession();
-    await Promise.resolve();
-    expect(read).toHaveBeenCalledTimes(1);
+    await readStarted;
     release("abc.def");
     await Promise.all([one,two]);
+    expect(read).toHaveBeenCalledTimes(1);
     expect(requestJSON).toHaveBeenCalledTimes(1);
+    expect(api.getSessionDiagnostics().hasCookie).toBe(true);
   } finally { NativeModules.OrionSessionCookies = oldBridge; }
 });
 test("cookie storage failure is observable and does not invalidate verified in-memory session", async () => {
