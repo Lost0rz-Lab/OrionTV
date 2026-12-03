@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from "react";
-import {ActivityIndicator,Image,Pressable,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
+import {ActivityIndicator,Image,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useRouter} from "expo-router";
-import {LinearGradient} from "expo-linear-gradient";
+
 import {api} from "@/services/api";
 import {StyledButton} from "@/components/StyledButton";
 import VideoCard from "@/components/VideoCard.tv";
@@ -33,7 +33,7 @@ export default function TVHomeScreen(){
     ...(showHero?[{key:"hero",count:heroes.length}]:[]),
     ...(showRecords?[{key:"resume",count:records.length}]:[]),
     ...shelves.map(s=>({key:s.key,count:(rows[s.key]?.items.length||0)+
-      (rows[s.key]&&(rows[s.key].more||rows[s.key].error)?1:0)}))];
+      (rows[s.key]&&(!rows[s.key].loading||rows[s.key].items.length>0)&&(rows[s.key].more||rows[s.key].error)?1:0)}))];
   const open=(item:RowItem)=>router.push({pathname:"/detail",params:{q:item.title,source:item.source,...(item.source!=="douban"?{id:item.id}:{})}});
   const card=(item:RowItem,index:number,row:string)=>(
     <TVFocusCell key={item.source+":"+item.id} row={row} index={index}>
@@ -69,15 +69,12 @@ export default function TVHomeScreen(){
       ):!signedIn?(
         <View style={styles.center}><Text style={styles.message}>请先登录 LibreTV</Text></View>
       ):(
-        <TVFocusRow style={styles.contentGuide}>
+        <View style={styles.contentGuide}>
           <ScrollView style={styles.content} showsVerticalScrollIndicator={false} removeClippedSubviews={false}
             contentContainerStyle={styles.contentPadding}>
             {showHero&&hero&&(
               <View style={[styles.hero,{height:Math.max(340,Math.min(480,height*.46))}]}>
-                <Image source={api.getImageSource(hero.poster)} resizeMode="cover" blurRadius={24}
-                  style={[StyleSheet.absoluteFillObject,{opacity:.28,width:"100%",height:"100%"}]}/>
-                <LinearGradient colors={["#101014","rgba(16,16,20,.92)","rgba(16,16,20,.12)"]}
-                  start={{x:0,y:.5}} end={{x:1,y:.5}} style={StyleSheet.absoluteFillObject}/>
+                <View style={[StyleSheet.absoluteFillObject,{backgroundColor:"#202028"}]}/>
                 <Image source={api.getImageSource(hero.poster)} resizeMode="contain" style={[styles.heroPoster,{width:Math.min(width*.36,490)}]}/>
                 <View style={styles.heroText}>
                   <Text style={styles.kicker}>豆瓣 · 精选推荐</Text>
@@ -109,9 +106,10 @@ export default function TVHomeScreen(){
               if(!row.items.length&&!row.error&&!row.more)return null;
               return renderShelf(s.key,s.title,row.items,extra);
             })}
+            {NativeModules.OrionSessionCookies?.homeFixtureBase && showHero && rows["movie-hot"]?.items.length>0 && rows["tv-hot"]?.items.length>0 && rows["movie-high"]?.items.length>0 && <View style={{height:2}} onLayout={()=>NativeModules.OrionSessionCookies.reportHomeLayout()}/>}
             {!shelves.length&&!showRecords&&<Text style={styles.message}>当前服务器没有可用的推荐分类</Text>}
           </ScrollView>
-        </TVFocusRow>
+        </View>
       )}
     </TVFocusScope>
   </View>;
