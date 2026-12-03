@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import CookieManager from "@react-native-cookies/cookies";
+import { NativeModules } from "react-native";
 
 // region: --- Interface Definitions ---
 export interface DoubanItem {
@@ -108,8 +108,11 @@ export class API {
   private async refreshNativeCookie(): Promise<void> {
     const base = this.baseURL;
     try {
-      const cookies = await CookieManager.get(base);
-      const value = cookies["__Host-lt_session"]?.value;
+      // The tvOS build exposes an explicit bridge to NSURLSession's cookie store.
+      // Do not import the iOS-only cookie package: it throws on module evaluation
+      // when its native module is absent (including tvOS).
+      const bridge = NativeModules.OrionSessionCookies;
+      const value = bridge?.readSessionCookie ? await bridge.readSessionCookie(base) : null;
       if (this.baseURL === base && value && /^[\w.-]+$/.test(value))
         this.nativeCookie = "__Host-lt_session=" + value;
     } catch { /* Cookie jar behavior is verified by the session endpoint. */ }

@@ -58,6 +58,44 @@ source = once(source,
 
 app = delegate.read_text()
 app = once(app, "@implementation AppDelegate", """#if TARGET_OS_TV
+#import <React/RCTBridgeModule.h>
+
+@interface OrionSessionCookies : NSObject <RCTBridgeModule>
+@end
+
+@implementation OrionSessionCookies
+RCT_EXPORT_MODULE(OrionSessionCookies)
++ (BOOL)requiresMainQueueSetup { return NO; }
+
+RCT_EXPORT_METHOD(readSessionCookie:(NSString *)baseURL
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSURLComponents *parts = [NSURLComponents componentsWithString:baseURL];
+  if (![parts.scheme.lowercaseString isEqualToString:@"https"] ||
+      parts.host.length == 0 || parts.user.length || parts.password.length ||
+      ![parts.path isEqualToString:@"/orion"]) {
+    resolve((id)kCFNull);
+    return;
+  }
+  parts.path = @"/orion/api/session";
+  parts.query = nil;
+  parts.fragment = nil;
+  NSArray<NSHTTPCookie *> *cookies =
+      [[NSHTTPCookieStorage sharedHTTPCookieStorage] cookiesForURL:parts.URL];
+  for (NSHTTPCookie *cookie in cookies) {
+    if ([cookie.name isEqualToString:@"__Host-lt_session"] &&
+        cookie.isSecure && [cookie.path isEqualToString:@"/"] &&
+        [cookie.domain.lowercaseString isEqualToString:parts.host.lowercaseString] &&
+        (!cookie.expiresDate || [cookie.expiresDate timeIntervalSinceNow] > 0)) {
+      resolve(cookie.value);
+      return;
+    }
+  }
+  resolve((id)kCFNull);
+}
+@end
+
 @interface RCTAppDelegate (OrionTVScene)
 - (UIWindow *)orionAttachWindowScene:(UIWindowScene *)scene;
 @end

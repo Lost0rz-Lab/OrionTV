@@ -2,9 +2,6 @@ import { API } from "../api";
 jest.mock("@react-native-async-storage/async-storage", () => ({
   __esModule: true, default: { setItem: jest.fn(), getItem: jest.fn() }
 }));
-jest.mock("@react-native-cookies/cookies", () => ({
-  __esModule: true, default: { get: jest.fn(async () => ({})) }
-}));
 const originalFetch = global.fetch;
 const response = (body: any, status = 200, cookie?: string) => ({
   status, ok: status >= 200 && status < 300,
@@ -55,4 +52,10 @@ test("session cookie stays on the configured host and is cleared on URL change",
   expect(api.getPlaybackHeaders("https://elsewhere.example.org/orion/api/play")).toBeUndefined();
   api.setBaseUrl("https://elsewhere.example.org/orion");
   expect(api.getPlaybackHeaders("https://elsewhere.example.org/orion/api/play")).toBeUndefined();
+});
+
+test("cold session validation does not require an iOS-only cookie module", async () => {
+  const api = new API("https://tv.example.org/orion");
+  global.fetch = jest.fn(async () => response({ok:true,role:"viewer"})) as typeof fetch;
+  await expect(api.getSession()).resolves.toEqual({ok:true,role:"viewer"});
 });
