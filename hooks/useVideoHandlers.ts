@@ -55,7 +55,7 @@ export const useVideoHandlers = ({
   const onLoadStart = useCallback(() => {
     if (!currentEpisode?.url) return;
     
-    console.info(`[PERF] Video onLoadStart - starting to load video: ${currentEpisode.url.substring(0, 100)}...`);
+    console.info(`[PERF] Video onLoadStart - starting to load video: [redacted media URL]`);
     usePlayerStore.setState({ isLoading: true });
   }, [currentEpisode?.url]);
 
@@ -74,7 +74,7 @@ export const useVideoHandlers = ({
                          errorString.includes('SocketTimeoutException');
     
     if (isSSLError) {
-      console.error(`[SSL_ERROR] SSL certificate validation failed for URL: ${currentEpisode.url}`);
+      console.error(`[SSL_ERROR] SSL certificate validation failed for URL: [redacted media URL]`);
       Toast.show({ 
         type: "error", 
         text1: "SSL证书错误，正在尝试其他播放源...",
@@ -82,7 +82,7 @@ export const useVideoHandlers = ({
       });
       usePlayerStore.getState().handleVideoError('ssl', currentEpisode.url);
     } else if (isNetworkError) {
-      console.error(`[NETWORK_ERROR] Network connection failed for URL: ${currentEpisode.url}`);
+      console.error(`[NETWORK_ERROR] Network connection failed for URL: [redacted media URL]`);
       Toast.show({ 
         type: "error", 
         text1: "网络连接失败，正在尝试其他播放源...",
@@ -90,7 +90,7 @@ export const useVideoHandlers = ({
       });
       usePlayerStore.getState().handleVideoError('network', currentEpisode.url);
     } else {
-      console.error(`[VIDEO_ERROR] Other video error for URL: ${currentEpisode.url}`);
+      console.error(`[VIDEO_ERROR] Other video error for URL: [redacted media URL]`);
       Toast.show({ 
         type: "error", 
         text1: "视频播放失败，正在尝试其他播放源...",
@@ -102,7 +102,7 @@ export const useVideoHandlers = ({
 
   // 优化的Video组件props
   const videoProps = useMemo(() => ({
-    source: { uri: currentEpisode?.url || '', headers: api.getPlaybackHeaders(currentEpisode?.url || '') },
+    source: { uri: currentEpisode?.url || '', headers: api.getPlaybackHeaders(currentEpisode?.url || '') || (api.isLibreTV ? {"User-Agent":"OrionTV/1.3.14"} : undefined) },
     posterSource: api.getImageSource(detail?.poster ?? ""),
     resizeMode: ResizeMode.CONTAIN,
     rate: playbackRate,
