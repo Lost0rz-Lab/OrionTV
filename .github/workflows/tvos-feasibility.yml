@@ -65,7 +65,7 @@ jobs:
       - name: Install locked JavaScript dependencies
         run: yarn install --frozen-lockfile --non-interactive
       - name: Verify LibreTV client contract
-        run: ./node_modules/.bin/jest --ci --runInBand --no-cache services/__tests__/libretv-api.test.ts stores/__tests__/settingsStore.test.ts
+        run: ./node_modules/.bin/jest --ci --runInBand --no-cache services/__tests__/libretv-api.test.ts stores/__tests__/settingsStore.test.ts stores/__tests__/detailStore.test.ts
       - name: Generate native project
         run: |
           set -euo pipefail
