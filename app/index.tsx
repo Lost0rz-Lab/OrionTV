@@ -17,9 +17,18 @@ import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import { useApiConfig, getApiConfigErrorMessage } from "@/hooks/useApiConfig";
 import { Colors } from "@/constants/Colors";
 
+import TVHomeScreen from "@/components/tv/TVHomeScreen";
+import { useSettingsStore } from "@/stores/settingsStore";
+
 const LOAD_MORE_THRESHOLD = 200;
 
 export default function HomeScreen() {
+  const base = useSettingsStore(s=>s.apiBaseUrl);
+  const libre = /\/orion\/?$/.test(base);
+  return Platform.isTV && libre ? <TVHomeScreen key={base}/> : <LegacyHomeScreen/>;
+}
+
+function LegacyHomeScreen() {
   const router = useRouter();
   const colorScheme = "dark";
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
