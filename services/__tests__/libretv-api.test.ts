@@ -173,14 +173,17 @@ test("manual login owns the session state; late checks cannot reopen the prompt"
   auth.setState({ isLoggedIn: false, isLoginModalVisible: true });
   let release!: (r: Response) => void;
   let count = 0;
+  let started!: () => void;
+  const requestStarted = new Promise<void>(resolve => { started = resolve; });
   global.fetch = jest.fn(async (input: RequestInfo | URL) => {
     if (String(input).endsWith("/api/login"))
       return response({ok:true}, 200, "__Host-lt_session=abc.def; Path=/; Secure; HttpOnly");
     count++;
-    if (count === 1) return new Promise<Response>(resolve => { release = resolve; });
+    if (count === 1) return new Promise<Response>(resolve => { release = resolve; started(); });
     return response({ok:true,role:"viewer"});
   }) as typeof fetch;
   const stale = auth.getState().checkLoginStatus(api.baseURL);
+  await requestStarted;
   await auth.getState().loginLibreTV("test-only", () => {});
   release(response({error:"login_required"},401));
   await stale;
@@ -249,4 +252,63 @@ test("tvOS login reports absent cookie before attempting a protected session req
     await expect(api.login(undefined,"test-only")).rejects.toThrow("未收到有效会话 Cookie");
     expect(requestJSON).toHaveBeenCalledTimes(1);
   } finally { NativeModules.OrionSessionCookies = oldBridge; }
+});
+
+test("business 401 does not erase a still-valid authoritative session", async () => {
+  const api = new API("https://tv.example.org/orion");
+  const restore = jest.fn(async () => false);
+  api.setSessionRestorer(restore);
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/api/login")) return response({ok:true}, 200, "__Host-lt_session=abc.def; Path=/; Secure; HttpOnly");
+    if (String(input).endsWith("/api/session")) return response({ok:true,role:"viewer"});
+    return response({error:"login_required"},401);
+  }) as typeof fetch;
+  await api.login(undefined,"test-only");
+  await expect(api.getFavorites()).rejects.toThrow("会话仍有效");
+  expect(api.getSessionDiagnostics().hasCookie).toBe(true);
+  expect(restore).not.toHaveBeenCalled();
+});
+test("concurrent cold session checks share one cookie read and one native request", async () => {
+  const oldBridge = NativeModules.OrionSessionCookies;
+  let release!: (value: string) => void;
+  const read = jest.fn(() => new Promise<string>(resolve => { release = resolve; }));
+  const requestJSON = jest.fn(async (_base: string, path: string, _method: string, _body: string, cookie: string) => {
+    expect(path).toBe("/api/session");
+    expect(cookie).toBe("__Host-lt_session=abc.def");
+    return {status:200,body:JSON.stringify({ok:true,role:"viewer"}),sessionCookie:""};
+  });
+  NativeModules.OrionSessionCookies = {requestJSON,readSessionCookie:read};
+  try {
+    const api = new API("https://native.example.org/orion");
+    const one = api.getSession();
+    const two = api.getSession();
+    await Promise.resolve();
+    expect(read).toHaveBeenCalledTimes(1);
+    release("abc.def");
+    await Promise.all([one,two]);
+    expect(requestJSON).toHaveBeenCalledTimes(1);
+  } finally { NativeModules.OrionSessionCookies = oldBridge; }
+});
+test("cookie storage failure is observable and does not invalidate verified in-memory session", async () => {
+  const oldBridge = NativeModules.OrionSessionCookies;
+  const requestJSON = jest.fn(async (_base: string, path: string) => ({
+    status:200,body:JSON.stringify({ok:true,role:"viewer"}),sessionCookie:path === "/api/login" ? "__Host-lt_session=abc.def" : ""
+  }));
+  NativeModules.OrionSessionCookies = {requestJSON,writeSessionCookie:jest.fn(async () => false)};
+  try {
+    const api = new API("https://native.example.org/orion");
+    await api.login(undefined,"test-only");
+    await api.getSession();
+    expect(api.getSessionDiagnostics()).toEqual({hasCookie:true,persistence:"failed",transport:"native"});
+  } finally { NativeModules.OrionSessionCookies = oldBridge; }
+});
+test("poster and HLS request headers are limited to the exact configured origin and approved paths", async () => {
+  const api = new API("https://tv.example.org/orion");
+  global.fetch = jest.fn(async () => response({ok:true},200,"__Host-lt_session=abc.def; Path=/; Secure; HttpOnly")) as typeof fetch;
+  await api.login(undefined,"test-only");
+  expect(api.getImageSource("https://img1.doubanio.com/a.jpg").headers?.Cookie).toBe("__Host-lt_session=abc.def");
+  expect(api.getImageSource("https://elsewhere.example.org/a.jpg").headers).toBeUndefined();
+  expect(api.getPlaybackHeaders("https://tv.example.org/media-proxy?ticket=test")?.Cookie).toBe("__Host-lt_session=abc.def");
+  expect(api.getPlaybackHeaders("https://elsewhere.example.org/media-proxy?ticket=test")).toBeUndefined();
+  expect(api.getPlaybackHeaders("https://tv.example.org/unrelated")).toBeUndefined();
 });
