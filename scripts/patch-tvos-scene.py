@@ -56,9 +56,69 @@ source = once(source,
 
 - (void)applicationDidEnterBackground:(UIApplication *)application""")
 
+# The locked Expo AV implementation supplies all shared cookies and arbitrary HTTP
+# headers to AVURLAsset. For the LibreTV adapter, use the public scoped cookie
+# option instead of an unscoped Cookie header, including HLS child requests.
+expo_av = Path("node_modules/expo-av")
+assert json.loads((expo_av / "package.json").read_text())["version"] == "14.0.7"
+av_dir = expo_av / "ios/EXAV"
+media_header = r"""#pragma once
+#import <AVFoundation/AVFoundation.h>
+
+static inline NSDictionary *OrionMediaAssetOptions(NSURL *url, NSDictionary *originalHeaders)
+{
+  NSDictionary *headers = originalHeaders ?: @{};
+  NSArray *allCookies = [[NSHTTPCookieStorage sharedHTTPCookieStorage] cookies] ?: @[];
+  NSString *identity = nil;
+  NSString *cookie = nil;
+  NSMutableDictionary *scopedHeaders = [headers mutableCopy];
+  for (NSString *key in headers) {
+    if ([key caseInsensitiveCompare:@"User-Agent"] == NSOrderedSame) identity = headers[key];
+    if ([key caseInsensitiveCompare:@"Cookie"] == NSOrderedSame) {
+      cookie = headers[key];
+      [scopedHeaders removeObjectForKey:key];
+    }
+  }
+  if (![identity isEqualToString:@"OrionTV/1.3.14"])
+    return @{ AVURLAssetHTTPCookiesKey: allCookies, @"AVURLAssetHTTPHeaderFieldsKey": headers };
+
+  NSArray *scopedCookies = @[];
+  if ([url.scheme.lowercaseString isEqualToString:@"https"] && url.host.length &&
+      !url.user.length && !url.password.length &&
+      [@[@"/orion/api/play", @"/media-proxy"] containsObject:url.path] &&
+      [cookie isKindOfClass:[NSString class]] &&
+      [cookie rangeOfString:@"^__Host-lt_session=[A-Za-z0-9_.-]+$" options:NSRegularExpressionSearch].location != NSNotFound) {
+    NSString *header = [cookie stringByAppendingString:@"; Path=/; Secure; HttpOnly; SameSite=Lax"];
+    for (NSHTTPCookie *entry in [NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie":header} forURL:url]) {
+      if ([entry.name isEqualToString:@"__Host-lt_session"] && entry.isSecure &&
+          [entry.path isEqualToString:@"/"] &&
+          [entry.domain.lowercaseString isEqualToString:url.host.lowercaseString]) {
+        scopedCookies = @[entry];
+        break;
+      }
+    }
+  }
+  return @{ AVURLAssetHTTPCookiesKey: scopedCookies, @"AVURLAssetHTTPHeaderFieldsKey": scopedHeaders };
+}
+"""
+(av_dir / "OrionMediaAuth.h").write_text(media_header)
+(native / "OrionMediaAuth.h").write_text(media_header)
+av_player = av_dir / "EXAVPlayerData.m"
+av_source = av_player.read_text()
+av_source = once(av_source,
+    "  AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:assetUrl options:@{AVURLAssetHTTPCookiesKey : cookies, @\\"AVURLAssetHTTPHeaderFieldsKey\\": _headers}];",
+    """#if TARGET_OS_TV
+  AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:assetUrl options:OrionMediaAssetOptions(assetUrl, _headers)];
+#else
+  AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:assetUrl options:@{AVURLAssetHTTPCookiesKey : cookies, @"AVURLAssetHTTPHeaderFieldsKey": _headers}];
+#endif""")
+av_source = '#import "OrionMediaAuth.h"\n' + av_source
+av_player.write_text(av_source)
+
 app = delegate.read_text()
 app = once(app, "@implementation AppDelegate", """#if TARGET_OS_TV
 #import <React/RCTBridgeModule.h>
+#import "OrionMediaAuth.h"
 
 @interface OrionSessionCookies : NSObject <RCTBridgeModule, NSURLSessionTaskDelegate>
 @end
@@ -235,6 +295,34 @@ RCT_EXPORT_METHOD(readSessionCookie:(NSString *)baseURL
 }
 
 #if TARGET_OS_SIMULATOR
+// Drive AVPlayer through the same AVURLAsset options as the patched Expo AV.
+static void OrionRunMediaFixture(NSString *base, NSString *cookie, void (^completion)(BOOL))
+{
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NSURL *url = [NSURL URLWithString:[base stringByAppendingString:@"/api/play"]];
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url
+      options:OrionMediaAssetOptions(url, @{@"User-Agent":@"OrionTV/1.3.14", @"Cookie":cookie})];
+    AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
+    AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
+    player.muted = YES;
+    [player play];
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    __block NSInteger ticks = 0;
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), NSEC_PER_SEC / 4, NSEC_PER_SEC / 20);
+    dispatch_source_set_event_handler(timer, ^{
+      ticks++;
+      BOOL played = CMTimeGetSeconds(player.currentTime) > 0.25;
+      if (played || item.status == AVPlayerItemStatusFailed || player.error || ticks >= 120) {
+        [player pause];
+        dispatch_source_cancel(timer);
+        dispatch_source_set_event_handler(timer, ^{});
+        completion(played);
+      }
+    });
+    dispatch_resume(timer);
+  });
+}
+
 // CI-only integration probe. It uses the same exported native methods and a
 // normal TLS connection to a loopback fixture; never accepts a real server or
 // password. No TLS trust override is used and device builds omit this code.
@@ -271,6 +359,8 @@ RCT_EXPORT_METHOD(readSessionCookie:(NSString *)baseURL
             if (![restored isEqual:@"fixture.valid"]) { finish(@"FAIL:READBACK"); return; }
             [self requestJSON:base path:@"/api/session" method:@"GET" body:@"" cookie:[@"__Host-lt_session=" stringByAppendingString:restored] resolver:^(id resumed) {
               if (!ok(resumed, @"viewer")) { finish(@"FAIL:RESTORE"); return; }
+              OrionRunMediaFixture(base, cookie, ^(BOOL played) {
+                if (!played) { finish(@"FAIL:HLS_PLAYBACK"); return; }
               [self requestJSON:base path:@"/api/logout" method:@"POST" body:@"" cookie:cookie resolver:^(id loggedOut) {
                 if ([loggedOut[@"status"] integerValue] != 200) { finish(@"FAIL:LOGOUT"); return; }
                 [self writeSessionCookie:base cookie:@"" resolver:^(id cleared) {
@@ -280,6 +370,7 @@ RCT_EXPORT_METHOD(readSessionCookie:(NSString *)baseURL
                   } rejecter:fail];
                 } rejecter:fail];
               } rejecter:fail];
+              });
             } rejecter:fail];
           } rejecter:fail];
         } rejecter:fail];
