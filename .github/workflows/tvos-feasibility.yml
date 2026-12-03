@@ -64,6 +64,8 @@ jobs:
           python3 -c 'import json; d=json.load(open("evidence/available-devices.json"))["devices"]; assert any("tvOS" in k and any(x.get("isAvailable") and "Apple TV" in x["name"] for x in v) for k,v in d.items()), "No available Apple TV simulator"'
       - name: Install locked JavaScript dependencies
         run: yarn install --frozen-lockfile --non-interactive
+      - name: Verify LibreTV client contract
+        run: ./node_modules/.bin/jest --ci --runInBand --no-cache services/__tests__/libretv-api.test.ts
       - name: Generate native project
         run: |
           set -euo pipefail

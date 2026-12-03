@@ -29,6 +29,8 @@ export default function SearchScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const textInputRef = useRef<TextInput>(null);
+  const searchController = useRef<AbortController | null>(null);
+  useEffect(() => () => searchController.current?.abort(), []);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const { showModal: showRemoteModal, lastMessage, targetPage, clearMessage } = useRemoteControlStore();
   const { remoteInputEnabled } = useSettingsStore();
@@ -65,10 +67,17 @@ export default function SearchScreen() {
       return;
     }
     Keyboard.dismiss();
+    searchController.current?.abort();
+    const controller = new AbortController();
+    searchController.current = controller;
+    setResults([]);
     setLoading(true);
     setError(null);
     try {
-      const response = await api.searchVideos(term);
+      const response = await api.searchVideos(term, controller.signal, items => {
+        if (!controller.signal.aborted && searchController.current === controller) setResults(items);
+      });
+      if (controller.signal.aborted || searchController.current !== controller) return;
       if (response.results.length > 0) {
         setResults(response.results);
         if (response.partial) Toast.show({ type: "info", text1: "部分来源搜索未完成" });
@@ -76,10 +85,11 @@ export default function SearchScreen() {
         setError(response.partial ? "部分来源不可用，请稍后重试" : "没有找到相关内容");
       }
     } catch (err) {
-      setError("搜索失败，请稍后重试。");
+      if (controller.signal.aborted || searchController.current !== controller) return;
+      setError("搜索未完整完成，请稍后重试。");
       logger.info("Search failed:", err);
     } finally {
-      setLoading(false);
+      if (searchController.current === controller && !controller.signal.aborted) setLoading(false);
     }
   };
 
@@ -147,9 +157,11 @@ export default function SearchScreen() {
         )}
       </View>
 
-      {loading ? (
+      {loading && results.length > 0 && <ThemedText>正在继续搜索其他来源…</ThemedText>}
+      {error && results.length > 0 && <ThemedText style={dynamicStyles.errorText}>{error}</ThemedText>}
+      {loading && results.length === 0 ? (
         <VideoLoadingAnimation showProgressBar={false} />
-      ) : error ? (
+      ) : error && results.length === 0 ? (
         <View style={[commonStyles.center, { flex: 1 }]}>
           <ThemedText style={dynamicStyles.errorText}>{error}</ThemedText>
         </View>
@@ -157,8 +169,8 @@ export default function SearchScreen() {
         <CustomScrollView
           data={results}
           renderItem={renderItem}
-          loading={loading}
-          error={error}
+          loading={loading && results.length === 0}
+          error={results.length ? null : error}
           emptyMessage="输入关键词开始搜索"
         />
       )}

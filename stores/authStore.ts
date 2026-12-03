@@ -63,7 +63,12 @@ const useAuthStore = create<AuthState>((set, get) => ({
         return;
       }
 
-      if (serverConfig.AuthRequired && api.isLibreTV) {
+      if (api.isLibreTV) {
+        if (serverConfig.AuthRequired !== true || serverConfig.ApiVersion !== "libretv-orion-v1") {
+          set({ isLoggedIn: false, isLoginModalVisible: false });
+          Toast.show({ type: "error", text1: "LibreTV API 版本不兼容" });
+          return;
+        }
         try {
           const session = await api.getSession();
           if (api.baseURL !== apiBaseUrl) return;

@@ -68,8 +68,9 @@ const useDetailStore = create<DetailState>((set, get) => ({
       const resolutionStart = performance.now();
       logger.info(`[PERF] Resolution detection START - processing ${results.length} sources`);
       
+      const unique = api.isLibreTV ? Array.from(new Map(results.map(r => [r.source, r])).values()) : results;
       const resultsWithResolution = await Promise.all(
-        results.map(async (searchResult) => {
+        unique.map(async (searchResult) => {
           let resolution;
           const m3u8Start = performance.now();
           try {
@@ -124,7 +125,8 @@ const useDetailStore = create<DetailState>((set, get) => ({
           if (signal.aborted) return;
           const alternatives = response.results.filter(x => x.title === selected.title &&
             x.source !== selected.source && !!selected.year && x.year === selected.year &&
-            !!selected.type_name && x.type_name === selected.type_name);
+            !!selected.type_name && x.type_name === selected.type_name &&
+            (videoSource.enabledAll || videoSource.sources[x.source]));
           await processAndSetResults(alternatives, true);
         } catch { /* Exact source stays selected even if alternatives fail. */ }
       } else if (api.isLibreTV) {
@@ -132,7 +134,11 @@ const useDetailStore = create<DetailState>((set, get) => ({
         if (signal.aborted) return;
         const matches = response.results.filter(x => x.title === q &&
           (videoSource.enabledAll || videoSource.sources[x.source]));
-        await processAndSetResults(matches, false);
+        const selected = matches.find(x => x.episodes.length > 0) || matches[0];
+        const compatible = selected ? matches.filter(x => x === selected ||
+          (x.source !== selected.source && !!selected.year && x.year === selected.year &&
+          !!selected.type_name && x.type_name === selected.type_name)) : [];
+        await processAndSetResults(compatible, false);
         set({ loading: false });
       // Optimization for favorite navigation
       } else if (preferredSource && id) {

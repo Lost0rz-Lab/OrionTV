@@ -106,10 +106,12 @@ export class API {
   }
 
   private async refreshNativeCookie(): Promise<void> {
+    const base = this.baseURL;
     try {
-      const cookies = await CookieManager.get(this.baseURL);
+      const cookies = await CookieManager.get(base);
       const value = cookies["__Host-lt_session"]?.value;
-      if (value && /^[\w.-]+$/.test(value)) this.nativeCookie = "__Host-lt_session=" + value;
+      if (this.baseURL === base && value && /^[\w.-]+$/.test(value))
+        this.nativeCookie = "__Host-lt_session=" + value;
     } catch { /* Cookie jar behavior is verified by the session endpoint. */ }
   }
 
@@ -144,13 +146,18 @@ export class API {
       const origin = new URL(base);
       if (origin.protocol !== "https:" || origin.username || origin.password)
         throw new Error("LIBRETV_HTTPS_REQUIRED");
-      options = { ...options, credentials: "include", headers: {
-        ...options.headers, Origin: origin.origin,
-      } };
+      const headers = new Headers(options.headers);
+      headers.set("Origin", origin.origin);
+      // Do not attach a previous session to a fresh login or to public configuration.
+      if (this.nativeCookie && url !== "/api/login" && url !== "/api/server-config")
+        headers.set("Cookie", this.nativeCookie);
+      options = { ...options, credentials: "include", headers };
     }
     const response = await fetch(`${base}${url}`, options);
+    if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
 
     if (response.status === 401) {
+      if (this.isLibreTV) this.nativeCookie = "";
       // 会话过期：自动重登后重试一次（登录接口本身除外，避免循环）
       if (this.sessionRestorer && !url.startsWith("/api/login") && url !== "/api/session" && url !== "/api/logout") {
         const restored = await this.sessionRestorer();
@@ -176,6 +183,7 @@ export class API {
   }
 
   async login(username?: string | undefined, password?: string): Promise<{ ok: boolean }> {
+    const base = this.baseURL;
     const response = await this._fetch("/api/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -187,7 +195,8 @@ export class API {
     if (this.isLibreTV) {
       const match = cookies?.match(/(?:^|,\s*)__Host-lt_session=([\w.-]+)/);
       this.nativeCookie = match ? "__Host-lt_session=" + match[1] : "";
-      await this.refreshNativeCookie();
+      if (!this.nativeCookie) await this.refreshNativeCookie();
+      if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
     } else if (cookies) {
       await AsyncStorage.setItem("authCookies", cookies);
     }
@@ -292,21 +301,70 @@ export class API {
     return response.json();
   }
 
-  async searchVideos(query: string, signal?: AbortSignal): Promise<{ results: SearchResult[]; partial?: boolean }> {
+  async searchVideos(query: string, signal?: AbortSignal,
+    onProgress?: (items: SearchResult[]) => void): Promise<{ results: SearchResult[]; partial?: boolean }> {
     const url = `/api/search?q=${encodeURIComponent(query)}`;
     if (!this.isLibreTV) return (await this._fetch(url, { signal })).json();
+    const base = this.baseURL;
     const results = new Map<string, SearchResult>();
     const cursors = new Set<string>();
+    const pending: { source: string; page: number }[] = [];
+    const visited = new Set<string>();
     let cursor: string | null = "0", partial = false;
+    const assertActive = () => {
+      if (signal?.aborted) throw new Error("SEARCH_CANCELLED");
+      if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
+    };
+    const append = (items: SearchResult[]) => {
+      assertActive();
+      for (const item of items) results.set(item.source + "+" + item.id, item);
+      onProgress?.(Array.from(results.values()));
+    };
+    const enqueue = (source: string, page: number) => {
+      if (!/^[\w-]{1,120}$/.test(source) || !Number.isInteger(page) || page < 2 || page > 100) {
+        partial = true; return;
+      }
+      const key = source + ":" + page;
+      if (visited.has(key) || visited.size >= 200) { partial = true; return; }
+      visited.add(key);
+      pending.push({ source, page });
+    };
     do {
-      if (cursors.has(cursor)) throw new Error("INVALID_SEARCH_CURSOR");
+      assertActive();
+      if (cursors.has(cursor)) { partial = true; break; }
       cursors.add(cursor);
       const page = await (await this._fetch(url + "&cursor=" + encodeURIComponent(cursor), { signal })).json();
-      for (const item of page.results as SearchResult[]) results.set(item.source + "+" + item.id, item);
+      append(page.results as SearchResult[]);
       partial ||= Boolean(page.partial);
+      for (const task of page.pendingPages || []) enqueue(task.source, task.page);
       cursor = typeof page.nextCursor === "string" ? page.nextCursor : null;
       if (cursors.size >= 84 && cursor) { partial = true; break; }
     } while (cursor !== null);
+    while (pending.length) {
+      assertActive();
+      const batch = pending.splice(0, 3);
+      const pages = await Promise.all(batch.map(async task => {
+        try {
+          const path = "/api/search/one?q=" + encodeURIComponent(query) +
+            "&resourceId=" + encodeURIComponent(task.source) + "&page=" + task.page;
+          const page = await (await this._fetch(path, { signal })).json();
+          return { task, page };
+        } catch (error) {
+          assertActive();
+          if (error instanceof Error && error.message === "UNAUTHORIZED") throw error;
+          return { task, page: null };
+        }
+      }));
+      for (const { task, page } of pages) {
+        if (!page) { partial = true; continue; }
+        append(page.results as SearchResult[]);
+        partial ||= Boolean(page.truncated);
+        if (page.nextPage != null) {
+          if (page.nextPage <= task.page) partial = true;
+          else enqueue(task.source, page.nextPage);
+        }
+      }
+    }
     return { results: Array.from(results.values()), partial };
   }
 
