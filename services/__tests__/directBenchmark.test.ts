@@ -1,3 +1,7 @@
+jest.mock("@react-native-async-storage/async-storage",()=>({getItem:jest.fn(async()=>null),setItem:jest.fn(async()=>{})}));
+jest.mock("../storageConfig",()=>({storageConfig:{scope:"test",scopedKey:(key:string)=>"test:"+key}}));
+jest.mock("../api",()=>({api:{isLibreTV:true}}));
+
 import {parsePlaylist,safeDirectURL,sampleLabel} from "../directBenchmark";
 test("direct samples never use the proxy endpoint or a private literal address",()=>{
   for(const url of ["http://cdn.example.com/a.m3u8","https://127.0.0.1/a.m3u8",
