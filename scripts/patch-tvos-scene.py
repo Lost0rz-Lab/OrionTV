@@ -103,6 +103,7 @@ static inline NSDictionary *OrionMediaAssetOptions(NSURL *url, NSDictionary *ori
 """
 (av_dir / "OrionMediaAuth.h").write_text(media_header)
 (native / "OrionMediaAuth.h").write_text(media_header)
+(native / "OrionDirectProbe.h").write_text(Path("scripts/orion-direct-probe.h").read_text())
 av_player = av_dir / "EXAVPlayerData.m"
 av_source = av_player.read_text()
 av_source = once(av_source,
@@ -119,6 +120,7 @@ app = delegate.read_text()
 app = once(app, "@implementation AppDelegate", """#if TARGET_OS_TV
 #import <React/RCTBridgeModule.h>
 #import "OrionMediaAuth.h"
+#import "OrionDirectProbe.h"
 
 @interface OrionSessionCookies : NSObject <RCTBridgeModule, NSURLSessionTaskDelegate>
 @end
