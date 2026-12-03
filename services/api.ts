@@ -113,7 +113,11 @@ export class API {
       // Do not import the iOS-only cookie package: it throws on module evaluation
       // when its native module is absent (including tvOS).
       const bridge = NativeModules.OrionSessionCookies;
-      const value = bridge?.readSessionCookie ? await bridge.readSessionCookie(base) : null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const value = bridge?.readSessionCookie ? await Promise.race([
+        bridge.readSessionCookie(base),
+        new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 2000); })
+      ]).finally(() => { if (timer !== undefined) clearTimeout(timer); }) : null;
       if (this.baseURL === base && value && /^[\w.-]+$/.test(value))
         this.nativeCookie = "__Host-lt_session=" + value;
     } catch { /* Cookie jar behavior is verified by the session endpoint. */ }
@@ -162,7 +166,28 @@ export class API {
         headers.set("Cookie", this.nativeCookie);
       options = { ...options, credentials: "include", headers };
     }
-    const response = await fetch(`${base}${url}`, options);
+    // Bound authentication requests, including stalled native network operations.
+    const authRequest = this.isLibreTV && ["/api/login", "/api/session", "/api/server-config"].includes(url);
+    let response: Response;
+    if (authRequest) {
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        response = await Promise.race([
+          fetch(`${base}${url}`, { ...options, signal: controller.signal }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              reject(new Error("认证请求超时（15 秒），请检查网络后重试"));
+              controller.abort();
+            }, 15000);
+          })
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    } else {
+      response = await fetch(`${base}${url}`, options);
+    }
     if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
 
     if (response.status === 401) {
