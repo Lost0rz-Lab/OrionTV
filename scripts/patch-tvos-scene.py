@@ -166,18 +166,42 @@ RCT_EXPORT_METHOD(writeSessionCookie:(NSString *)baseURL
   }
   base.path = @"/orion/api/session";
   NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
-  for (NSHTTPCookie *old in [storage cookiesForURL:base.URL]) {
-    if ([old.name isEqualToString:@"__Host-lt_session"] &&
-        [old.domain.lowercaseString isEqualToString:base.host.lowercaseString] &&
-        [old.path isEqualToString:@"/"]) [storage deleteCookie:old];
-  }
+  NSHTTPCookie *replacement = nil;
   if (cookie.length) {
     NSString *header = [cookie stringByAppendingString:@"; Path=/; Max-Age=604800; HttpOnly; Secure; SameSite=Lax"];
     for (NSHTTPCookie *entry in [NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie":header} forURL:base.URL]) {
       if ([entry.name isEqualToString:@"__Host-lt_session"] && entry.isSecure &&
           [entry.domain.lowercaseString isEqualToString:base.host.lowercaseString] &&
-          [entry.path isEqualToString:@"/"]) [storage setCookie:entry];
+          [entry.path isEqualToString:@"/"] &&
+          [[@"__Host-lt_session=" stringByAppendingString:entry.value] isEqualToString:cookie]) {
+        replacement = entry;
+        break;
+      }
     }
+    if (!replacement) {
+      reject(@"ORION_COOKIE", @"Session cookie could not be parsed", nil);
+      return;
+    }
+  }
+  for (NSHTTPCookie *old in [storage cookiesForURL:base.URL]) {
+    if ([old.name isEqualToString:@"__Host-lt_session"] &&
+        [old.domain.lowercaseString isEqualToString:base.host.lowercaseString] &&
+        [old.path isEqualToString:@"/"]) [storage deleteCookie:old];
+  }
+  if (replacement) [storage setCookie:replacement];
+  BOOL found = NO;
+  BOOL matched = NO;
+  for (NSHTTPCookie *entry in [storage cookiesForURL:base.URL]) {
+    if ([entry.name isEqualToString:@"__Host-lt_session"] &&
+        [entry.domain.lowercaseString isEqualToString:base.host.lowercaseString] &&
+        [entry.path isEqualToString:@"/"]) {
+      found = YES;
+      if (entry.isSecure && [[@"__Host-lt_session=" stringByAppendingString:entry.value] isEqualToString:cookie]) matched = YES;
+    }
+  }
+  if ((replacement && !matched) || (!replacement && found)) {
+    reject(@"ORION_COOKIE_STORAGE", @"Session cookie storage readback failed", nil);
+    return;
   }
   resolve(@YES);
 }
@@ -209,6 +233,60 @@ RCT_EXPORT_METHOD(readSessionCookie:(NSString *)baseURL
   }
   resolve([NSNull null]);
 }
+
+#if TARGET_OS_SIMULATOR
+// CI-only integration probe. It uses the same exported native methods and a
+// normal TLS connection to a loopback fixture; never accepts a real server or
+// password. No TLS trust override is used and device builds omit this code.
+- (void)runNativeAuthFixture:(NSString *)base
+{
+  NSURLComponents *parts = [NSURLComponents componentsWithString:base];
+  if (![parts.host isEqualToString:@"127.0.0.1"] ||
+      ![parts.scheme isEqualToString:@"https"] || ![parts.path isEqualToString:@"/orion"]) return;
+  NSString *receipt = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/orion-native-auth-test.txt"];
+  void (^finish)(NSString *) = ^(NSString *result) {
+    [result writeToFile:receipt atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSLog(@"ORION_NATIVE_AUTH_TEST=%@", result);
+  };
+  RCTPromiseRejectBlock fail = ^(NSString *code, NSString *message, NSError *error) {
+    finish([@"FAIL:" stringByAppendingString:code ?: @"UNKNOWN"]);
+  };
+  BOOL (^ok)(id, NSString *) = ^BOOL(id value, NSString *role) {
+    if (![value isKindOfClass:[NSDictionary class]] || [value[@"status"] integerValue] != 200) return NO;
+    NSData *data = [value[@"body"] dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *body = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    return [body isKindOfClass:[NSDictionary class]] && [body[@"ok"] boolValue] && [body[@"role"] isEqualToString:role];
+  };
+  [self requestJSON:base path:@"/api/login" method:@"POST" body:@"{\\"password\\":\\"fixture-only\\"}" cookie:@""
+    resolver:^(id login) {
+      if (!ok(login, @"viewer") || ![login[@"sessionCookie"] isEqualToString:@"__Host-lt_session=fixture.valid"]) {
+        finish(@"FAIL:LOGIN_OR_COOKIE"); return;
+      }
+      NSString *cookie = login[@"sessionCookie"];
+      [self requestJSON:base path:@"/api/session" method:@"GET" body:@"" cookie:cookie resolver:^(id verified) {
+        if (!ok(verified, @"viewer")) { finish(@"FAIL:SESSION"); return; }
+        [self writeSessionCookie:base cookie:cookie resolver:^(id saved) {
+          if (![saved boolValue]) { finish(@"FAIL:STORE"); return; }
+          [self readSessionCookie:base resolver:^(id restored) {
+            if (![restored isEqual:@"fixture.valid"]) { finish(@"FAIL:READBACK"); return; }
+            [self requestJSON:base path:@"/api/session" method:@"GET" body:@"" cookie:[@"__Host-lt_session=" stringByAppendingString:restored] resolver:^(id resumed) {
+              if (!ok(resumed, @"viewer")) { finish(@"FAIL:RESTORE"); return; }
+              [self requestJSON:base path:@"/api/logout" method:@"POST" body:@"" cookie:cookie resolver:^(id loggedOut) {
+                if ([loggedOut[@"status"] integerValue] != 200) { finish(@"FAIL:LOGOUT"); return; }
+                [self writeSessionCookie:base cookie:@"" resolver:^(id cleared) {
+                  if (![cleared boolValue]) { finish(@"FAIL:CLEAR"); return; }
+                  [self readSessionCookie:base resolver:^(id absent) {
+                    finish(absent == [NSNull null] ? @"PASS" : @"FAIL:COOKIE_REMAINS");
+                  } rejecter:fail];
+                } rejecter:fail];
+              } rejecter:fail];
+            } rejecter:fail];
+          } rejecter:fail];
+        } rejecter:fail];
+      } rejecter:fail];
+    } rejecter:fail];
+}
+#endif
 @end
 
 @interface RCTAppDelegate (OrionTVScene)
@@ -228,6 +306,16 @@ RCT_EXPORT_METHOD(readSessionCookie:(NSString *)baseURL
   }
   AppDelegate *appDelegate = (AppDelegate *)UIApplication.sharedApplication.delegate;
   self.window = [appDelegate orionAttachWindowScene:(UIWindowScene *)scene];
+#if TARGET_OS_SIMULATOR
+  NSString *fixtureBase = NSProcessInfo.processInfo.environment[@"ORION_NATIVE_AUTH_TEST_BASE"];
+  if (fixtureBase.length) {
+    static dispatch_once_t fixtureOnce;
+    dispatch_once(&fixtureOnce, ^{
+      OrionSessionCookies *probe = [OrionSessionCookies new];
+      [probe runNativeAuthFixture:fixtureBase];
+    });
+  }
+#endif
 }
 
 - (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts
