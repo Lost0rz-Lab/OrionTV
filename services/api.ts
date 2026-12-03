@@ -95,6 +95,7 @@ export class API {
   }
 
   private nativeCookie = "";
+  private authEpoch = 0;
   private readonly libreTVUserAgent = "OrionTV/1.3.14";
   public get isLibreTV(): boolean {
     try { return new URL(this.baseURL).pathname.replace(/\/$/, "") === "/orion"; }
@@ -102,12 +103,12 @@ export class API {
   }
 
   public setBaseUrl(url: string) {
-    if (this.baseURL !== url) this.nativeCookie = "";
+    if (this.baseURL !== url) { this.nativeCookie = ""; this.authEpoch++; }
     this.baseURL = url;
   }
 
   private async refreshNativeCookie(): Promise<void> {
-    const base = this.baseURL;
+    const base = this.baseURL, epoch = this.authEpoch;
     try {
       // The tvOS build exposes an explicit bridge to NSURLSession's cookie store.
       // Do not import the iOS-only cookie package: it throws on module evaluation
@@ -118,7 +119,7 @@ export class API {
         bridge.readSessionCookie(base),
         new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 2000); })
       ]).finally(() => { if (timer !== undefined) clearTimeout(timer); }) : null;
-      if (this.baseURL === base && value && /^[\w.-]+$/.test(value))
+      if (this.baseURL === base && this.authEpoch === epoch && value && /^[\w.-]+$/.test(value))
         this.nativeCookie = "__Host-lt_session=" + value;
     } catch { /* Cookie jar behavior is verified by the session endpoint. */ }
   }
@@ -153,7 +154,7 @@ export class API {
       throw new Error("API_URL_NOT_SET");
     }
 
-    const base = this.baseURL;
+    const base = this.baseURL, epoch = this.authEpoch;
     if (this.isLibreTV) {
       const origin = new URL(base);
       if (origin.protocol !== "https:" || origin.username || origin.password)
@@ -189,6 +190,7 @@ export class API {
       response = await fetch(`${base}${url}`, options);
     }
     if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
+    if (this.isLibreTV && epoch !== this.authEpoch && url !== "/api/server-config") throw new Error("STALE_AUTH_REQUEST");
 
     if (response.status === 401) {
       if (this.isLibreTV) this.nativeCookie = "";
@@ -226,7 +228,8 @@ export class API {
   }
 
   async login(username?: string | undefined, password?: string): Promise<{ ok: boolean }> {
-    const base = this.baseURL;
+    if (this.isLibreTV) { this.authEpoch++; this.nativeCookie = ""; }
+    const base = this.baseURL, epoch = this.authEpoch;
     const response = await this._fetch("/api/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -239,7 +242,7 @@ export class API {
       const match = cookies?.match(/(?:^|,\s*)__Host-lt_session=([\w.-]+)/);
       this.nativeCookie = match ? "__Host-lt_session=" + match[1] : "";
       if (!this.nativeCookie) await this.refreshNativeCookie();
-      if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
+      if (base !== this.baseURL || epoch !== this.authEpoch) throw new Error("STALE_AUTH_REQUEST");
     } else if (cookies) {
       await AsyncStorage.setItem("authCookies", cookies);
     }
@@ -248,6 +251,7 @@ export class API {
   }
 
   async logout(): Promise<{ ok: boolean }> {
+    if (this.isLibreTV) this.authEpoch++;
     const response = await this._fetch("/api/logout", {
       method: "POST",
     });
