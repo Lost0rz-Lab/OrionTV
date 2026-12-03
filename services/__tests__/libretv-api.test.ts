@@ -48,10 +48,10 @@ test("session cookie stays on the configured host and is cleared on URL change",
   const api = new API("https://tv.example.org/orion");
   global.fetch = jest.fn(async () => response({ok:true},200,"__Host-lt_session=abc.def; Path=/; Secure; HttpOnly")) as typeof fetch;
   await api.login(undefined,"test-only");
-  expect(api.getPlaybackHeaders("https://tv.example.org/orion/api/play?id=1")).toEqual({Cookie:"__Host-lt_session=abc.def"});
+  expect(api.getPlaybackHeaders("https://tv.example.org/orion/api/play?id=1")).toEqual({"User-Agent":"OrionTV/1.3.14",Cookie:"__Host-lt_session=abc.def"});
   expect(api.getPlaybackHeaders("https://elsewhere.example.org/orion/api/play")).toBeUndefined();
   api.setBaseUrl("https://elsewhere.example.org/orion");
-  expect(api.getPlaybackHeaders("https://elsewhere.example.org/orion/api/play")).toBeUndefined();
+  expect(api.getPlaybackHeaders("https://elsewhere.example.org/orion/api/play")).toEqual({"User-Agent":"OrionTV/1.3.14"});
 });
 
 test("cold session validation does not require an iOS-only cookie module", async () => {
@@ -80,4 +80,31 @@ test("initial source cursor failure remains an error", async () => {
   const api = new API("https://tv.example.org/orion");
   global.fetch = jest.fn(async () => response({}, 502)) as typeof fetch;
   await expect(api.searchVideos("Test")).rejects.toThrow("502");
+});
+
+test("LibreTV requests carry the application identity and same-origin header", async () => {
+  const api = new API("https://tv.example.org/orion");
+  const fetcher = jest.fn(async (_input: RequestInfo | URL, options?: RequestInit) => {
+    const headers = new Headers(options?.headers);
+    expect(headers.get("User-Agent")).toBe("OrionTV/1.3.14");
+    expect(headers.get("Origin")).toBe("https://tv.example.org");
+    return response({ ok: true });
+  });
+  global.fetch = fetcher as typeof fetch;
+  await api.getServerConfig();
+  await api.login(undefined, "test-only");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+test("LibreTV login distinguishes security rejection, invalid password and rate limit", async () => {
+  const api = new API("https://tv.example.org/orion");
+  for (const [status, code, message] of [
+    [403, "origin_denied", "HTTP 403"],
+    [401, "invalid_password", "密码错误"],
+    [401, "login_required", "登录请求未获授权"],
+    [429, "too_many_attempts", "HTTP 429"],
+    [503, "auth_not_configured", "HTTP 503"]
+  ] as const) {
+    global.fetch = jest.fn(async () => response({ error: code }, status)) as typeof fetch;
+    await expect(api.login(undefined, "test-only")).rejects.toThrow(message);
+  }
 });
