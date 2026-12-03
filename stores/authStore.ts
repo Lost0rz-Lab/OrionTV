@@ -26,6 +26,7 @@ let restorePromise: Promise<void> | null = null;
 let authGeneration = 0;
 let manualLogin = false;
 let verifiedBase = "";
+let observedBase = "";
 let sessionCheck: { base: string; generation: number; promise: Promise<void> } | null = null;
 
 const useAuthStore = create<AuthState>((set, get) => ({
@@ -36,6 +37,7 @@ const useAuthStore = create<AuthState>((set, get) => ({
   loginLibreTV: async (password, onSession) => {
     if (manualLogin) throw new Error("登录正在进行");
     const base = api.baseURL, generation = ++authGeneration;
+    observedBase = base;
     manualLogin = true;
     verifiedBase = "";
     const current = () => api.baseURL === base && authGeneration === generation;
@@ -60,9 +62,19 @@ const useAuthStore = create<AuthState>((set, get) => ({
         set({ isLoggedIn: false, isLoginModalVisible: true });
       }
       throw error;
-    } finally { manualLogin = false; }
+    } finally {
+      manualLogin = false;
+      if (api.baseURL !== base) void get().checkLoginStatus(api.baseURL);
+    }
   },
   checkLoginStatus: async (apiBaseUrl?: string) => {
+    if ((apiBaseUrl || "") !== api.baseURL) return;
+    if (observedBase !== api.baseURL) {
+      observedBase = api.baseURL;
+      authGeneration++;
+      verifiedBase = "";
+      set({ isLoggedIn: false, isLoginModalVisible: false });
+    }
     if (manualLogin) return;
     const generation = authGeneration;
     if (api.isLibreTV && apiBaseUrl === verifiedBase && get().isLoggedIn) return;
@@ -197,14 +209,15 @@ const useAuthStore = create<AuthState>((set, get) => ({
     return restorePromise;
   },
   logout: async () => {
-    try {
-      authGeneration++;
-      verifiedBase = "";
-      await api.logout();
-      if (api.isLibreTV) storageConfig.setScope(api.baseURL + ":anonymous");
-      set({ isLoggedIn: false, isLoginModalVisible: true });
-    } catch (error) {
-      logger.error("Failed to logout:", error);
+    const base = api.baseURL, generation = ++authGeneration;
+    verifiedBase = "";
+    try { await api.logout(); }
+    catch (error) { logger.error("Failed to logout:", error); }
+    finally {
+      if (base === api.baseURL && generation === authGeneration) {
+        if (api.isLibreTV) storageConfig.setScope(base + ":anonymous");
+        set({ isLoggedIn: false, isLoginModalVisible: true });
+      }
     }
   },
 }));
