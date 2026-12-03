@@ -1,4 +1,5 @@
 import { API } from "../api";
+import { NativeModules } from "react-native";
 jest.mock("@react-native-async-storage/async-storage", () => ({
   __esModule: true, default: { setItem: jest.fn(), getItem: jest.fn() }
 }));
@@ -211,4 +212,41 @@ test("home refresh preserves selected category identity and avoids protected loa
     auth.setState({ checkLoginStatus: originalCheck });
     home.setState({ loadMoreData: originalLoad });
   }
+});
+
+test("tvOS native transport explicitly forwards the issued cookie to session and protected API", async () => {
+  const oldBridge = NativeModules.OrionSessionCookies;
+  const requests = jest.fn(async (_base: string, path: string, _method: string, _body: string, cookie: string) => {
+    if (path === "/api/login") {
+      expect(cookie).toBe("");
+      return {status:200,body:JSON.stringify({ok:true,role:"viewer"}),sessionCookie:"__Host-lt_session=abc.def"};
+    }
+    expect(cookie).toBe("__Host-lt_session=abc.def");
+    return {status:200,body:JSON.stringify({ok:true,role:"viewer"}),sessionCookie:""};
+  });
+  const write = jest.fn(async () => true);
+  NativeModules.OrionSessionCookies = {requestJSON:requests,writeSessionCookie:write};
+  try {
+    const api = new API("https://native.example.org/orion");
+    global.fetch = jest.fn() as typeof fetch;
+    await api.login(undefined,"test-only");
+    await expect(api.getSession()).resolves.toEqual({ok:true,role:"viewer"});
+    await api.getFavorites();
+    expect(requests).toHaveBeenCalledTimes(3);
+    expect(write).toHaveBeenCalledWith("https://native.example.org/orion","__Host-lt_session=abc.def");
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(api.getPlaybackHeaders("https://unrelated.example.org/orion/api/play")).toBeUndefined();
+    api.setBaseUrl("https://other.example.org/orion");
+    expect(api.getPlaybackHeaders("https://other.example.org/orion/api/play")?.Cookie).toBeUndefined();
+  } finally { NativeModules.OrionSessionCookies = oldBridge; }
+});
+test("tvOS login reports absent cookie before attempting a protected session request", async () => {
+  const oldBridge = NativeModules.OrionSessionCookies;
+  const requestJSON = jest.fn(async () => ({status:200,body:JSON.stringify({ok:true,role:"viewer"}),sessionCookie:""}));
+  NativeModules.OrionSessionCookies = {requestJSON};
+  try {
+    const api = new API("https://native.example.org/orion");
+    await expect(api.login(undefined,"test-only")).rejects.toThrow("未收到有效会话 Cookie");
+    expect(requestJSON).toHaveBeenCalledTimes(1);
+  } finally { NativeModules.OrionSessionCookies = oldBridge; }
 });
