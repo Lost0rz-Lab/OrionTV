@@ -1,3 +1,4 @@
+import Toast from "react-native-toast-message";
 import React, { useState, useRef, useEffect } from "react";
 import { View, TextInput, StyleSheet, Alert, Keyboard, TouchableOpacity } from "react-native";
 import { ThemedView } from "@/components/ThemedView";
@@ -70,8 +71,9 @@ export default function SearchScreen() {
       const response = await api.searchVideos(term);
       if (response.results.length > 0) {
         setResults(response.results);
+        if (response.partial) Toast.show({ type: "info", text1: "部分来源搜索未完成" });
       } else {
-        setError("没有找到相关内容");
+        setError(response.partial ? "部分来源不可用，请稍后重试" : "没有找到相关内容");
       }
     } catch (err) {
       setError("搜索失败，请稍后重试。");

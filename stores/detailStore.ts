@@ -110,8 +110,32 @@ const useDetailStore = create<DetailState>((set, get) => ({
     };
 
     try {
+      // The LibreTV contract supports exact source+ID detail; do not substitute a same-name remake.
+      if (api.isLibreTV && preferredSource && preferredSource !== "douban" && id) {
+        const exact = await api.getVideoDetail(preferredSource, id, signal);
+        if (signal.aborted) return;
+        if (String(exact.id) !== String(id) || exact.source !== preferredSource)
+          throw new Error("DETAIL_ID_MISMATCH");
+        const selected = { ...exact, episodes: exact.episodes || [], year: exact.year || "" } as SearchResult;
+        await processAndSetResults([selected], false);
+        set({ loading: false });
+        try {
+          const response = await api.searchVideos(q, signal);
+          if (signal.aborted) return;
+          const alternatives = response.results.filter(x => x.title === selected.title &&
+            x.source !== selected.source && !!selected.year && x.year === selected.year &&
+            !!selected.type_name && x.type_name === selected.type_name);
+          await processAndSetResults(alternatives, true);
+        } catch { /* Exact source stays selected even if alternatives fail. */ }
+      } else if (api.isLibreTV) {
+        const response = await api.searchVideos(q, signal);
+        if (signal.aborted) return;
+        const matches = response.results.filter(x => x.title === q &&
+          (videoSource.enabledAll || videoSource.sources[x.source]));
+        await processAndSetResults(matches, false);
+        set({ loading: false });
       // Optimization for favorite navigation
-      if (preferredSource && id) {
+      } else if (preferredSource && id) {
         const searchPreferredStart = performance.now();
         logger.info(`[PERF] API searchVideo (preferred) START - source: ${preferredSource}, query: "${q}"`);
         

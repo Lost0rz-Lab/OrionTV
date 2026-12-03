@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import CookieManager from "@react-native-cookies/cookies";
 
 // region: --- Interface Definitions ---
 export interface DoubanItem {
@@ -11,6 +12,8 @@ export interface DoubanResponse {
   code: number;
   message: string;
   list: DoubanItem[];
+  hasMore?: boolean;
+  nextStart?: number;
 }
 
 export interface VideoDetail {
@@ -29,7 +32,7 @@ export interface VideoDetail {
 }
 
 export interface SearchResult {
-  id: number;
+  id: number | string;
   title: string;
   poster: string;
   episodes: string[];
@@ -73,6 +76,10 @@ export interface ApiSite {
 export interface ServerConfig {
   SiteName: string;
   StorageType: "localstorage" | "redis" | string;
+  AuthRequired?: boolean;
+  AuthMode?: "password";
+  ApiVersion?: string;
+  Categories?: { movie: string[]; tv: string[] };
 }
 
 export class API {
@@ -87,8 +94,40 @@ export class API {
     }
   }
 
+  private nativeCookie = "";
+  public get isLibreTV(): boolean {
+    try { return new URL(this.baseURL).pathname.replace(/\/$/, "") === "/orion"; }
+    catch { return false; }
+  }
+
   public setBaseUrl(url: string) {
+    if (this.baseURL !== url) this.nativeCookie = "";
     this.baseURL = url;
+  }
+
+  private async refreshNativeCookie(): Promise<void> {
+    try {
+      const cookies = await CookieManager.get(this.baseURL);
+      const value = cookies["__Host-lt_session"]?.value;
+      if (value && /^[\w.-]+$/.test(value)) this.nativeCookie = "__Host-lt_session=" + value;
+    } catch { /* Cookie jar behavior is verified by the session endpoint. */ }
+  }
+
+  public getPlaybackHeaders(url: string): Record<string, string> | undefined {
+    if (!this.isLibreTV || !this.nativeCookie) return undefined;
+    try {
+      const target = new URL(url), base = new URL(this.baseURL);
+      if (target.origin === base.origin && target.pathname === "/orion/api/play")
+        return { Cookie: this.nativeCookie };
+    } catch { /* Never attach credentials to an unrelated destination. */ }
+    return undefined;
+  }
+
+  public async getSession(): Promise<{ ok: boolean; role: string }> {
+    const result = await this._fetch("/api/session");
+    const session = await result.json();
+    await this.refreshNativeCookie();
+    return session;
   }
 
   public setSessionRestorer(restorer: (() => Promise<boolean>) | null) {
@@ -100,15 +139,23 @@ export class API {
       throw new Error("API_URL_NOT_SET");
     }
 
-    // 框架默认会携带 cookie，无需手动设置
-    const response = await fetch(`${this.baseURL}${url}`, options);
+    const base = this.baseURL;
+    if (this.isLibreTV) {
+      const origin = new URL(base);
+      if (origin.protocol !== "https:" || origin.username || origin.password)
+        throw new Error("LIBRETV_HTTPS_REQUIRED");
+      options = { ...options, credentials: "include", headers: {
+        ...options.headers, Origin: origin.origin,
+      } };
+    }
+    const response = await fetch(`${base}${url}`, options);
 
     if (response.status === 401) {
       // 会话过期：自动重登后重试一次（登录接口本身除外，避免循环）
-      if (this.sessionRestorer && !url.startsWith("/api/login")) {
+      if (this.sessionRestorer && !url.startsWith("/api/login") && url !== "/api/session" && url !== "/api/logout") {
         const restored = await this.sessionRestorer();
-        if (restored) {
-          const retryResponse = await fetch(`${this.baseURL}${url}`, options);
+        if (restored && this.baseURL === base) {
+          const retryResponse = await fetch(`${base}${url}`, options);
           if (retryResponse.status === 401) {
             throw new Error("UNAUTHORIZED");
           }
@@ -137,7 +184,11 @@ export class API {
 
     // 存储cookie到AsyncStorage
     const cookies = response.headers.get("Set-Cookie");
-    if (cookies) {
+    if (this.isLibreTV) {
+      const match = cookies?.match(/(?:^|,\s*)__Host-lt_session=([\w.-]+)/);
+      this.nativeCookie = match ? "__Host-lt_session=" + match[1] : "";
+      await this.refreshNativeCookie();
+    } else if (cookies) {
       await AsyncStorage.setItem("authCookies", cookies);
     }
 
@@ -148,6 +199,7 @@ export class API {
     const response = await this._fetch("/api/logout", {
       method: "POST",
     });
+    this.nativeCookie = "";
     await AsyncStorage.setItem("authCookies", '');
     return response.json();
   }
@@ -219,6 +271,13 @@ export class API {
   }
 
   getImageProxyUrl(imageUrl: string): string {
+    if (this.isLibreTV) {
+      try {
+        const parsed = new URL(imageUrl);
+        if (parsed.protocol !== "https:") return "";
+        if (!/(^|\.)doubanio\.com$/i.test(parsed.hostname)) return parsed.href;
+      } catch { return ""; }
+    }
     return `${this.baseURL}/api/image-proxy?url=${encodeURIComponent(imageUrl)}`;
   }
 
@@ -233,10 +292,22 @@ export class API {
     return response.json();
   }
 
-  async searchVideos(query: string): Promise<{ results: SearchResult[] }> {
+  async searchVideos(query: string, signal?: AbortSignal): Promise<{ results: SearchResult[]; partial?: boolean }> {
     const url = `/api/search?q=${encodeURIComponent(query)}`;
-    const response = await this._fetch(url);
-    return response.json();
+    if (!this.isLibreTV) return (await this._fetch(url, { signal })).json();
+    const results = new Map<string, SearchResult>();
+    const cursors = new Set<string>();
+    let cursor: string | null = "0", partial = false;
+    do {
+      if (cursors.has(cursor)) throw new Error("INVALID_SEARCH_CURSOR");
+      cursors.add(cursor);
+      const page = await (await this._fetch(url + "&cursor=" + encodeURIComponent(cursor), { signal })).json();
+      for (const item of page.results as SearchResult[]) results.set(item.source + "+" + item.id, item);
+      partial ||= Boolean(page.partial);
+      cursor = typeof page.nextCursor === "string" ? page.nextCursor : null;
+      if (cursors.size >= 84 && cursor) { partial = true; break; }
+    } while (cursor !== null);
+    return { results: Array.from(results.values()), partial };
   }
 
   async searchVideo(query: string, resourceId: string, signal?: AbortSignal): Promise<{ results: SearchResult[] }> {
@@ -252,9 +323,9 @@ export class API {
     return response.json();
   }
 
-  async getVideoDetail(source: string, id: string): Promise<VideoDetail> {
-    const url = `/api/detail?source=${source}&id=${id}`;
-    const response = await this._fetch(url);
+  async getVideoDetail(source: string, id: string, signal?: AbortSignal): Promise<VideoDetail & { episodes?: string[] }> {
+    const url = `/api/detail?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}`;
+    const response = await this._fetch(url, { signal });
     return response.json();
   }
 }

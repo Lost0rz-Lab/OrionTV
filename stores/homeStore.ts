@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api, SearchResult, PlayRecord } from "@/services/api";
 import { PlayRecordManager } from "@/services/storage";
 import useAuthStore from "./authStore";
+import { storageConfig } from "@/services/storageConfig";
 import { useSettingsStore } from "./settingsStore";
 
 export type RowItem = (SearchResult | PlayRecord) & {
@@ -68,7 +69,7 @@ const MAX_CACHE_SIZE = 10; // 最大缓存容量
 const MAX_ITEMS_PER_CACHE = 40; // 每个缓存最大条目数
 
 const getCacheKey = (category: Category) => {
-  return `${category.type || 'unknown'}-${category.title}-${category.tag || ''}`;
+  return `${api.baseURL}:${storageConfig.scope}:${category.type || 'unknown'}-${category.title}-${category.tag || ''}`;
 };
 
 const isValidCache = (cacheItem: CacheItem) => {
@@ -108,6 +109,25 @@ const useHomeStore = create<HomeState>((set, get) => ({
     const { apiBaseUrl } = useSettingsStore.getState();
     await useAuthStore.getState().checkLoginStatus(apiBaseUrl);
 
+    const config = useSettingsStore.getState().serverConfig;
+    if (api.isLibreTV && config?.Categories) {
+      const allowed = config.Categories;
+      const adapted = initialCategories.flatMap((c): Category[] => {
+        if (c.type === "record") return get().categories.some(x => x.type === "record") ? [c] : [];
+        if (c.type !== "movie" && c.type !== "tv") return [];
+        if (c.tags) {
+          const tags = c.tags.filter(t => allowed[c.type as "movie" | "tv"].includes(t));
+          return tags.length ? [{ ...c, tags }] : [];
+        }
+        return c.tag && allowed[c.type].includes(c.tag) ? [c] : [];
+      });
+      if (allowed.tv.includes("纪录片")) adapted.push({ title: "纪录片", type: "tv", tag: "纪录片" });
+      const selected = get().selectedCategory;
+      const match = adapted.find(c => c.title === selected.title);
+      const next = match && (!selected.tag || match.tag === selected.tag || match.tags?.includes(selected.tag))
+        ? { ...match, tag: selected.tag } : adapted[0];
+      if (next) set({ categories: adapted, selectedCategory: next });
+    }
     const { selectedCategory } = get();
     const cacheKey = getCacheKey(selectedCategory);
 
@@ -209,13 +229,13 @@ const useHomeStore = create<HomeState>((set, get) => ({
             data: cacheItems,
             timestamp: Date.now(),
             type: selectedCategory.type,
-            hasMore: true // 始终为 true，因为我们允许继续加载
+            hasMore: result.hasMore ?? result.list.length !== 0
           });
 
           set({
             contentData: newItems, // 使用完整的新数据
-            pageStart: newItems.length,
-            hasMore: result.list.length !== 0,
+            pageStart: result.nextStart ?? newItems.length,
+            hasMore: result.hasMore ?? result.list.length !== 0,
           });
         } else {
           // 增量加载时更新缓存
@@ -229,7 +249,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
               dataCache.set(cacheKey, {
                 ...existingCache,
                 data: limitedCacheData,
-                hasMore: true // 始终为 true，因为我们允许继续加载
+                hasMore: result.hasMore ?? result.list.length !== 0
               });
             }
           }
@@ -237,8 +257,8 @@ const useHomeStore = create<HomeState>((set, get) => ({
           // 更新状态时使用所有数据
           set((state) => ({
             contentData: [...state.contentData, ...newItems],
-            pageStart: state.pageStart + newItems.length,
-            hasMore: result.list.length !== 0,
+            pageStart: result.nextStart ?? state.pageStart + newItems.length,
+            hasMore: result.hasMore ?? result.list.length !== 0,
           }));
         }
       } else if (selectedCategory.tags) {

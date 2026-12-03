@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api } from "@/services/api";
+import { storageConfig } from "@/services/storageConfig";
 import { LoginCredentialsManager } from "@/services/storage";
 import { useSettingsStore, getServerConfigPromise } from "./settingsStore";
 import Toast from "react-native-toast-message";
@@ -62,6 +63,20 @@ const useAuthStore = create<AuthState>((set, get) => ({
         return;
       }
 
+      if (serverConfig.AuthRequired && api.isLibreTV) {
+        try {
+          const session = await api.getSession();
+          if (api.baseURL !== apiBaseUrl) return;
+          if (!session.ok || !["admin", "viewer"].includes(session.role)) throw new Error("UNAUTHORIZED");
+          storageConfig.setScope(apiBaseUrl + ":" + session.role);
+          set({ isLoggedIn: true, isLoginModalVisible: false });
+        } catch (error) {
+          if (api.baseURL !== apiBaseUrl) return;
+          storageConfig.setScope(apiBaseUrl + ":anonymous");
+          set({ isLoggedIn: false, isLoginModalVisible: error instanceof Error && error.message === "UNAUTHORIZED" });
+        }
+        return;
+      }
       const authToken = await AsyncStorage.getItem('authCookies');
       if (!authToken || authToken.trim() === '') {
         if (serverConfig && serverConfig.StorageType === "localstorage") {
@@ -90,6 +105,11 @@ const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
   restoreSession: async () => {
+    if (api.isLibreTV) {
+      storageConfig.setScope(api.baseURL + ":anonymous");
+      set({ isLoggedIn: false, isLoginModalVisible: true });
+      return;
+    }
     // 并发去重：多个 401 同时触发时只执行一次自动登录
     if (!restorePromise) {
       restorePromise = (async () => {
@@ -122,6 +142,7 @@ const useAuthStore = create<AuthState>((set, get) => ({
   logout: async () => {
     try {
       await api.logout();
+      if (api.isLibreTV) storageConfig.setScope(api.baseURL + ":anonymous");
       set({ isLoggedIn: false, isLoginModalVisible: true });
     } catch (error) {
       logger.error("Failed to logout:", error);

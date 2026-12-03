@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { SettingsManager } from "@/services/storage";
+import { SettingsManager, LoginCredentialsManager } from "@/services/storage";
 import { api, ServerConfig } from "@/services/api";
 import { storageConfig } from "@/services/storageConfig";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -68,6 +68,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     });
     if (settings.apiBaseUrl) {
       api.setBaseUrl(settings.apiBaseUrl);
+      storageConfig.setScope(api.isLibreTV ? settings.apiBaseUrl + ":anonymous" : "");
       await get().fetchServerConfig();
     }
   },
@@ -75,8 +76,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const p = (async () => {
       set({ isLoadingServerConfig: true });
       try {
+        const base = api.baseURL;
         const config = await api.getServerConfig();
-        if (config) {
+        if (config && api.baseURL === base) {
           storageConfig.setStorageType(config.StorageType);
           set({ serverConfig: config });
         }
@@ -125,8 +127,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     });
     if ( currentApiBaseUrl !== processedApiBaseUrl) {
       await AsyncStorage.setItem('authCookies', '');
+      await LoginCredentialsManager.clear();
+      set({ serverConfig: null });
     }
     api.setBaseUrl(processedApiBaseUrl);
+    if (currentApiBaseUrl !== processedApiBaseUrl) storageConfig.setScope(api.isLibreTV ? processedApiBaseUrl + ":anonymous" : "");
     // Also update the URL in the state so the input field shows the processed URL
     set({ isModalVisible: false, apiBaseUrl: processedApiBaseUrl });
     await get().fetchServerConfig();

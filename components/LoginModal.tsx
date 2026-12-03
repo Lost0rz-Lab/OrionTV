@@ -32,6 +32,7 @@ const LoginModal = () => {
       Keyboard.dismiss();
 
       const loadCredentials = async () => {
+        if (api.isLibreTV) { setUsername(""); setPassword(""); return; }
         const savedCredentials = await LoginCredentialsManager.get();
         if (savedCredentials) {
           setUsername(savedCredentials.username);
@@ -86,12 +87,15 @@ const LoginModal = () => {
     }
     setIsLoading(true);
     try {
-      await api.login(isLocalStorage ? undefined : username, password);
+      const result = await api.login(isLocalStorage ? undefined : username, password);
+      if (!result.ok) throw new Error("登录失败");
       await checkLoginStatus(apiBaseUrl);
+      if (!useAuthStore.getState().isLoggedIn) throw new Error("会话验证失败，请重新登录");
       await refreshPlayRecords();
 
       // Save credentials on successful login
-      await LoginCredentialsManager.save({ username, password });
+      if (!api.isLibreTV) await LoginCredentialsManager.save({ username, password });
+      else setPassword("");
 
       Toast.show({ type: "success", text1: "登录成功" });
       // hideLoginModal();
