@@ -15,6 +15,9 @@ import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 
 import { TVFocusScope, TVFocusRow, TVFocusCell } from "@/components/tv/TVFocusScope";
 import type { SearchResultWithResolution } from "@/stores/detailStore";
+import {useDirectSamples,rankDirect} from "@/hooks/useDirectSamples";
+import {sampleLabel,sourceSampleKey,directEpisode,directBenchmarkAvailable} from "@/services/directBenchmark";
+import {useIsFocused} from "@react-navigation/native";
 
 export default function DetailScreen() {
   const { q, source, id } = useLocalSearchParams<{ q: string; source?: string; id?: string }>();
@@ -309,12 +312,19 @@ function TVDetailContent({detail,results,loadingMore,partial,favorite,onSelect,o
   onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number)=>void;onFavorite:()=>void;onRetry:()=>void;
 }){
   const {width}=useWindowDimensions();
-  const sourceColumns=Math.max(2,Math.floor((width-96)/216));
+  const focused=useIsFocused();
+  const samples=useDirectSamples(results,0,focused&&api.isLibreTV);
+  const [order,setOrder]=React.useState<string[]>([]);
+  const ordered=[...results].sort((a,b)=>{
+    const x=order.indexOf(a.source+":"+a.id),y=order.indexOf(b.source+":"+b.id);
+    return (x<0?Number.MAX_SAFE_INTEGER:x)-(y<0?Number.MAX_SAFE_INTEGER:y);
+  });
+  const sourceColumns=Math.max(2,Math.floor((width-96)/292));
   const episodeColumns=Math.max(3,Math.floor((width-96)/128));
   const chunk=<T,>(items:T[],size:number)=>Array.from({length:Math.ceil(items.length/size)},(_,i)=>items.slice(i*size,(i+1)*size));
-  const sourceRows=chunk(results,sourceColumns);
+  const sourceRows=chunk(ordered,sourceColumns);
   const episodeRows=chunk(detail.episodes,episodeColumns);
-  const focusRows=[{key:"actions",count:partial&&!loadingMore?2:1},
+  const focusRows=[{key:"actions",count:partial&&!loadingMore?3:2},
     ...sourceRows.map((r,i)=>({key:"source"+i,count:r.length})),
     ...episodeRows.map((r,i)=>({key:"episode"+i,count:r.length}))];
   return <ThemedView style={{flex:1,paddingTop:36}}>
@@ -328,19 +338,22 @@ function TVDetailContent({detail,results,loadingMore,partial,favorite,onSelect,o
             <ThemedText numberOfLines={5} style={{fontSize:18,lineHeight:28,color:"#ccc"}}>{detail.desc}</ThemedText>
             <TVFocusRow style={{flexDirection:"row",gap:12,marginTop:14}}>
               <TVFocusCell row="actions" index={0}><StyledButton text={favorite?"已收藏":"收藏"} onPress={onFavorite}/></TVFocusCell>
-              {partial&&!loadingMore&&<TVFocusCell row="actions" index={1}><StyledButton text="补充片源 · 重试" onPress={onRetry}/></TVFocusCell>}
+              <TVFocusCell row="actions" index={1}><StyledButton text="按直连速度排序" onPress={()=>setOrder(rankDirect(results,samples,0).map(x=>x.source+":"+x.id))}/></TVFocusCell>
+              {partial&&!loadingMore&&<TVFocusCell row="actions" index={2}><StyledButton text="补充片源 · 重试" onPress={onRetry}/></TVFocusCell>}
             </TVFocusRow>
           </View>
         </View>
         <View style={{flexDirection:"row",alignItems:"center",gap:12,marginBottom:12}}>
           <ThemedText style={{fontSize:26,fontWeight:"700"}}>播放来源 · {results.length}</ThemedText>
+          {api.isLibreTV&&<ThemedText style={{fontSize:16,color:"#aaa"}}>Apple TV 本机 · 首集直连测速</ThemedText>}
           {loadingMore&&<ActivityIndicator/>}
         </View>
         {sourceRows.map((row,r)=><TVFocusRow key={"source"+r} style={{flexDirection:"row",gap:12,marginBottom:10,width:"100%"}}>
           {row.map((item,i)=><TVFocusCell key={item.source+":"+item.id} row={"source"+r} index={i}>
-            <StyledButton style={{width:204}} onPress={()=>onSelect(item)} isSelected={detail.source===item.source}>
+            <StyledButton style={{width:280}} onPress={()=>onSelect(item)} isSelected={detail.source===item.source}>
               <View style={{flex:1}}><ThemedText numberOfLines={1} style={{fontSize:18}}>{item.source_name}</ThemedText>
-              <ThemedText style={{fontSize:13,color:"#ccc"}}>{item.episodes.length} 集</ThemedText></View>
+              <ThemedText style={{fontSize:15,color:"#ccc"}}>{item.episodes.length} 集</ThemedText>
+              {api.isLibreTV&&<ThemedText numberOfLines={2} style={{fontSize:15,color:"#a7d9c5"}}>{!directEpisode(item,0)?"无 HTTPS 直连":!directBenchmarkAvailable()?"本机测速不可用":sampleLabel(samples[sourceSampleKey(item,0)])}</ThemedText>}</View>
             </StyledButton>
           </TVFocusCell>)}
         </TVFocusRow>)}
