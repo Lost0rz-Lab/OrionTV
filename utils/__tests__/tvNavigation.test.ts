@@ -1,4 +1,4 @@
-import {verticalTarget,heroItems,supportedShelves} from "../tvNavigation";
+import {verticalTarget,heroItems,supportedShelves,reconcileFocusNodes} from "../tvNavigation";
 test("vertical focus works on uneven rows without geometric alignment",()=>{
   const rows=[{key:"hero",count:5},{key:"empty",count:0},{key:"resume",count:2},{key:"movies",count:9}];
   expect(verticalTarget(rows,{row:"hero",index:4},1)).toEqual({row:"resume",index:0});
@@ -19,4 +19,14 @@ test("hero mixes movie, series and high-rated recommendations with stable dedupl
     "tv-hot":[item("D"),item("A"),item("E")],"movie-high":[item("F"),item("G",""),item("H")]});
   expect(result.map(i=>i.title)).toEqual(["A","D","F","B","C"]);
   expect(heroItems({})).toEqual([]);
+});
+
+test("native ref detach and reattach with unchanged handles does not publish another render",()=>{
+  const prior={"nav:0":11,"nav:1":12};
+  const live={...prior};
+  delete (live as Partial<typeof live>)["nav:0"];
+  live["nav:0"]=11;
+  expect(reconcileFocusNodes(prior,live)).toBe(prior);
+  expect(reconcileFocusNodes(prior,{"nav:0":11})).toEqual({"nav:0":11});
+  expect(reconcileFocusNodes(prior,{"nav:0":21,"nav:1":12})).not.toBe(prior);
 });
