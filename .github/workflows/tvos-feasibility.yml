@@ -65,7 +65,7 @@ jobs:
       - name: Install locked JavaScript dependencies
         run: yarn install --frozen-lockfile --non-interactive
       - name: Verify LibreTV client contract
-        run: ./node_modules/.bin/jest --ci --runInBand --no-cache services/__tests__/libretv-api.test.ts stores/__tests__/settingsStore.test.ts stores/__tests__/detailStore.test.ts utils/__tests__/tvNavigation.test.ts
+        run: ./node_modules/.bin/jest --ci --runInBand --no-cache services/__tests__/libretv-api.test.ts stores/__tests__/settingsStore.test.ts stores/__tests__/detailStore.test.ts utils/__tests__/tvNavigation.test.ts services/__tests__/directBenchmark.test.ts
       - name: Generate native project
         run: |
           set -euo pipefail
@@ -234,7 +234,7 @@ jobs:
           cat evidence/home-layout-receipt.txt
           xcrun simctl io "$udid" screenshot evidence/authenticated-home.png
           grep -qx PASS evidence/home-layout-receipt.txt
-          python3 -c 'import json; from pathlib import Path; rows=[json.loads(x) for x in Path("evidence/native-auth-wire.jsonl").read_text().splitlines()]; catalog=[r for r in rows if r["route"].startswith("/orion/api/douban?")]; assert len(catalog)>=3 and all(r["status"]==200 and r["cookie_present"] for r in catalog),catalog'
+          python3 -c 'import json; from pathlib import Path; rows=[json.loads(x) for x in Path("evidence/native-auth-wire.jsonl").read_text().splitlines()]; catalog=[r for r in rows if r["route"].startswith("/orion/api/douban?")]; assert len(catalog)>=3 and all(r["status"]==200 and r["cookie_present"] for r in catalog),catalog; metadata=[r for r in rows if r["route"].startswith("/orion/api/douban-detail?")]; assert metadata and all(r["status"]==200 and r["cookie_present"] for r in metadata),metadata; direct=[r for r in rows if r["route"]=="/direct-fixture/sample.ts"]; assert direct and all(r["status"] in (200,206) and not r["cookie_present"] for r in direct),direct'
           xcrun simctl terminate "$udid" "$bundle"
           umask 022
           xcrun simctl launch "$udid" "$bundle" | tee evidence/launch.txt
