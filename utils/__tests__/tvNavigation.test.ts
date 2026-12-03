@@ -1,0 +1,22 @@
+import {verticalTarget,heroItems,supportedShelves} from "../tvNavigation";
+test("vertical focus works on uneven rows without geometric alignment",()=>{
+  const rows=[{key:"hero",count:5},{key:"empty",count:0},{key:"resume",count:2},{key:"movies",count:9}];
+  expect(verticalTarget(rows,{row:"hero",index:4},1)).toEqual({row:"resume",index:0});
+  expect(verticalTarget(rows,{row:"hero",index:1},1)).toEqual({row:"resume",index:1});
+  expect(verticalTarget(rows,{row:"movies",index:8},-1)).toEqual({row:"resume",index:0});
+  expect(verticalTarget(rows,{row:"resume",index:1},-1)).toEqual({row:"hero",index:1});
+  expect(verticalTarget(rows,{row:"movies",index:0},1)).toBeUndefined();
+  expect(verticalTarget(rows,{row:"missing",index:0},1)).toBeUndefined();
+});
+test("recommendation rows only use server-advertised categories",()=>{
+  const rows=supportedShelves({movie:["热门","豆瓣高分"],tv:["热门","纪录片"]});
+  expect(rows.map(r=>r.key)).toEqual(["movie-hot","tv-hot","movie-high","documentary"]);
+  expect(supportedShelves()).toEqual([]);
+});
+test("hero mixes movie, series and high-rated recommendations with stable deduplication",()=>{
+  const item=(title:string,poster="poster")=>({title,poster});
+  const result=heroItems({"movie-hot":[item("A"),item("B"),item("C")],
+    "tv-hot":[item("D"),item("A"),item("E")],"movie-high":[item("F"),item("G",""),item("H")]});
+  expect(result.map(i=>i.title)).toEqual(["A","D","F","B","C"]);
+  expect(heroItems({})).toEqual([]);
+});
