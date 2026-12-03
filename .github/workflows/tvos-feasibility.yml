@@ -143,6 +143,27 @@ jobs:
           test -s "$app/main.jsbundle"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -x AppleTVSimulator
           echo "TVOS_SIMULATOR_RELEASE_BUILD=PASS" | tee evidence/simulator-receipt.txt
+      - name: Package and extract tvOS simulator delivery
+        id: sim_package
+        run: |
+          set -euo pipefail
+          app="$ORION_JOB_ROOT/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          lipo -archs "$app/$executable" | tee evidence/simulator-arch.txt | grep -w arm64
+          xcrun vtool -show-build "$app/$executable" | tee evidence/simulator-platform.txt
+          grep -Eq 'platform[[:space:]]+TVOSSIMULATOR([[:space:]]|$)' evidence/simulator-platform.txt
+          mkdir -p artifacts "$ORION_JOB_ROOT/sim-delivery"
+          ditto -c -k --sequesterRsrc --keepParent "$app" artifacts/OrionTV-tvos-simulator-arm64.zip
+          unzip -t artifacts/OrionTV-tvos-simulator-arm64.zip | tee evidence/simulator-zip-integrity.txt
+          (cd artifacts && shasum -a 256 OrionTV-tvos-simulator-arm64.zip > OrionTV-tvos-simulator-arm64.sha256)
+          cp artifacts/OrionTV-tvos-simulator-arm64.sha256 evidence/
+          ditto -x -k artifacts/OrionTV-tvos-simulator-arm64.zip "$ORION_JOB_ROOT/sim-delivery"
+          extracted="$ORION_JOB_ROOT/sim-delivery/OrionTV.app"
+          test -x "$extracted/$executable"
+          cmp "$app/$executable" "$extracted/$executable"
+          cmp "$app/main.jsbundle" "$extracted/main.jsbundle"
+          cmp "$app/Info.plist" "$extracted/Info.plist"
+          echo "TVOS_SIMULATOR_DELIVERY_PACKAGE=PASS" | tee evidence/simulator-package-receipt.txt
       - name: Boot and launch standalone simulator app
         id: sim_launch
         run: |
@@ -153,7 +174,7 @@ jobs:
           printf '%s\n' "$udid" > evidence/ci-simulator-udid.txt
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
-          app="$ORION_JOB_ROOT/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
+          app="$ORION_JOB_ROOT/sim-delivery/OrionTV.app"
           bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
           xcrun simctl install "$udid" "$app"
           xcrun simctl launch "$udid" "$bundle" | tee evidence/launch.txt
@@ -224,6 +245,16 @@ jobs:
         with:
           name: tvos-evidence-${{ github.sha }}
           path: evidence/
+          retention-days: 7
+      - name: Upload verified simulator delivery
+        if: ${{ !cancelled() && steps.sim_package.outcome == 'success' && steps.sim_launch.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrionTV-tvos-simulator-arm64
+          path: |
+            artifacts/OrionTV-tvos-simulator-arm64.zip
+            artifacts/OrionTV-tvos-simulator-arm64.sha256
+          if-no-files-found: error
           retention-days: 7
       - name: Upload unsigned device artifact
         if: ${{ !cancelled() && steps.device_build.outcome == 'success' }}
