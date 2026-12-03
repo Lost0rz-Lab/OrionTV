@@ -9,6 +9,8 @@ import { Colors } from "@/constants/Colors";
 import Logger from '@/utils/Logger';
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 
+import { useTVFocusTarget } from "@/components/tv/TVFocusScope";
+
 const logger = Logger.withTag('VideoCardTV');
 
 interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
@@ -48,6 +50,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
     ref
   ) => {
     const router = useRouter();
+    const focusTarget = useTVFocusTarget(ref);
     const [isFocused, setIsFocused] = useState(false);
     const [fadeAnim] = useState(new Animated.Value(0));
 
@@ -151,6 +154,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
     return (
       <Animated.View style={[styles.wrapper, animatedStyle, { opacity: fadeAnim }]}>
         <Pressable
+          {...focusTarget}
           android_ripple={Platform.isTV || deviceType !== 'tv' ? { color: 'transparent' } : { color: Colors.dark.link }}
           onPress={handlePress}
           onLongPress={handleLongPress}
