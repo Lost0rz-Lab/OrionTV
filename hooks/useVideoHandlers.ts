@@ -103,7 +103,7 @@ export const useVideoHandlers = ({
   // 优化的Video组件props
   const videoProps = useMemo(() => ({
     source: { uri: currentEpisode?.url || '', headers: api.getPlaybackHeaders(currentEpisode?.url || '') },
-    posterSource: { uri: detail?.poster ?? "" },
+    posterSource: api.getImageSource(detail?.poster ?? ""),
     resizeMode: ResizeMode.CONTAIN,
     rate: playbackRate,
     onPlaybackStatusUpdate: handlePlaybackStatusUpdate,
