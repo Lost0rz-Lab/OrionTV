@@ -336,7 +336,17 @@ export class API {
       assertActive();
       if (cursors.has(cursor)) { partial = true; break; }
       cursors.add(cursor);
-      const page = await (await this._fetch(url + "&cursor=" + encodeURIComponent(cursor), { signal })).json();
+      let page;
+      try {
+        page = await (await this._fetch(url + "&cursor=" + encodeURIComponent(cursor), { signal })).json();
+        if (!Array.isArray(page.results)) throw new Error("INVALID_SEARCH_RESPONSE");
+      } catch (error) {
+        assertActive();
+        if (cursors.size === 1 || (error instanceof Error && error.message === "UNAUTHORIZED")) throw error;
+        // A failed source batch must not discard confirmed results or queued pages.
+        partial = true;
+        break;
+      }
       append(page.results as SearchResult[]);
       partial ||= Boolean(page.partial);
       for (const task of page.pendingPages || []) enqueue(task.source, task.page);
