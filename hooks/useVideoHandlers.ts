@@ -7,7 +7,7 @@ import { api } from '@/services/api';
 interface UseVideoHandlersProps {
   videoRef: RefObject<Video>;
   currentEpisode: { url: string; title: string } | undefined;
-  initialPosition: number;
+  initialPosition: number|undefined;
   introEndTime?: number;
   playbackRate: number;
   handlePlaybackStatusUpdate: (status: any) => void;
@@ -34,17 +34,17 @@ export const useVideoHandlers = ({
     
     try {
       // 1. 先设置位置（如果需要）
-      const jumpPosition = initialPosition || introEndTime || 0;
+      const jumpPosition = initialPosition ?? introEndTime ?? 0;
       if (jumpPosition > 0) {
         console.info(`[PERF] Setting initial position to ${jumpPosition}ms`);
         await video?.setPositionAsync(jumpPosition);
-        if(!active())return;
+        if(!active()||videoRef.current!==video)return;
       }
       
       // 2. 显式调用播放以确保自动播放
       console.info(`[AUTOPLAY] Attempting to start playback after onLoad`);
       await video?.playAsync();
-      if(!active())return;
+      if(!active()||videoRef.current!==video)return;
       console.info(`[AUTOPLAY] Auto-play successful after onLoad`);
       
       usePlayerStore.setState({ isLoading: false });
@@ -52,10 +52,10 @@ export const useVideoHandlers = ({
     } catch (error) {
       console.warn(`[AUTOPLAY] Failed to auto-play after onLoad:`, error);
       // 即使自动播放失败，也要设置加载完成状态
-      if(active())usePlayerStore.setState({ isLoading: false });
+      if(active()&&videoRef.current===video)usePlayerStore.getState().failPlayback(generation,"播放器初始化失败，请重试");
       // 不显示错误提示，因为自动播放失败是常见且预期的情况
     }
-  }, [videoRef, initialPosition, introEndTime,active]);
+  }, [videoRef, initialPosition, introEndTime,active,generation]);
 
   const onLoadStart = useCallback(() => {
     if (!currentEpisode?.url||!active()) return;
@@ -82,7 +82,7 @@ export const useVideoHandlers = ({
       console.error(`[SSL_ERROR] SSL certificate validation failed for URL: [redacted media URL]`);
       Toast.show({ 
         type: "error", 
-        text1: "SSL证书错误，正在尝试其他播放源...",
+        text1: "SSL证书错误，正在处理播放错误...",
         text2: "请稍候"
       });
       usePlayerStore.getState().handleVideoError('ssl', currentEpisode.url);
@@ -90,7 +90,7 @@ export const useVideoHandlers = ({
       console.error(`[NETWORK_ERROR] Network connection failed for URL: [redacted media URL]`);
       Toast.show({ 
         type: "error", 
-        text1: "网络连接失败，正在尝试其他播放源...",
+        text1: "网络连接失败，正在处理播放错误...",
         text2: "请稍候"
       });
       usePlayerStore.getState().handleVideoError('network', currentEpisode.url);
@@ -98,7 +98,7 @@ export const useVideoHandlers = ({
       console.error(`[VIDEO_ERROR] Other video error for URL: [redacted media URL]`);
       Toast.show({ 
         type: "error", 
-        text1: "视频播放失败，正在尝试其他播放源...",
+        text1: "视频播放失败，正在处理播放错误...",
         text2: "请稍候"
       });
       usePlayerStore.getState().handleVideoError('other', currentEpisode.url);

@@ -6,7 +6,7 @@ import {PlayRecordManager} from "../../services/storage";
 jest.mock("../../services/api",()=>({api:{isLibreTV:true,baseURL:"https://tv.example.org/orion",sessionScopeKey:"session-1",getVideoDetail:jest.fn()}}));
 jest.mock("../../services/storageConfig",()=>({storageConfig:{scope:"viewer",getStorageType:()=>"localstorage"}}));
 jest.mock("../../services/directBenchmark",()=>({directEpisode:()=>undefined}));
-jest.mock("../../services/storage",()=>({PlayRecordManager:{get:jest.fn(async()=>null),save:jest.fn(async()=>{})},PlayerSettingsManager:{get:jest.fn(async()=>null),save:jest.fn(async()=>{})}}));
+jest.mock("../../services/storage",()=>({PlayRecordManager:{get:jest.fn(async()=>null),getWithSettings:jest.fn(async()=>[null,null]),save:jest.fn(async()=>{})},PlayerSettingsManager:{get:jest.fn(async()=>null),save:jest.fn(async()=>{})}}));
 jest.mock("../detailStore",()=>({__esModule:true,default:{getState:jest.fn()},episodesSelectorBySource:()=>()=>[]}));
 jest.mock("react-native-toast-message",()=>({__esModule:true,default:{show:jest.fn()}}));
 jest.mock("../../utils/Logger",()=>({__esModule:true,default:{withTag:()=>({info:jest.fn(),warn:jest.fn(),error:jest.fn(),debug:jest.fn()})}}));
@@ -32,5 +32,25 @@ test("selected playback is isolated from shared detail changes",async()=>{
  expect(player.getState().playbackDetail?.id).toBe("1");
  expect(player.getState().episodes[0].url).toContain("1.mp4");
  expect(api.getVideoDetail).not.toHaveBeenCalled();
- expect(PlayRecordManager.get).toHaveBeenCalledWith("a","1");
+ expect(PlayRecordManager.getWithSettings).toHaveBeenCalledWith("a","1");
+});
+
+test("A-B-A episode switching advances the generation even when the URL returns",async()=>{
+ const selected={...movie("1","selected"),episodes:["https://cdn.example.org/a.mp4","https://cdn.example.org/b.mp4"]};
+ (detailStore.getState as jest.Mock).mockReturnValue({sessionScope:api.sessionScopeKey,detail:selected,searchResults:[selected]});
+ await player.getState().loadVideo({source:"a",id:"1",title:"selected",episodeIndex:0,position:0});
+ const first=player.getState().playbackGeneration;
+ player.getState().playEpisode(1);player.getState().playEpisode(0);
+ expect(player.getState().playbackGeneration).toBe(first+2);
+ player.getState().failPlayback(first,"stale");
+ expect(player.getState().playbackError).toBeNull();
+});
+test("timeout invalidates pending exact detail",async()=>{
+ let finish!:(item:ReturnType<typeof movie>)=>void;
+ (api.getVideoDetail as jest.Mock).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ const work=player.getState().loadVideo({source:"a",id:"1",title:"old",episodeIndex:0});
+ player.getState().failPlayback(player.getState().playbackGeneration,"timeout");
+ finish(movie("1","old"));await work;
+ expect(player.getState().playbackError).toBe("timeout");
+ expect(player.getState().playbackDetail).toBeNull();
 });

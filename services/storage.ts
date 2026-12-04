@@ -65,13 +65,21 @@ const mutateMap=<T>(key:string,mutate:(data:Record<string,T>)=>void)=>serialWrit
  const data=await readMap<T>(key);mutate(data);await AsyncStorage.setItem(key,JSON.stringify(data));
 });
 const clearMap=(key:string)=>serialWrite(key,()=>AsyncStorage.removeItem(key));
+const waitWrites=async(key:string)=>{await writeQueues.get(key)?.catch(()=>{});};
+function scopedRemote<T>(namespace:string,fn:()=>Promise<T>):Promise<T>{
+ const base=api.baseURL,session=api.sessionScopeKey,scope=storageConfig.scope,type=storageConfig.getStorageType();
+ return serialWrite(namespace+JSON.stringify([base,scope,type]),async()=>{
+  if(base!==api.baseURL||session!==api.sessionScopeKey||scope!==storageConfig.scope||type!==storageConfig.getStorageType())throw Error("STALE_STORAGE_SCOPE");
+  return fn();
+ });
+}
+const requireSuccess=(x:{success:boolean})=>{if(!x?.success)throw Error("STORAGE_WRITE_FAILED");};
 
 // --- PlayerSettingsManager (Uses AsyncStorage) ---
 export class PlayerSettingsManager {
   static async getAll(): Promise<Record<string, PlayerSettings>> {
     try {
-      const data = await AsyncStorage.getItem(storageConfig.scopedKey(STORAGE_KEYS.PLAYER_SETTINGS));
-      return data ? JSON.parse(data) : {};
+      const key=storageConfig.scopedKey(STORAGE_KEYS.PLAYER_SETTINGS);await waitWrites(key);return await readMap<PlayerSettings>(key);
     } catch (error) {
       logger.info("Failed to get all player settings:", error);
       return {};
@@ -114,8 +122,7 @@ export class FavoriteManager {
   static async getAll(): Promise<Record<string, Favorite>> {
     if (this.getStorageType() === "localstorage") {
       try {
-        const data = await AsyncStorage.getItem(storageConfig.scopedKey(STORAGE_KEYS.FAVORITES));
-        return data ? JSON.parse(data) : {};
+        const key=storageConfig.scopedKey(STORAGE_KEYS.FAVORITES);await waitWrites(key);return await readMap<Favorite>(key);
       } catch (error) {
         logger.info("Failed to get all local favorites:", error);
         return {};
@@ -124,55 +131,37 @@ export class FavoriteManager {
     return (await api.getFavorites()) as Record<string, Favorite>;
   }
 
-  static async save(source: string, id: string, item: Favorite): Promise<void> {
-    const key = generateKey(source, id);
-    if (this.getStorageType() === "localstorage") {
-      const allFavorites = await this.getAll();
-      allFavorites[key] = { ...item, save_time: Date.now() };
-      await AsyncStorage.setItem(storageConfig.scopedKey(STORAGE_KEYS.FAVORITES), JSON.stringify(allFavorites));
-      return;
-    }
-    await api.addFavorite(key, item);
+  static async save(source:string,id:string,item:Favorite):Promise<void>{
+    const key=generateKey(source,id);
+    if(this.getStorageType()==="localstorage")return mutateMap<Favorite>(storageConfig.scopedKey(STORAGE_KEYS.FAVORITES),data=>{data[key]={...item,save_time:Date.now()};});
+    await scopedRemote("favorite:",async()=>requireSuccess(await api.addFavorite(key,item)));
   }
-
-  static async remove(source: string, id: string): Promise<void> {
-    const key = generateKey(source, id);
-    if (this.getStorageType() === "localstorage") {
-      const allFavorites = await this.getAll();
-      delete allFavorites[key];
-      await AsyncStorage.setItem(storageConfig.scopedKey(STORAGE_KEYS.FAVORITES), JSON.stringify(allFavorites));
-      return;
-    }
-    await api.deleteFavorite(key);
+  static async remove(source:string,id:string):Promise<void>{
+    const key=generateKey(source,id);
+    if(this.getStorageType()==="localstorage")return mutateMap<Favorite>(storageConfig.scopedKey(STORAGE_KEYS.FAVORITES),data=>{delete data[key];});
+    await scopedRemote("favorite:",async()=>requireSuccess(await api.deleteFavorite(key)));
   }
-
-  static async isFavorited(source: string, id: string): Promise<boolean> {
-    const key = generateKey(source, id);
-    if (this.getStorageType() === "localstorage") {
-      const allFavorites = await this.getAll();
-      return !!allFavorites[key];
-    }
-    const favorite = await api.getFavorites(key);
-    return favorite !== null;
+  static async isFavorited(source:string,id:string):Promise<boolean>{
+    const key=generateKey(source,id);
+    if(this.getStorageType()==="localstorage")return !!(await this.getAll())[key];
+    return (await api.getFavorites(key))!==null;
   }
-
-  static async toggle(source: string, id: string, item: Favorite): Promise<boolean> {
-    const isFav = await this.isFavorited(source, id);
-    if (isFav) {
-      await this.remove(source, id);
-      return false;
-    } else {
-      await this.save(source, id, item);
-      return true;
+  static async toggle(source:string,id:string,item:Favorite):Promise<boolean>{
+    const key=generateKey(source,id);
+    if(this.getStorageType()==="localstorage"){
+      const local=storageConfig.scopedKey(STORAGE_KEYS.FAVORITES);
+      return serialWrite(local,async()=>{const data=await readMap<Favorite>(local),next=!data[key];
+        if(next)data[key]={...item,save_time:Date.now()};else delete data[key];
+        await AsyncStorage.setItem(local,JSON.stringify(data));return next;});
     }
+    const session=api.sessionScopeKey,scope=storageConfig.scope;
+    return scopedRemote("favorite:",async()=>{const next=(await api.getFavorites(key))===null;
+      if(session!==api.sessionScopeKey||scope!==storageConfig.scope)throw Error("STALE_STORAGE_SCOPE");
+      requireSuccess(next?await api.addFavorite(key,item):await api.deleteFavorite(key));return next;});
   }
-
-  static async clearAll(): Promise<void> {
-    if (this.getStorageType() === "localstorage") {
-      await AsyncStorage.removeItem(storageConfig.scopedKey(STORAGE_KEYS.FAVORITES));
-      return;
-    }
-    await api.deleteFavorite();
+  static async clearAll():Promise<void>{
+    if(this.getStorageType()==="localstorage")return clearMap(storageConfig.scopedKey(STORAGE_KEYS.FAVORITES));
+    await scopedRemote("favorite:",async()=>requireSuccess(await api.deleteFavorite()));
   }
 }
 
@@ -182,43 +171,23 @@ export class PlayRecordManager {
     return storageConfig.getStorageType();
   }
 
-  static async getAll(): Promise<Record<string, PlayRecord>> {
-    const perfStart = performance.now();
-    const storageType = this.getStorageType();
-    logger.info(`[PERF] PlayRecordManager.getAll START - storageType: ${storageType}`);
-    
-    let apiRecords: Record<string, PlayRecord> = {};
-    if (storageType === "localstorage") {
-      try {
-        const data = await AsyncStorage.getItem(storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS));
-        apiRecords = data ? JSON.parse(data) : {};
-      } catch (error) {
-        logger.info("Failed to get all local play records:", error);
-        return {};
-      }
-    } else {
-      const apiStart = performance.now();
-      logger.info(`[PERF] API getPlayRecords START`);
-      
-      apiRecords = await api.getPlayRecords();
-      
-      const apiEnd = performance.now();
-      logger.info(`[PERF] API getPlayRecords END - took ${(apiEnd - apiStart).toFixed(2)}ms, records: ${Object.keys(apiRecords).length}`);
-    }
-
-    const localSettings = await PlayerSettingsManager.getAll();
-    const mergedRecords: Record<string, PlayRecord> = {};
-    for (const key in apiRecords) {
-      mergedRecords[key] = {
-        ...apiRecords[key],
-        ...localSettings[key],
-      };
-    }
-    
-    const perfEnd = performance.now();
-    logger.info(`[PERF] PlayRecordManager.getAll END - took ${(perfEnd - perfStart).toFixed(2)}ms, total records: ${Object.keys(mergedRecords).length}`);
-    
-    return mergedRecords;
+  private static async readScoped():Promise<[Record<string,PlayRecord>,Record<string,PlayerSettings>]>{
+    const local=this.getStorageType()==="localstorage",base=api.baseURL,session=api.sessionScopeKey,scope=storageConfig.scope,type=this.getStorageType();
+    const history=storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS),settings=storageConfig.scopedKey(STORAGE_KEYS.PLAYER_SETTINGS);
+    const current=()=>session===api.sessionScopeKey&&scope===storageConfig.scope&&type===this.getStorageType();
+    const [records,prefs]=await Promise.all([
+      (async()=>{await waitWrites(local?history:"remote:"+JSON.stringify([base,scope,type]));if(!current())throw Error("STALE_STORAGE_SCOPE");return local?readMap<PlayRecord>(history):api.getPlayRecords();})(),
+      (async()=>{await waitWrites(settings);return readMap<PlayerSettings>(settings).catch(()=>({} as Record<string,PlayerSettings>));})()
+    ]);
+    if(!current())throw Error("STALE_STORAGE_SCOPE");return [records,prefs];
+  }
+  static async getAll():Promise<Record<string,PlayRecord>>{
+    const [records,prefs]=await this.readScoped();
+    return Object.fromEntries(Object.entries(records).map(([key,record])=>[key,{...record,...prefs[key]}]));
+  }
+  static async getWithSettings(source:string,id:string):Promise<[PlayRecord|null,PlayerSettings|null]>{
+    const [records,prefs]=await this.readScoped(),key=generateKey(source,id);
+    return [records[key]?{...records[key],...prefs[key]}:null,prefs[key]||null];
   }
 
   static async save(source: string, id: string, record: Omit<PlayRecord, "save_time">): Promise<void> {
@@ -236,25 +205,17 @@ export class PlayRecordManager {
     await Promise.all([settingsWrite,write]);
   }
 
-  static async get(source: string, id: string): Promise<PlayRecord | null> {
-    const perfStart = performance.now();
-    const key = generateKey(source, id);
-    const storageType = this.getStorageType();
-    logger.info(`[PERF] PlayRecordManager.get START - source: ${source}, id: ${id}, storageType: ${storageType}`);
-    
-    const records = await this.getAll();
-    const result = records[key] || null;
-    
-    const perfEnd = performance.now();
-    logger.info(`[PERF] PlayRecordManager.get END - took ${(perfEnd - perfStart).toFixed(2)}ms, found: ${!!result}`);
-    
-    return result;
+  static async get(source:string,id:string):Promise<PlayRecord|null>{
+    return (await this.getWithSettings(source,id))[0];
   }
 
   // Strict history reads for management: never report an unreadable store as empty.
   static async getHistory(): Promise<Record<string, PlayRecord>> {
     const local=this.getStorageType()==="localstorage";
-    const raw=local?await AsyncStorage.getItem(storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS)):null;
+    const key=storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS),scope=storageConfig.scope,session=api.sessionScopeKey,type=this.getStorageType();
+    await waitWrites(local?key:"remote:"+JSON.stringify([api.baseURL,scope,type]));
+    if(scope!==storageConfig.scope||session!==api.sessionScopeKey||type!==this.getStorageType())throw Error("STALE_STORAGE_SCOPE");
+    const raw=local?await AsyncStorage.getItem(key):null;
     const records=local?(raw===null?{}:JSON.parse(raw)):await api.getPlayRecords();
     if(!records||typeof records!=="object"||Array.isArray(records))throw Error("INVALID_HISTORY");
     return records;
@@ -304,8 +265,7 @@ export class SearchHistoryManager {
   static async get(): Promise<string[]> {
     if (this.getStorageType() === "localstorage") {
       try {
-        const data = await AsyncStorage.getItem(storageConfig.scopedKey(STORAGE_KEYS.SEARCH_HISTORY));
-        return data ? JSON.parse(data) : [];
+        const key=storageConfig.scopedKey(STORAGE_KEYS.SEARCH_HISTORY);await waitWrites(key);const data=await AsyncStorage.getItem(key);return data?JSON.parse(data):[];
       } catch (error) {
         logger.info("Failed to get local search history:", error);
         return [];
@@ -319,20 +279,19 @@ export class SearchHistoryManager {
     if (!trimmed) return;
 
     if (this.getStorageType() === "localstorage") {
-      let history = await this.get();
-      history = [trimmed, ...history.filter((k) => k !== trimmed)].slice(0, 20); // Keep latest 20
-      await AsyncStorage.setItem(storageConfig.scopedKey(STORAGE_KEYS.SEARCH_HISTORY), JSON.stringify(history));
+      const key=storageConfig.scopedKey(STORAGE_KEYS.SEARCH_HISTORY);
+      await serialWrite(key,async()=>{const raw=await AsyncStorage.getItem(key),history=raw===null?[]:JSON.parse(raw);if(!Array.isArray(history))throw Error("INVALID_SEARCH_HISTORY");await AsyncStorage.setItem(key,JSON.stringify([trimmed,...history.filter(k=>k!==trimmed)].slice(0,20)));});
       return;
     }
-    await api.addSearchHistory(trimmed);
+    await scopedRemote("search-history:",()=>api.addSearchHistory(trimmed));
   }
 
   static async clear(): Promise<void> {
     if (this.getStorageType() === "localstorage") {
-      await AsyncStorage.removeItem(storageConfig.scopedKey(STORAGE_KEYS.SEARCH_HISTORY));
+      await clearMap(storageConfig.scopedKey(STORAGE_KEYS.SEARCH_HISTORY));
       return;
     }
-    await api.deleteSearchHistory();
+    await scopedRemote("search-history:",async()=>requireSuccess(await api.deleteSearchHistory()));
   }
 }
 

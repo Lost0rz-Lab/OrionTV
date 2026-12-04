@@ -211,12 +211,14 @@ export default function PlayScreen() {
     let timeoutId: NodeJS.Timeout | null = null;
 
     if (isLoading) {
+      const generation=playbackGeneration;
       timeoutId = setTimeout(() => {
-        if (usePlayerStore.getState().isLoading) {
-          usePlayerStore.setState({ isLoading: false });
-          Toast.show({ type: "error", text1: "播放超时，请重试" });
+        const state=usePlayerStore.getState();
+        if(state.isLoading&&state.playbackGeneration===generation){
+          state.failPlayback(generation,"播放超时，请重试");
+          void videoRef.current?.unloadAsync().catch(()=>{});
         }
-      }, 60000); // 1 minute
+      },60000);
     }
 
     return () => {
@@ -224,7 +226,7 @@ export default function PlayScreen() {
         clearTimeout(timeoutId);
       }
     };
-  }, [isLoading]);
+  }, [isLoading,playbackGeneration]);
 
   if (!detail && !playbackError) {
     return <VideoLoadingAnimation showProgressBar />;
@@ -239,7 +241,7 @@ export default function PlayScreen() {
         disabled={deviceType !== "tv" && showControls} // 移动端和平板端在显示控制条时禁用触摸
       >
         {/* 条件渲染Video组件：只有在有有效URL时才渲染 */}
-        {playbackError ? <View style={dynamicStyles.loadingContainer}><StyledButton text={playbackError+" · 返回"} onPress={()=>router.back()} /><StyledButton text="选择其他片源" onPress={()=>usePlayerStore.getState().setShowSourceModal(true)} /></View> : currentEpisode?.url ? (
+        {playbackError ? <View style={dynamicStyles.loadingContainer}><StyledButton text={playbackError+" · 返回"} onPress={()=>router.back()} />{detail&&usePlayerStore.getState().playbackSources.length>1&&<StyledButton text="选择其他片源" onPress={()=>usePlayerStore.getState().setShowSourceModal(true)} />}<StyledButton text="重试" onPress={()=>{if(source&&id&&title){const state=usePlayerStore.getState(),target=state.playbackDetail;void loadVideo({source:target?.source||source,id:String(target?.id||id),title:target?.title||title,episodeIndex:target?state.currentEpisodeIndex:episodeIndex,position:target?undefined:position});}}} /></View> : currentEpisode?.url ? (
           <Video key={JSON.stringify([playbackGeneration,currentEpisodeIndex,currentEpisode.url])} ref={videoRef} style={dynamicStyles.videoPlayer} {...videoProps} />
         ) : (
           <LoadingContainer style={dynamicStyles.loadingContainer} currentEpisode={currentEpisode} />

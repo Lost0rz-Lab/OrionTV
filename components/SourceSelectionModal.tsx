@@ -18,6 +18,7 @@ export const SourceSelectionModal: React.FC = () => {
   const samples=useDirectSamples(searchResults,Math.max(0,currentEpisodeIndex),showSourceModal);
 
   const onSelectSource = (index: number) => {
+    if(!searchResults[index])return;
     logger.debug("onSelectSource", index, searchResults[index].source, detail?.source);
     if (searchResults[index].source !== detail?.source||String(searchResults[index].id)!==String(detail?.id)) {
       const newDetail = searchResults[index];
@@ -25,7 +26,7 @@ export const SourceSelectionModal: React.FC = () => {
       if(!api.isLibreTV)void legacy.setDetail(newDetail);
       
       // Reload the video with the new source, preserving current position
-      const currentPosition = !api.isLibreTV&&status?.isLoaded ? status.positionMillis : undefined;
+      const currentPosition = api.isLibreTV?0:status?.isLoaded?status.positionMillis:undefined;
       loadVideo({
         source: newDetail.source,
         id: newDetail.id.toString(),

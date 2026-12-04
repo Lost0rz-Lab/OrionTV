@@ -26,6 +26,8 @@ interface PlayerState {
   playbackGeneration: number;
   playbackScope: string;
   playbackError: string|null;
+  lastLoadedStatus: Extract<AVPlaybackStatus,{isLoaded:true}>|null;
+  failPlayback: (generation:number,message:string)=>void;
   isPlaybackCurrent: ()=>boolean;
   videoRef: RefObject<Video> | null;
   currentEpisodeIndex: number;
@@ -40,7 +42,7 @@ interface PlayerState {
   isSeeking: boolean;
   seekPosition: number;
   progressPosition: number;
-  initialPosition: number;
+  initialPosition: number|undefined;
   playbackRate: number;
   introEndTime?: number;
   outroStartTime?: number;
@@ -79,7 +81,7 @@ let recordTimer:ReturnType<typeof setTimeout>|undefined;
 const snapshot=(item:SearchResultWithResolution):SearchResultWithResolution=>({...item,episodes:[...item.episodes],directEpisodes:item.directEpisodes?[...item.directEpisodes]:undefined});
 const usePlayerStore = create<PlayerState>((set, get) => ({
   videoRef: null,
-  playbackDetail:null,playbackSources:[],playbackGeneration:0,playbackScope:"",playbackError:null,
+  playbackDetail:null,playbackSources:[],playbackGeneration:0,playbackScope:"",playbackError:null,lastLoadedStatus:null,
   episodes: [],
   currentEpisodeIndex: -1,
   status: null,
@@ -99,7 +101,15 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   _seekTimeout: undefined,
   _isRecordSaveThrottled: false,
 
-  isPlaybackCurrent:()=>get().playbackScope===scopeKey()&&!!get().playbackDetail,
+  isPlaybackCurrent:()=>get().playbackScope===scopeKey()&&!!get().playbackDetail&&!get().playbackError,
+  failPlayback:(generation,message)=>{
+    if(get().playbackGeneration!==generation)return;
+    get()._savePlayRecord({}, {immediate:true});
+    playbackController?.abort();playbackController=null;
+    if(recordTimer!==undefined)clearTimeout(recordTimer);recordTimer=undefined;
+    if(get()._seekTimeout)clearTimeout(get()._seekTimeout);
+    set({playbackGeneration:generation+1,playbackError:message,isLoading:false,status:null,lastLoadedStatus:null,_seekTimeout:undefined,isSeeking:false,_isRecordSaveThrottled:false});
+  },
   setVideoRef: (ref) => set({ videoRef: ref }),
 
   loadVideo: async ({ source, id, episodeIndex, position, title }) => {
@@ -111,11 +121,14 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     const generation=get().playbackGeneration+1,scope=scopeKey();
     const current=()=>!controller.signal.aborted&&get().playbackGeneration===generation&&scopeKey()===scope;
     const previous=get();
-    set({playbackGeneration:generation,playbackScope:scope,playbackError:null,playbackDetail:null,playbackSources:[],episodes:[],status:null,isLoading:true,_isRecordSaveThrottled:false,_seekTimeout:undefined,isSeeking:false,progressPosition:0,seekPosition:0});
+    set({playbackGeneration:generation,playbackScope:scope,playbackError:null,playbackDetail:null,playbackSources:[],episodes:[],status:null,lastLoadedStatus:null,isLoading:true,_isRecordSaveThrottled:false,_seekTimeout:undefined,isSeeking:false,progressPosition:0,seekPosition:0});
     if(api.isLibreTV){
       try{
         const store=useDetailStore.getState();
-        const candidates=[...(previous.playbackScope===scope?previous.playbackSources:[]),...(store.sessionScope===api.sessionScopeKey?(store.detail?[store.detail,...store.searchResults]:store.searchResults):[])];
+        // Consume one confirmed snapshot, never union unrelated detail/playback stores.
+        const prior=previous.playbackScope===scope?previous.playbackSources:[];
+        const currentSources=store.sessionScope===api.sessionScopeKey?store.searchResults:[];
+        const candidates=prior.some(x=>exactPlaybackIdentity(x,source,id,title))?prior:currentSources.some(x=>exactPlaybackIdentity(x,source,id,title))?currentSources:[];
         let selected=candidates.find(x=>exactPlaybackIdentity(x,source,id,title)&&x.episodes.length>0);
         if(!selected){const data=await api.getVideoDetail(source,id,controller.signal);if(!current())return;
           if(!exactPlaybackIdentity(data,source,id,title))throw Error("影片身份不一致");
@@ -126,9 +139,10 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         const bySource=new Map<string,Set<string>>();for(const x of [detail,...compatible]){const ids=bySource.get(x.source)||new Set<string>();ids.add(String(x.id));bySource.set(x.source,ids);}
         const sources=[detail,...(Array.from(bySource.values()).some(ids=>ids.size>1)?[]:compatible.filter(x=>x.source!==detail.source).map(snapshot))];
         const unique=Array.from(new Map(sources.map(x=>[x.source+":"+x.id,x])).values());
-        const [record,settings]=await Promise.all([PlayRecordManager.get(source,id).catch(()=>null),PlayerSettingsManager.get(source,id).catch(()=>null)]);
+        const explicit=typeof position==="number"&&Number.isFinite(position)&&position>=0;
+        const [record,settings]=explicit?[null,await PlayerSettingsManager.get(source,id).catch(()=>null)]:await PlayRecordManager.getWithSettings(source,id).catch(()=>[null,null] as const);
         if(!current())return;
-        set({playbackDetail:detail,playbackSources:unique,currentEpisodeIndex:episodeIndex,initialPosition:position??(record?.index===episodeIndex+1?(record.play_time||0)*1000:0),playbackRate:settings?.playbackRate||1,introEndTime:record?.introEndTime??settings?.introEndTime,outroStartTime:record?.outroStartTime??settings?.outroStartTime,episodes:detail.episodes.map((ep,index)=>{const direct=directEpisode(detail,index);return {url:direct||ep,fallbackUrl:direct?ep:undefined,title:`第 ${index+1} 集`};}),isLoading:false});
+        set({playbackDetail:detail,playbackSources:unique,currentEpisodeIndex:episodeIndex,initialPosition:explicit?position:record?.index===episodeIndex+1?(record.play_time||0)*1000:undefined,playbackRate:settings?.playbackRate||1,introEndTime:record?.introEndTime??settings?.introEndTime,outroStartTime:record?.outroStartTime??settings?.outroStartTime,episodes:detail.episodes.map((ep,index)=>{const direct=directEpisode(detail,index);return {url:direct||ep,fallbackUrl:direct?ep:undefined,title:`第 ${index+1} 集`};}),isLoading:true});
       }catch(e){if(current())set({isLoading:false,playbackError:e instanceof Error?e.message:"播放加载失败"});}
       return;
     }
@@ -303,7 +317,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       if(recordTimer!==undefined)clearTimeout(recordTimer);recordTimer=undefined;
       if(get()._seekTimeout)clearTimeout(get()._seekTimeout);
       set({
-        _isRecordSaveThrottled:false,_seekTimeout:undefined,isSeeking:false,playbackError:null,isLoading:true,
+        playbackGeneration:get().playbackGeneration+1,lastLoadedStatus:null,_isRecordSaveThrottled:false,_seekTimeout:undefined,isSeeking:false,playbackError:null,isLoading:true,
         currentEpisodeIndex: index,
         status:null,
         showNextEpisodeOverlay: false,
@@ -333,17 +347,18 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
 
   seek: async (duration) => {
     const { status, videoRef,playbackGeneration } = get();
-    if (!status?.isLoaded || !status.durationMillis) return;
+    const instance=videoRef?.current;
+    if (!instance||!get().isPlaybackCurrent()||!status?.isLoaded || !status.durationMillis) return;
 
     const newPosition = Math.max(0, Math.min(status.positionMillis + duration, status.durationMillis));
     try {
-      await videoRef?.current?.setPositionAsync(newPosition);
+      await instance.setPositionAsync(newPosition);
     } catch (error) {
       logger.debug("Failed to seek video:", error);
       Toast.show({ type: "error", text1: "快进/快退失败" });
     }
 
-    if(get().playbackGeneration!==playbackGeneration)return;
+    if(get().playbackGeneration!==playbackGeneration||!get().isPlaybackCurrent()||get().videoRef?.current!==instance)return;
     set({
       isSeeking: true,
       seekPosition: newPosition / status.durationMillis,
@@ -421,7 +436,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       }, 10000); // 10 seconds
     }
 
-    const { playbackDetail:detail,playbackScope,currentEpisodeIndex, episodes, status, introEndTime, outroStartTime } = get();
+    const { playbackDetail:detail,playbackScope,currentEpisodeIndex, episodes, lastLoadedStatus:status, introEndTime, outroStartTime } = get();
     if (detail && playbackScope===scopeKey() && status?.isLoaded && currentEpisodeIndex>=0 && episodes[currentEpisodeIndex]) {
       const existingRecord = {
         introEndTime,
@@ -452,6 +467,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
 
+    set({lastLoadedStatus:newStatus});
     const { currentEpisodeIndex, episodes, outroStartTime, playEpisode } = get();
     const detail = get().playbackDetail;
 
@@ -498,11 +514,13 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setPlaybackRate: async (rate) => {
     const { videoRef,playbackGeneration } = get();
+    const instance=videoRef?.current;
+    if(!instance||!get().isPlaybackCurrent())return;
     const detail = get().playbackDetail;
     
     try {
-      await videoRef?.current?.setRateAsync(rate, true);
-      if(get().playbackGeneration!==playbackGeneration||get().playbackScope!==scopeKey())return;
+      await instance.setRateAsync(rate, true);
+      if(get().playbackGeneration!==playbackGeneration||!get().isPlaybackCurrent()||get().videoRef?.current!==instance)return;
       set({ playbackRate: rate });
       
       // Save the playback rate preference
@@ -520,7 +538,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     if(recordTimer!==undefined)clearTimeout(recordTimer);recordTimer=undefined;
     if(get()._seekTimeout)clearTimeout(get()._seekTimeout);
     set({
-      playbackGeneration:get().playbackGeneration+1,playbackDetail:null,playbackSources:[],playbackScope:"",playbackError:null,videoRef:null,_seekTimeout:undefined,_isRecordSaveThrottled:false,isSeeking:false,seekPosition:0,progressPosition:0,
+      playbackGeneration:get().playbackGeneration+1,playbackDetail:null,playbackSources:[],playbackScope:"",playbackError:null,lastLoadedStatus:null,videoRef:null,_seekTimeout:undefined,_isRecordSaveThrottled:false,isSeeking:false,seekPosition:0,progressPosition:0,
       episodes: [],
       currentEpisodeIndex: 0,
       status: null,
@@ -556,14 +574,14 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     // One proxy fallback for this exact direct route, not another speed sample.
     if(episode.fallbackUrl&&episode.fallbackUrl!==failedUrl){
       const next=[...get().episodes];next[currentEpisodeIndex]={...episode,url:episode.fallbackUrl,fallbackUrl:undefined};
-      const status=get().status;
-      set({episodes:next,initialPosition:status?.isLoaded?status.positionMillis:get().initialPosition,isLoading:true});
+      const status=get().lastLoadedStatus;
+      set({playbackGeneration:playbackGeneration+1,episodes:next,status:null,initialPosition:status?.positionMillis??get().initialPosition,isLoading:true});
       Toast.show({type:"info",text1:"直连播放失败，尝试中转"});
       return;
     }
     if(api.isLibreTV){
       // Cross-source episode alignment is not authoritative. Explicit manual selection only.
-      set({isLoading:false,playbackError:"当前片源播放失败，请手动选择其他来源"});return;
+      get().failPlayback(playbackGeneration,"当前片源播放失败，请手动选择其他来源");return;
     }
     // 标记当前source为失败
     const currentSource = detail.source;
