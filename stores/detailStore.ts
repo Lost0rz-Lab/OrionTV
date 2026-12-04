@@ -120,6 +120,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
             searchResults: results,
             sources: results.map(x => ({source:x.source,source_name:x.source_name,resolution:undefined})),
             detail,
+            ...(state.detail?.source!==detail.source||String(state.detail?.id)!==String(detail.id)?{isFavorited:false}:{}),
             loading: false, error: null,
           };
         });
@@ -479,7 +480,8 @@ const useDetailStore = create<DetailState>((set, get) => ({
     try{
       const newIsFavorited=await FavoriteManager.toggle(source,id.toString(),favoriteItem);
       if(favoritePending.get(key)===version&&session===api.sessionScopeKey&&api.baseURL===base&&get().detail?.source===source&&String(get().detail?.id)===String(id))set({isFavorited:newIsFavorited});
-    }finally{if(favoritePending.get(key)===version)favoritePending.delete(key);}
+    }catch(error){logger.warn("Favorite toggle failed",error);}
+    finally{if(favoritePending.get(key)===version)favoritePending.delete(key);}
   },
 
   markSourceAsFailed: (source: string, reason: string) => {

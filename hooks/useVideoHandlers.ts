@@ -1,5 +1,6 @@
 import { useCallback, RefObject, useMemo,useRef } from 'react';
-import { Video, ResizeMode } from 'expo-av';
+import { Video, ResizeMode,AVPlaybackStatus } from 'expo-av';
+import {initializePlayback} from '@/utils/initializePlayback';
 import {AppState} from 'react-native';
 import Toast from 'react-native-toast-message';
 import usePlayerStore from '@/stores/playerStore';
@@ -30,37 +31,28 @@ export const useVideoHandlers = ({
   const generation=usePlayerStore(s=>s.playbackGeneration),episodeIndex=usePlayerStore(s=>s.currentEpisodeIndex);
   const active=useCallback(()=>{const s=usePlayerStore.getState();return s.isPlaybackCurrent()&&s.playbackGeneration===generation&&s.currentEpisodeIndex===episodeIndex&&s.episodes[episodeIndex]?.url===currentEpisode?.url;},[generation,episodeIndex,currentEpisode?.url]);
   const initialized=useRef<{generation:number;video:Video;ready:boolean}|null>(null);
-  const onLoad = useCallback(async () => {
+  const onLoad = useCallback(async (loaded:AVPlaybackStatus) => {
     if(!active())return;const video=videoRef.current;if(!video)return;
     if(initialized.current?.generation===generation&&initialized.current.video===video)return;
     const attempt={generation,video,ready:false};initialized.current=attempt;
     console.info(`[PERF] Video onLoad - video ready to play`);
     
     try {
-      // 1. 先设置位置（如果需要）
-      const jumpPosition = initialPosition ?? introEndTime ?? 0;
-      if (jumpPosition > 0) {
-        console.info(`[PERF] Setting initial position to ${jumpPosition}ms`);
-        await video?.setPositionAsync(jumpPosition);
-        if(!active()||videoRef.current!==video)return;
-      }
-      
-      // 2. 显式调用播放以确保自动播放
-      console.info(`[AUTOPLAY] Attempting to start playback after onLoad`);
-      if(AppState.currentState==="active"||AppState.currentState==null)await video.playAsync();
-      if(!active()||videoRef.current!==video)return;
+      const current=()=>active()&&videoRef.current===video;
+      const foreground=()=>AppState.currentState==="active"||AppState.currentState==null;
+      const status=await initializePlayback(video,loaded,initialPosition??introEndTime??0,current,foreground);
+      if(!status||!current())return;
       attempt.ready=true;
-      console.info(`[AUTOPLAY] Auto-play successful after onLoad`);
-      
-      usePlayerStore.setState({ isLoading: false });
-      console.info(`[PERF] Video loading complete - isLoading set to false`);
+      usePlayerStore.setState({isLoading:false});
+      handlePlaybackStatusUpdate(status);
+      console.info("[PERF] Video initialization complete");
     } catch (error) {
       console.warn(`[AUTOPLAY] Failed to auto-play after onLoad:`, error);
       // 即使自动播放失败，也要设置加载完成状态
       if(active()&&videoRef.current===video)usePlayerStore.getState().failPlayback(generation,"播放器初始化失败，请重试");
       // 不显示错误提示，因为自动播放失败是常见且预期的情况
     }
-  }, [videoRef, initialPosition, introEndTime,active,generation]);
+  }, [videoRef, initialPosition, introEndTime,active,generation,handlePlaybackStatusUpdate]);
 
   const onLoadStart = useCallback(() => {
     if (!currentEpisode?.url||!active()) return;
@@ -121,7 +113,7 @@ export const useVideoHandlers = ({
     onLoadStart,
     onError,
     useNativeControls: deviceType !== 'tv',
-    shouldPlay: false,
+    // Playback is started imperatively only after positioning; do not drive shouldPlay on rerenders.
   }), [
     currentEpisode?.url,
     generation,videoRef,

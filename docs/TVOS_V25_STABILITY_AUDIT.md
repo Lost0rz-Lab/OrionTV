@@ -22,3 +22,11 @@ Record exact SHA, full TypeScript and Jest, native compile and fixture receipts;
 - WP07: memory-only short-lived scoped exact candidate/playback handoffs; early catalog play requires explicit source selection when discovery is pending or partial, full completion permits normal default selection. Early playback receives only the explicit source. Missing/expired playback token fails closed. No authoritative cross-source work/episode IDs added.
 - WP08: ref-counted metadata request deduplication with bounded in-flight work, shared raw Douban subject recovery, normalized artwork year, focused-only requests, virtual focus mounted-row fallback, reduced store subscriptions, short initial probe scheduling deferral. Native focus traversal remains responsible for fully unmounted rows.
 - WP09: additional tests for A-B-A generation, timeout, final progress, storage races, candidate isolation, metadata coalescing/abort and virtual focus. Hosted full regression is required before integration. No real playback, memory or first-frame benchmark has yet been performed; use same-device A/B measurements against V2.4.1 at final validation.
+
+## Final focused closure F01–F06
+- F01: validated target retained independently of the 45-second handoff. Retry refreshes the exact source/id/title in the original scope; invalid tokens fail closed.
+- F02: native load and resume seek finish before playback; initialization status is not recorded prematurely, and background during setup does not start unintended playback.
+- F03: scope invalidation exits playback even during preparation, independently of whether detail has loaded.
+- F04: consolidated progress updates and narrowed modal/control/seek subscriptions; hidden modals do not render lists.
+- F05: three independent continuation workers publish as each completes and cancel sibling work on fatal failure. Cursor phase and total pagination limits are unchanged.
+- F06: guard stale favorite reads and stabilize sample-map references. Native focus, native AVPlayer, request cancellation, memory, cold start and first-frame measurements remain final acceptance requirements. No measured speedup claimed.

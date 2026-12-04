@@ -1,5 +1,6 @@
 import { api, SearchResult } from "../../services/api";
 import detail from "../detailStore";
+import {FavoriteManager} from "../../services/storage";
 import {createSelectionHandoff} from "../../services/tvSelectionHandoff";
 
 jest.mock("@react-native-async-storage/async-storage", () => ({
@@ -9,7 +10,7 @@ jest.mock("../settingsStore", () => ({
   useSettingsStore: { getState: () => ({videoSource:{enabledAll:true,sources:{}}}) }
 }));
 jest.mock("../../services/storage", () => ({
-  FavoriteManager: {isFavorited:jest.fn(async () => false)}
+  FavoriteManager: {isFavorited:jest.fn(async () => false),toggle:jest.fn(async()=>true)}
 }));
 jest.mock("../../utils/Logger", () => ({
   __esModule:true,default:{withTag:()=>({info:jest.fn(),warn:jest.fn(),error:jest.fn()})}
@@ -170,4 +171,16 @@ test("selected candidate handoff from broader search renders without duplicate e
  expect(exact).not.toHaveBeenCalled();
  expect(detail.getState().detail?.id).toBe("42");
  expect(detail.getState().searchResults.map(x=>x.source)).toEqual(["a","b"]);
+});
+
+test("late favorite read cannot overwrite completed toggle",async()=>{
+ const selected=movie("favorite");
+ let finish!:(value:boolean)=>void;
+ jest.spyOn(FavoriteManager,"isFavorited").mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ jest.spyOn(FavoriteManager,"toggle").mockResolvedValueOnce(true);
+ jest.spyOn(api,"searchVideos").mockResolvedValueOnce({results:[selected]});
+ await detail.getState().init("Test","douban");
+ await detail.getState().toggleFavorite();
+ finish(false);await Promise.resolve();
+ expect(detail.getState().isFavorited).toBe(true);
 });
