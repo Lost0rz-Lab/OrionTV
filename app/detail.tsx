@@ -9,7 +9,7 @@ import VideoLoadingAnimation from "@/components/VideoLoadingAnimation";
 import useDetailStore from "@/stores/detailStore";
 import { api } from "@/services/api";
 import {createSelectionHandoff} from "@/services/tvSelectionHandoff";
-import {catalogOrigin,readCatalogAssociation,beginCatalogRelink} from "@/services/tvCatalogAssociation";
+import {catalogOrigin,readCatalogAssociation,beginCatalogRelink,catalogAssociationPolicy} from "@/services/tvCatalogAssociation";
 import {requestDoubanSubject} from "@/services/tvDoubanSubject";
 import {storageConfig} from "@/services/storageConfig";
 import useAuthStore from "@/stores/authStore";
@@ -32,9 +32,10 @@ export default function DetailScreen() {
   const originalCatalog=Platform.isTV&&source==="douban";
   const origin=originalCatalog&&api.isLibreTV?catalogOrigin(doubanId,q,mediaType):undefined;
   const association=readCatalogAssociation(origin);
+  const associationPolicy=catalogAssociationPolicy(association);
   const catalogRoute=originalCatalog&&!association;
   const discoveryTitle=association?.title||q,discoverySource=association?.source||source,discoveryId=association?.id||id;
-  const initialIdentity = association?validCatalogIdentity(association.title,association.type,association.year,undefined):Platform.isTV && (catalogRoute||workSelection==="1") ? validCatalogIdentity(q,mediaType,year,catalogRoute?doubanId:undefined) : undefined;
+  const initialIdentity = association?associationPolicy.identity:Platform.isTV && (catalogRoute||workSelection==="1") ? validCatalogIdentity(q,mediaType,year,catalogRoute?doubanId:undefined) : undefined;
   const identityKey=JSON.stringify([base,api.sessionScopeKey,storageConfig.scope,signedIn,q,mediaType,year,doubanId]);
   const canRecover=catalogRoute&&!initialIdentity&&typeof q==="string"&&!!q.trim()&&(mediaType==="movie"||mediaType==="tv")&&typeof doubanId==="string"&&/^\d{4,15}$/.test(doubanId);
   const [recovery,setRecovery]=useState<{key:string;identity?:ReturnType<typeof recoverCatalogIdentity>}|null>(null);
@@ -75,7 +76,7 @@ export default function DetailScreen() {
   const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
   const startDiscovery=(forceRefresh=false)=>{
     if(!q||invalidCatalog||Platform.isTV&&(!focused||!signedIn))return;
-    void init(discoveryTitle,discoverySource,discoveryId,identity,!!association||workSelection==="1"&&!identity,forceRefresh||!!association,association?undefined:candidateToken);
+    void init(discoveryTitle,discoverySource,discoveryId,identity,association?associationPolicy.sourceOnly:workSelection==="1"&&!identity,forceRefresh||!!association,association?undefined:candidateToken);
     const current=useDetailStore.getState().controller;
     owned.current=current;
     setRequest({key:routeKey,controller:current});
@@ -112,7 +113,7 @@ export default function DetailScreen() {
     poster={typeof catalogPoster==="string"?catalogPoster:undefined} recovering={recovering}
     onSearch={searchCandidates} onBack={()=>router.back()}/>;
   if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
-    identity={identity} catalogRoute={catalogRoute} initialSourcePinned={!!association||!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={!association&&typeof catalogPoster==="string"?catalogPoster:undefined} associationLabel={association?"已手动关联 · "+association.title:undefined} searchLabel={origin?"重新搜索关联":"重新选择影片"}
+    identity={identity} catalogRoute={catalogRoute} initialSourcePinned={association?associationPolicy.initialSourcePinned:!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={!association&&typeof catalogPoster==="string"?catalogPoster:undefined} associationLabel={association?"已手动关联 · "+association.title:undefined} searchLabel={origin?"重新搜索关联":"重新选择影片"}
     discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
     partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
     onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={()=>startDiscovery(true)} onSearch={searchCandidates}/>;

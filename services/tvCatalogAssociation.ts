@@ -1,6 +1,6 @@
 import {api,SearchResult} from "./api";
 import {storageConfig} from "./storageConfig";
-import {sourceWorkIdentity} from "@/utils/tvMediaIdentity";
+import {sourceWorkIdentity,validCatalogIdentity} from "@/utils/tvMediaIdentity";
 export type CatalogOrigin={id:string;title:string;type:"movie"|"tv"};
 export type CatalogAssociation={revision:number;source:string;id:string;title:string;year?:string;type?:"movie"|"tv"};
 const associations=new Map<string,CatalogAssociation>();
@@ -33,4 +33,11 @@ export function confirmCatalogRelink(token:string,item:SearchResult):boolean{
 }
 export function resetCatalogRelink(token:string):boolean{
  const origin=readCatalogRelink(token);if(!origin)return false;associations.delete(key(origin));requests.delete(token);return true;
+}
+
+// The selected provider record proves the work identity; it is not a playback-source preference.
+// Without reliable year/type evidence, keep the exact record only rather than guess another work.
+export function catalogAssociationPolicy(association:CatalogAssociation|undefined){
+ const identity=association?validCatalogIdentity(association.title,association.type,association.year,undefined):undefined;
+ return {identity,sourceOnly:!!association&&!identity,initialSourcePinned:!!association&&!identity};
 }
