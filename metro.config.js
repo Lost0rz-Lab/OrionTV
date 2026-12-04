@@ -25,16 +25,18 @@ const config = getDefaultConfig(projectRoot);
 //   config.resolver.sourceExts = tvSourceExts;
 // }
 
-// This can be replaced with `find-yarn-workspace-root`
-const monorepoRoot = path.resolve(projectRoot, "../..");
-
-// 1. Watch all files within the monorepo
-config.watchFolders = [monorepoRoot];
-// 2. Let Metro know where to resolve packages and in what order
-config.resolver.nodeModulesPaths = [
-  path.resolve(projectRoot, "node_modules"),
-  path.resolve(monorepoRoot, "node_modules"),
-];
+// OrionTV is a standalone checkout, not a monorepo. Never crawl parent directories.
+config.projectRoot = projectRoot;
+config.watchFolders = [];
+config.resolver.nodeModulesPaths = [path.resolve(projectRoot, "node_modules")];
 config.resolver.disableHierarchicalLookup = true;
+
+// Native build products are not JS sources. Preserve Metro's existing exclusions.
+const existingBlockList = config.resolver.blockList;
+config.resolver.blockList = [
+  ...(Array.isArray(existingBlockList) ? existingBlockList : existingBlockList ? [existingBlockList] : []),
+  /(?:^|[/\\])\.native-build(?:[/\\]|$)/,
+  /(?:^|[/\\])ios[/\\](?:Pods|build)(?:[/\\]|$)/,
+];
 
 module.exports = config;
