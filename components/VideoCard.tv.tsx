@@ -26,6 +26,7 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   doubanId?: string;
   sourceName?: string;
   searchWork?: boolean;
+  createHandoff?:()=>string;
   workSummary?: string;
   progress?: number; // 播放进度，0-1之间的小数
   playTime?: number; // 播放时间 in ms
@@ -49,6 +50,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       doubanId,
       sourceName,
       searchWork,
+      createHandoff,
       workSummary,
       progress,
       episodeIndex,
@@ -89,7 +91,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       } else {
         router.push({
           pathname: "/detail",
-          params: { source, q: title, ...(source !== "douban" ? { id, ...(searchWork?{workSelection:"1",mediaType:mediaType||"",year:year||"",catalogPoster:poster}:{}) } : {doubanId:doubanId||"",mediaType:mediaType||"",year:year||"",catalogPoster:poster}) },
+          params: { source, q: title, ...(source !== "douban" ? { id, ...(searchWork?{workSelection:"1",mediaType:mediaType||"",year:year||"",catalogPoster:poster,...(createHandoff?{candidateToken:createHandoff()}:{})}:{}) } : {doubanId:doubanId||"",mediaType:mediaType||"",year:year||"",catalogPoster:poster}) },
         });
       }
     };

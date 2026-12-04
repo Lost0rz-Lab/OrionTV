@@ -22,6 +22,7 @@ import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 import { DeviceUtils } from "@/utils/DeviceUtils";
 import {groupSearchWorks,SearchWork} from "@/utils/tvSearchWorks";
+import {createSelectionHandoff} from "@/services/tvSelectionHandoff";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('SearchScreen');
@@ -135,7 +136,7 @@ export default function SearchScreen() {
   const renderWork=({item:work}:{item:SearchWork;index:number})=>(
     <VideoCard id={String(work.item.id)} source={work.item.source} title={work.item.title}
       poster={work.item.poster} year={work.item.year||"年份未知"} mediaType={work.identity?.type}
-      searchWork workSummary={work.identity?(work.identity.type==="movie"?"电影":"剧集")+" · "+work.sourceCount+" 个来源":"待确认 · "+(work.item.type_name||work.item.source_name)} api={api}/>
+      searchWork createHandoff={()=>createSelectionHandoff("search",work.item)} workSummary={work.identity?(work.identity.type==="movie"?"电影":"剧集")+" · "+work.sourceCount+" 个来源":"待确认 · "+(work.item.type_name||work.item.source_name)} api={api}/>
   );
 
   // 动态样式

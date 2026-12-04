@@ -8,6 +8,7 @@ import { StyledButton } from "@/components/StyledButton";
 import VideoLoadingAnimation from "@/components/VideoLoadingAnimation";
 import useDetailStore from "@/stores/detailStore";
 import { api } from "@/services/api";
+import {createSelectionHandoff} from "@/services/tvSelectionHandoff";
 import {storageConfig} from "@/services/storageConfig";
 import useAuthStore from "@/stores/authStore";
 import {useSettingsStore} from "@/stores/settingsStore";
@@ -22,12 +23,12 @@ import { validCatalogIdentity,recoverCatalogIdentity } from "@/utils/tvMediaIden
 import type {SearchResultWithResolution} from "@/stores/detailStore";
 
 export default function DetailScreen() {
-  const { q, source, id, doubanId, mediaType, year, catalogPoster, workSelection } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string; workSelection?:string }>();
+  const { q, source, id, doubanId, mediaType, year, catalogPoster, workSelection,candidateToken } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string; workSelection?:string;candidateToken?:string }>();
   const router = useRouter(),focused=useIsFocused();
   const base=useSettingsStore(s=>s.apiBaseUrl),signedIn=useAuthStore(s=>s.isLoggedIn);
   const catalogRoute=Platform.isTV&&source==="douban";
   const initialIdentity = Platform.isTV && (catalogRoute||workSelection==="1") ? validCatalogIdentity(q,mediaType,year,catalogRoute?doubanId:undefined) : undefined;
-  const identityKey=JSON.stringify([base,storageConfig.scope,signedIn,q,mediaType,year,doubanId]);
+  const identityKey=JSON.stringify([base,api.sessionScopeKey,storageConfig.scope,signedIn,q,mediaType,year,doubanId]);
   const canRecover=catalogRoute&&!initialIdentity&&typeof q==="string"&&!!q.trim()&&(mediaType==="movie"||mediaType==="tv")&&typeof doubanId==="string"&&/^\d{4,15}$/.test(doubanId);
   const [recovery,setRecovery]=useState<{key:string;identity?:ReturnType<typeof recoverCatalogIdentity>}|null>(null);
   useEffect(()=>{
@@ -62,12 +63,12 @@ export default function DetailScreen() {
     toggleFavorite,
   } = useDetailStore();
 
-  const routeKey=JSON.stringify([identityKey,q,source,id,mediaType,year,doubanId,workSelection,identity?.year]);
+  const routeKey=JSON.stringify([identityKey,q,source,id,mediaType,year,doubanId,workSelection,candidateToken,identity?.year]);
   const owned=useRef<AbortController|null>(null);
   const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
   const startDiscovery=(forceRefresh=false)=>{
-    if(!q||invalidCatalog)return;
-    void init(q,source,id,identity,workSelection==="1"&&!identity,forceRefresh);
+    if(!q||invalidCatalog||Platform.isTV&&(!focused||!signedIn))return;
+    void init(q,source,id,identity,workSelection==="1"&&!identity,forceRefresh,candidateToken);
     const current=useDetailStore.getState().controller;
     owned.current=current;
     setRequest({key:routeKey,controller:current});
@@ -84,15 +85,21 @@ export default function DetailScreen() {
     if(q&&(owned.current!==live.controller||owned.current?.signal.aborted&&!live.allSourcesLoaded))startDiscovery();
   },[focused,routeKey]);
   // Do not render or play another route's stale detail from the shared store.
-  const ready=request?.key===routeKey&&request.controller===controller;
+  const ready=request?.key===routeKey&&request.controller===controller&&useDetailStore.getState().sessionScope===api.sessionScopeKey;
   const detail=Platform.isTV&&!ready?null:storedDetail;
-  const handlePlay=(episodeIndex:number,position?:number,chosen?:SearchResultWithResolution)=>{
+  const handlePlay=(episodeIndex:number,position?:number,chosen?:SearchResultWithResolution,explicit=false)=>{
     const target=chosen||detail;
     if(!target||episodeIndex<0||episodeIndex>=target.episodes.length)return;
-    if(Platform.isTV){const live=useDetailStore.getState();if(!ready||live.controller!==request?.controller||live.sessionScope!==api.sessionScopeKey||(catalogRoute&&!live.allSourcesLoaded)||!live.searchResults.some(x=>x.source===target.source&&String(x.id)===String(target.id)&&x.title===target.title))return;}
+    let playbackToken:string|undefined;
+    if(Platform.isTV&&api.isLibreTV){
+      const live=useDetailStore.getState(),selected=live.searchResults.find(x=>x.source===target.source&&String(x.id)===String(target.id)&&x.title===target.title);
+      if(!ready||live.controller!==request?.controller||live.sessionScope!==api.sessionScopeKey||!selected?.episodes[episodeIndex]||(catalogRoute&&(!live.allSourcesLoaded||live.sourceSearchPartial)&&!explicit))return;
+      const alternatives=live.allSourcesLoaded&&!live.sourceSearchPartial?live.searchResults:[];
+      playbackToken=createSelectionHandoff("play",selected,alternatives);
+    }
     if(chosen&&detail&&(chosen.source!==detail.source||String(chosen.id)!==String(detail.id)))void setDetail(chosen).catch(()=>{});
     router.push({pathname:"/play",params:{title:target.title,source:target.source,id:String(target.id),
-      episodeIndex:String(episodeIndex),...(position!==undefined?{position:String(position)}:{})}});
+      episodeIndex:String(episodeIndex),...(position!==undefined?{position:String(position)}:{}),...(playbackToken?{playbackToken}:{})}});
   };
   if(invalidCatalog)return <ThemedView style={[commonStyles.safeContainer,commonStyles.center]}>
     <ThemedText type="subtitle">{q}</ThemedText>

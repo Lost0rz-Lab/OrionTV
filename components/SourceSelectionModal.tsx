@@ -32,7 +32,7 @@ export const SourceSelectionModal: React.FC = () => {
         id: newDetail.id.toString(),
         episodeIndex: currentEpisodeIndex,
         title: newDetail.title,
-        position: currentPosition
+        position: currentPosition,fromPlayback:api.isLibreTV
       });
     }
     setShowSourceModal(false);

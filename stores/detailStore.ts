@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { SearchResult, api } from "@/services/api";
+import {readSelectionHandoff} from "@/services/tvSelectionHandoff";
 import { getResolutionFromM3U8 } from "@/services/m3u8";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { FavoriteManager } from "@/services/storage";
@@ -24,7 +25,7 @@ interface DetailState {
   isFavorited: boolean;
   failedSources: Set<string>; // 记录失败的source列表
 
-  init: (q: string, preferredSource?: string, id?: string, identity?:CatalogIdentity, sourceOnly?:boolean,forceRefresh?:boolean) => Promise<void>;
+  init: (q: string, preferredSource?: string, id?: string, identity?:CatalogIdentity, sourceOnly?:boolean,forceRefresh?:boolean,candidateToken?:string) => Promise<void>;
   setDetail: (detail: SearchResultWithResolution) => Promise<void>;
   abort: () => void;
   toggleFavorite: () => Promise<void>;
@@ -46,7 +47,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
   isFavorited: false,
   failedSources: new Set(),
 
-  init: async (q, preferredSource, id, identity, sourceOnly=false,forceRefresh=false) => {
+  init: async (q, preferredSource, id, identity, sourceOnly=false,forceRefresh=false,candidateToken) => {
     const perfStart = performance.now();
     logger.info(`[PERF] DetailStore.init START - q: ${q}, preferredSource: ${preferredSource}, id: ${id}`);
     
@@ -135,8 +136,9 @@ const useDetailStore = create<DetailState>((set, get) => ({
         // Bound detail discovery as a whole. Partial confirmed sources survive.
         const discovery = (async () => {
           if (exactRequested) {
+            const seed=forceRefresh?undefined:readSelectionHandoff(candidateToken,"search",preferredSource!,id!,q)?.selected;
             const cached=(forceRefresh?undefined:api.readSearchSnapshot(q))?.find(x=>x.source===preferredSource&&String(x.id)===String(id)&&matches(x)&&playable(x));
-            const exact = cached||await api.getVideoDetail(preferredSource!, id!, signal);
+            const exact = seed&&matches(seed)&&playable(seed)?seed:cached||await api.getVideoDetail(preferredSource!, id!, signal);
             if (!current()) return;
             if (String(exact.id) !== String(id) || exact.source !== preferredSource || exact.title!==q || (identity&&!matchesCatalogIdentity(exact,identity))) throw new Error("DETAIL_ID_MISMATCH");
             selected = {...exact, episodes:exact.episodes || [], year:exact.year || ""} as SearchResult;

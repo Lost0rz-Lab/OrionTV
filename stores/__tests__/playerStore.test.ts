@@ -2,6 +2,7 @@ import player from "../playerStore";
 import detailStore from "../detailStore";
 import {api,SearchResult} from "../../services/api";
 import {PlayRecordManager} from "../../services/storage";
+import {createSelectionHandoff} from "../../services/tvSelectionHandoff";
 
 jest.mock("../../services/api",()=>({api:{isLibreTV:true,baseURL:"https://tv.example.org/orion",sessionScopeKey:"session-1",getVideoDetail:jest.fn()}}));
 jest.mock("../../services/storageConfig",()=>({storageConfig:{scope:"viewer",getStorageType:()=>"localstorage"}}));
@@ -27,7 +28,7 @@ test("reset aborts pending exact playback lookup and prevents late state writes"
 test("selected playback is isolated from shared detail changes",async()=>{
  const selected=movie("1","selected");
  (detailStore.getState as jest.Mock).mockReturnValue({sessionScope:api.sessionScopeKey,detail:selected,searchResults:[selected]});
- await player.getState().loadVideo({source:"a",id:"1",title:"selected",episodeIndex:0});
+ await player.getState().loadVideo({source:"a",id:"1",title:"selected",episodeIndex:0,playbackToken:createSelectionHandoff("play",selected)});
  (detailStore.getState as jest.Mock).mockReturnValue({sessionScope:api.sessionScopeKey,detail:movie("2","other"),searchResults:[]});
  expect(player.getState().playbackDetail?.id).toBe("1");
  expect(player.getState().episodes[0].url).toContain("1.mp4");
@@ -38,7 +39,7 @@ test("selected playback is isolated from shared detail changes",async()=>{
 test("A-B-A episode switching advances the generation even when the URL returns",async()=>{
  const selected={...movie("1","selected"),episodes:["https://cdn.example.org/a.mp4","https://cdn.example.org/b.mp4"]};
  (detailStore.getState as jest.Mock).mockReturnValue({sessionScope:api.sessionScopeKey,detail:selected,searchResults:[selected]});
- await player.getState().loadVideo({source:"a",id:"1",title:"selected",episodeIndex:0,position:0});
+ await player.getState().loadVideo({source:"a",id:"1",title:"selected",episodeIndex:0,position:0,playbackToken:createSelectionHandoff("play",selected)});
  const first=player.getState().playbackGeneration;
  player.getState().playEpisode(1);player.getState().playEpisode(0);
  expect(player.getState().playbackGeneration).toBe(first+2);

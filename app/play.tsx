@@ -86,13 +86,13 @@ export default function PlayScreen() {
     position: positionStr,
     source: sourceStr,
     id: videoId,
-    title: videoTitle,
+    title: videoTitle,playbackToken,
   } = useLocalSearchParams<{
     episodeIndex: string;
     position?: string;
     source?: string;
     id?: string;
-    title?: string;
+    title?: string;playbackToken?:string;
   }>();
   const episodeIndex = parseInt(episodeIndexStr || "0", 10);
   const position = positionStr ? parseInt(positionStr, 10) : undefined;
@@ -147,7 +147,7 @@ export default function PlayScreen() {
     setVideoRef(videoRef);
     if (source && id && title) {
       logger.info(`[PERF] Calling loadVideo with episodeIndex: ${episodeIndex}, position: ${position}`);
-      loadVideo({ source, id, episodeIndex, position, title });
+      loadVideo({ source, id, episodeIndex, position, title,playbackToken });
     } else {
       logger.info(`[PERF] Missing required params - source: ${!!source}, id: ${!!id}, title: ${!!title}`);
     }
@@ -159,7 +159,7 @@ export default function PlayScreen() {
       logger.info(`[PERF] PlayScreen unmounting - calling reset()`);
       reset(); // Reset state when component unmounts
     };
-  }, [episodeIndex, source, position, setVideoRef, reset, loadVideo, id, title]);
+  }, [episodeIndex, source, position, setVideoRef, reset, loadVideo, id, title,playbackToken]);
 
   // 优化的屏幕点击处理
   const onScreenPress = useCallback(() => {
@@ -241,7 +241,7 @@ export default function PlayScreen() {
         disabled={deviceType !== "tv" && showControls} // 移动端和平板端在显示控制条时禁用触摸
       >
         {/* 条件渲染Video组件：只有在有有效URL时才渲染 */}
-        {playbackError ? <View style={dynamicStyles.loadingContainer}><StyledButton text={playbackError+" · 返回"} onPress={()=>router.back()} />{detail&&usePlayerStore.getState().playbackSources.length>1&&<StyledButton text="选择其他片源" onPress={()=>usePlayerStore.getState().setShowSourceModal(true)} />}<StyledButton text="重试" onPress={()=>{if(source&&id&&title){const state=usePlayerStore.getState(),target=state.playbackDetail;void loadVideo({source:target?.source||source,id:String(target?.id||id),title:target?.title||title,episodeIndex:target?state.currentEpisodeIndex:episodeIndex,position:target?undefined:position});}}} /></View> : currentEpisode?.url ? (
+        {playbackError ? <View style={dynamicStyles.loadingContainer}><StyledButton text={playbackError+" · 返回"} onPress={()=>router.back()} />{detail&&usePlayerStore.getState().playbackSources.length>1&&<StyledButton text="选择其他片源" onPress={()=>usePlayerStore.getState().setShowSourceModal(true)} />}<StyledButton text="重试" onPress={()=>{if(source&&id&&title){const state=usePlayerStore.getState(),target=state.playbackDetail;void loadVideo({source:target?.source||source,id:String(target?.id||id),title:target?.title||title,episodeIndex:target?state.currentEpisodeIndex:episodeIndex,position:target?undefined:position,fromPlayback:!!target,playbackToken});}}} /></View> : currentEpisode?.url ? (
           <Video key={JSON.stringify([playbackGeneration,currentEpisodeIndex,currentEpisode.url])} ref={videoRef} style={dynamicStyles.videoPlayer} {...videoProps} />
         ) : (
           <LoadingContainer style={dynamicStyles.loadingContainer} currentEpisode={currentEpisode} />

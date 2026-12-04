@@ -6,6 +6,7 @@ import { PlayRecord, PlayRecordManager, PlayerSettingsManager } from "@/services
 import useDetailStore, { episodesSelectorBySource } from "./detailStore";
 import {directEpisode} from "@/services/directBenchmark";
 import {api} from "@/services/api";
+import {readSelectionHandoff} from "@/services/tvSelectionHandoff";
 import {exactPlaybackIdentity,exactPlaybackEpisodes} from "@/utils/tvSourcePolicy";
 import {sameSourceWork} from "@/utils/tvMediaIdentity";
 import {storageConfig} from "@/services/storageConfig";
@@ -53,6 +54,8 @@ interface PlayerState {
     title: string;
     episodeIndex: number;
     position?: number;
+    playbackToken?:string;
+    fromPlayback?:boolean;
   }) => Promise<void>;
   playEpisode: (index: number) => void;
   togglePlayPause: () => void;
@@ -112,7 +115,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   },
   setVideoRef: (ref) => set({ videoRef: ref }),
 
-  loadVideo: async ({ source, id, episodeIndex, position, title }) => {
+  loadVideo: async ({ source, id, episodeIndex, position, title,playbackToken,fromPlayback }) => {
     get()._savePlayRecord({}, {immediate:true});
     playbackController?.abort();
     if(recordTimer!==undefined)clearTimeout(recordTimer);recordTimer=undefined;
@@ -124,11 +127,9 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     set({playbackGeneration:generation,playbackScope:scope,playbackError:null,playbackDetail:null,playbackSources:[],episodes:[],status:null,lastLoadedStatus:null,isLoading:true,_isRecordSaveThrottled:false,_seekTimeout:undefined,isSeeking:false,progressPosition:0,seekPosition:0});
     if(api.isLibreTV){
       try{
-        const store=useDetailStore.getState();
-        // Consume one confirmed snapshot, never union unrelated detail/playback stores.
-        const prior=previous.playbackScope===scope?previous.playbackSources:[];
-        const currentSources=store.sessionScope===api.sessionScopeKey?store.searchResults:[];
-        const candidates=prior.some(x=>exactPlaybackIdentity(x,source,id,title))?prior:currentSources.some(x=>exactPlaybackIdentity(x,source,id,title))?currentSources:[];
+        const handoff=readSelectionHandoff(playbackToken,"play",source,id,title);
+        const prior=fromPlayback&&previous.playbackScope===scope?previous.playbackSources:[];
+        const candidates=handoff?[handoff.selected,...handoff.items]:prior.some(x=>exactPlaybackIdentity(x,source,id,title))?prior:[];
         let selected=candidates.find(x=>exactPlaybackIdentity(x,source,id,title)&&x.episodes.length>0);
         if(!selected){const data=await api.getVideoDetail(source,id,controller.signal);if(!current())return;
           if(!exactPlaybackIdentity(data,source,id,title))throw Error("影片身份不一致");
@@ -140,7 +141,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         const sources=[detail,...(Array.from(bySource.values()).some(ids=>ids.size>1)?[]:compatible.filter(x=>x.source!==detail.source).map(snapshot))];
         const unique=Array.from(new Map(sources.map(x=>[x.source+":"+x.id,x])).values());
         const explicit=typeof position==="number"&&Number.isFinite(position)&&position>=0;
-        const [record,settings]=explicit?[null,await PlayerSettingsManager.get(source,id).catch(()=>null)]:await PlayRecordManager.getWithSettings(source,id).catch(()=>[null,null] as const);
+        const [record,settings]=explicit?([null,await PlayerSettingsManager.get(source,id).catch(()=>null)] as const):await PlayRecordManager.getWithSettings(source,id).catch(()=>[null,null] as const);
         if(!current())return;
         set({playbackDetail:detail,playbackSources:unique,currentEpisodeIndex:episodeIndex,initialPosition:explicit?position:record?.index===episodeIndex+1?(record.play_time||0)*1000:undefined,playbackRate:settings?.playbackRate||1,introEndTime:record?.introEndTime??settings?.introEndTime,outroStartTime:record?.outroStartTime??settings?.outroStartTime,episodes:detail.episodes.map((ep,index)=>{const direct=directEpisode(detail,index);return {url:direct||ep,fallbackUrl:direct?ep:undefined,title:`第 ${index+1} 集`};}),isLoading:true});
       }catch(e){if(current())set({isLoading:false,playbackError:e instanceof Error?e.message:"播放加载失败"});}
