@@ -4,7 +4,7 @@ import { getResolutionFromM3U8 } from "@/services/m3u8";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { FavoriteManager } from "@/services/storage";
 import Logger from "@/utils/Logger";
-import {CatalogIdentity, matchesCatalogIdentity} from "@/utils/tvMediaIdentity";
+import {CatalogIdentity, matchesCatalogIdentity, sameSourceWork} from "@/utils/tvMediaIdentity";
 
 const logger = Logger.withTag('DetailStore');
 
@@ -23,7 +23,7 @@ interface DetailState {
   isFavorited: boolean;
   failedSources: Set<string>; // 记录失败的source列表
 
-  init: (q: string, preferredSource?: string, id?: string, identity?:CatalogIdentity) => Promise<void>;
+  init: (q: string, preferredSource?: string, id?: string, identity?:CatalogIdentity, sourceOnly?:boolean) => Promise<void>;
   setDetail: (detail: SearchResultWithResolution) => Promise<void>;
   abort: () => void;
   toggleFavorite: () => Promise<void>;
@@ -44,7 +44,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
   isFavorited: false,
   failedSources: new Set(),
 
-  init: async (q, preferredSource, id, identity) => {
+  init: async (q, preferredSource, id, identity, sourceOnly=false) => {
     const perfStart = performance.now();
     logger.info(`[PERF] DetailStore.init START - q: ${q}, preferredSource: ${preferredSource}, id: ${id}`);
     
@@ -81,8 +81,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
       const enabled = (x: SearchResult) => videoSource.enabledAll || videoSource.sources[x.source];
       const playable = (x: SearchResult) => Array.isArray(x.episodes) && x.episodes.length > 0;
       const matches = (x: SearchResult) => x.title === q && enabled(x) && (!identity || matchesCatalogIdentity(x,identity));
-      const sameWork = (x: SearchResult, y: SearchResult) => x.title === y.title &&
-        !!y.year && x.year === y.year && !!y.type_name && x.type_name === y.type_name;
+      const sameWork = sameSourceWork;
       const publish = (items: SearchResult[]) => {
         if (!current()) return;
         const candidates = items.filter(matches);
@@ -90,9 +89,21 @@ const useDetailStore = create<DetailState>((set, get) => ({
         if (!selected) return;
         const primary = selected;
         const unique = new Map<string, SearchResult>([[primary.source, primary]]);
-        for (const item of items) {
-          if (matches(item) && playable(item) && sameWork(item, primary) &&
-              !unique.has(item.source)) unique.set(item.source, item);
+        const compatible = candidates.filter(item=>sameWork(item,primary));
+        const idsBySource = new Map<string,Set<string>>([[primary.source,new Set([String(primary.id)])]]);
+        for(const item of compatible){
+          const ids=idsBySource.get(item.source)||new Set<string>();
+          ids.add(String(item.id));idsBySource.set(item.source,ids);
+        }
+        const ambiguous=Array.from(idsBySource.values()).some(ids=>ids.size>1);
+        // A late same-source collision invalidates cross-source metadata-only matching.
+        // Exact routes may retain their selected ID; catalog routes must not pick one arbitrarily.
+        if(ambiguous&&!exactRequested){
+          set({searchResults:[],sources:[],detail:null,loading:false,isFavorited:false,error:"存在同名作品冲突，请从搜索结果选择具体影片"});
+          return;
+        }
+        if(!sourceOnly&&!ambiguous)for (const item of compatible) {
+          if (playable(item)&&!unique.has(item.source)) unique.set(item.source,item);
         }
         const results = Array.from(unique.values());
         set(state => {
@@ -123,9 +134,10 @@ const useDetailStore = create<DetailState>((set, get) => ({
           if (exactRequested) {
             const exact = await api.getVideoDetail(preferredSource!, id!, signal);
             if (!current()) return;
-            if (String(exact.id) !== String(id) || exact.source !== preferredSource) throw new Error("DETAIL_ID_MISMATCH");
+            if (String(exact.id) !== String(id) || exact.source !== preferredSource || exact.title!==q || (identity&&!matchesCatalogIdentity(exact,identity))) throw new Error("DETAIL_ID_MISMATCH");
             selected = {...exact, episodes:exact.episodes || [], year:exact.year || ""} as SearchResult;
             publish([selected]);
+            if(sourceOnly){if(!playable(selected))set({error:"该候选暂无可播放片源"});return;}
           }
           const result = await api.searchVideos(q, signal, publish);
           if (!current()) return;
@@ -150,10 +162,10 @@ const useDetailStore = create<DetailState>((set, get) => ({
           if (signal.aborted) abortDiscovery();
           else signal.addEventListener("abort", abortDiscovery, {once:true});
         })]);
-        if (current() && !get().detail) set({error:"未找到可播放片源，请重试"});
+        if (current() && !get().detail?.episodes.length && !get().error) set({error:"未找到可播放片源，请重试"});
       } catch (error) {
         if (current()) set({sourceSearchPartial:true,
-          error:get().detail ? null : "片源搜索失败，请检查网络后重试"});
+          error:get().detail ? null : error instanceof Error&&error.message==="DETAIL_ID_MISMATCH" ? "影片身份不一致，请返回重新选择" : "片源搜索失败，请检查网络后重试"});
       } finally {
         if (deadline !== undefined) clearTimeout(deadline);
         if (abortDiscovery) signal.removeEventListener("abort", abortDiscovery);

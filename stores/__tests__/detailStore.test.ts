@@ -13,7 +13,7 @@ jest.mock("../../services/storage", () => ({
 jest.mock("../../utils/Logger", () => ({
   __esModule:true,default:{withTag:()=>({info:jest.fn(),warn:jest.fn(),error:jest.fn()})}
 }));
-const movie = (source: string, title = "Test", year = "2024", id = source): SearchResult => ({
+const movie = (source: string, title = "Test", year = "2024", id = source): SearchResult & {id: string} => ({
   id,source,title,year,type_name:"电影",source_name:source,poster:"",
   episodes:["https://tv.example.org/orion/api/play?source="+source]
 });
@@ -100,4 +100,52 @@ test("exact source detail renders before discovery and does not substitute a dif
   finish({results:[movie("wrong","Test","1999"),movie("b")]});
   await work;
   expect(detail.getState().searchResults.map(x=>x.source)).toEqual(["a","b"]);
+});
+
+test("catalog only accepts explicit matching type/year and merges equivalent movie categories",async()=>{
+ const a=movie("a"),b={...movie("b"),type_name:"剧情片"},unknown={...movie("unknown"),type_name:undefined},series={...movie("series"),type_name:"国产剧"};
+ jest.spyOn(api,"searchVideos").mockResolvedValue({results:[unknown,series,a,b,movie("old","Test","1999")]});
+ await detail.getState().init("Test","douban",undefined,{title:"Test",year:"2024",type:"movie"});
+ expect(detail.getState().searchResults.map(x=>x.source)).toEqual(["a","b"]);
+});
+test("exact work selection rejects mismatched detail instead of falling back by title",async()=>{
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue(movie("a","Test","1999","42"));
+ const search=jest.spyOn(api,"searchVideos");
+ await detail.getState().init("Test","a","42",{title:"Test",year:"2024",type:"movie"});
+ expect(detail.getState().detail).toBeNull();
+ expect(detail.getState().error).toContain("身份不一致");
+ expect(search).not.toHaveBeenCalled();
+});
+
+test("unconfirmed search candidate stays source-pinned even when exact detail adds metadata",async()=>{
+ const a=movie("a","Test","2024","42");
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue(a);
+ const search=jest.spyOn(api,"searchVideos");
+ await detail.getState().init("Test","a","42",undefined,true);
+ expect(detail.getState().searchResults.map(x=>x.id)).toEqual(["42"]);
+ expect(search).not.toHaveBeenCalled();
+});
+test("unplayable exact result cannot report a successful detail",async()=>{
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue({...movie("a","Test","2024","42"),episodes:[]});
+ jest.spyOn(api,"searchVideos").mockResolvedValue({results:[]});
+ await detail.getState().init("Test","a","42");
+ expect(detail.getState().error).toContain("未找到可播放片源");
+});
+
+test("late same-source collision invalidates catalog aggregation instead of choosing an arbitrary ID",async()=>{
+ const a=movie("a","Test","2024","1"),other=movie("a","Test","2024","2");
+ jest.spyOn(api,"searchVideos").mockImplementation(async(_q,_signal,progress)=>{
+  progress?.([a,movie("b")]);return {results:[a,other,movie("b")]};
+ });
+ await detail.getState().init("Test","douban",undefined,{title:"Test",year:"2024",type:"movie"});
+ expect(detail.getState().detail).toBeNull();
+ expect(detail.getState().searchResults).toEqual([]);
+ expect(detail.getState().error).toContain("同名作品冲突");
+});
+test("exact selected ID survives late collision without cross-source aggregation",async()=>{
+ const a=movie("a","Test","2024","1");
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue(a);
+ jest.spyOn(api,"searchVideos").mockResolvedValue({results:[a,movie("a","Test","2024","2"),movie("b")]});
+ await detail.getState().init("Test","a","1",{title:"Test",year:"2024",type:"movie"});
+ expect(detail.getState().searchResults.map(x=>x.id)).toEqual(["1"]);
 });
