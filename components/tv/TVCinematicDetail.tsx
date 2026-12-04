@@ -20,10 +20,10 @@ import {useTVBackdrop} from "@/hooks/useTVBackdrop";
 import {heroMinHeight} from "@/utils/tvPresentationPolicy";
 import TVCinematicButton from "./TVCinematicButton";
 
-type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogRoute?:boolean;catalogPoster?:string;initialSourcePinned?:boolean;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution,explicit?:boolean)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void;onSearch?:()=>void};
+type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogRoute?:boolean;catalogPoster?:string;associationLabel?:string;initialSourcePinned?:boolean;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution,explicit?:boolean)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void;onSearch?:()=>void};
 const chunk=<T,>(items:T[],n:number)=>Array.from({length:Math.ceil(items.length/n)},(_,i)=>items.slice(i*n,(i+1)*n));
 const idOf=(x:SearchResultWithResolution)=>x.source+":"+x.id;
-export default function TVCinematicDetail({detail,results,identity,catalogRoute,catalogPoster,initialSourcePinned,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack,onSearch}:Props){
+export default function TVCinematicDetail({detail,results,identity,catalogRoute,catalogPoster,associationLabel,initialSourcePinned,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack,onSearch}:Props){
  const {width,height}=useWindowDimensions(),focused=useIsFocused();
  const base=useSettingsStore(s=>s.apiBaseUrl),scope=storageConfig.scope;
  const valid=identity&&(!detail||matchesCatalogIdentity(detail,identity))?identity:undefined;
@@ -85,7 +85,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogRoute,
    ...(catalogNeedsChoice&&detail&&!explicitlySelected?[{label:"选择当前影片片源",fn:()=>setExpanded(true)}]:[]),
    ...(detail?[{label:favorite?"♥ 已收藏":"♡ 收藏",fn:onFavorite}]:[]),
    ...(!loadingMore&&(partial||discoveryError)?[{label:"重新搜索片源",fn:onRetry}]:[]),
-   ...(!playable&&onSearch&&(!loadingMore||!!detail)?[{label:"搜索并选择影片",fn:onSearch}]:[])];
+   ...(onSearch?[{label:"重新搜索关联",fn:onSearch}]:[])];
  const rows=[{key:"actions",count:actions.length},{key:"source-controls",count:results.length?(expanded&&api.isLibreTV?2:1):0},...(expanded?sources.map((r,i)=>({key:"source"+i,count:r.length})):[]),...(series&&playable?episodes.map((r,i)=>({key:"episode"+i,count:r.length})):[])];
  const sample=(item:SearchResultWithResolution)=>!api.isLibreTV?"":!directEpisode(item,probeIndex)?"无 HTTPS 直连":!directBenchmarkAvailable()?"本机测速不可用":sampleLabel(samples[sourceSampleKey(item,probeIndex)]);
  const [failedPoster,setFailedPoster]=useState("");
@@ -102,6 +102,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogRoute,
       <Text style={s.meta}>{[meta?.rating?"豆瓣 "+meta.rating:null,year,artwork?.runtime?artwork.runtime+" 分钟":null,...(meta?.genres||[detail?.type_name]).filter(Boolean).slice(0,3),series&&detail?detail.episodes.length+" 集":null].filter(Boolean).join("  ·  ")}</Text>
       <Text style={s.plot} numberOfLines={4}>{meta?.synopsis||artwork?.synopsis||fallback.current.desc||"暂无剧情简介"}</Text>
       <TVFocusRow style={s.actions}>{actions.map((a,i)=><TVFocusCell key={i} row="actions" index={i}><TVCinematicButton label={a.label} onPress={a.fn} primary={a.primary} preferred={i===(playable?1:0)}/></TVFocusCell>)}</TVFocusRow>
+      {!!associationLabel&&<Text style={s.secondary}>{associationLabel}</Text>}
       {detail?<Text numberOfLines={1} style={s.secondary}>当前来源：{detail.source_name}{api.isLibreTV?" · "+sample(detail):""}</Text>:<View style={s.sectionHeader}>{loadingMore&&<ActivityIndicator color="#ddd"/>}<Text style={s.secondary}>{loadingMore?"正在搜索可播放片源…":discoveryError||"暂无可播放片源"}</Text></View>}
     </View>
    </View>

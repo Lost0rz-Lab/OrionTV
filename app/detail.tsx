@@ -9,6 +9,7 @@ import VideoLoadingAnimation from "@/components/VideoLoadingAnimation";
 import useDetailStore from "@/stores/detailStore";
 import { api } from "@/services/api";
 import {createSelectionHandoff} from "@/services/tvSelectionHandoff";
+import {catalogOrigin,readCatalogAssociation,beginCatalogRelink} from "@/services/tvCatalogAssociation";
 import {requestDoubanSubject} from "@/services/tvDoubanSubject";
 import {storageConfig} from "@/services/storageConfig";
 import useAuthStore from "@/stores/authStore";
@@ -28,8 +29,12 @@ export default function DetailScreen() {
   const { q, source, id, doubanId, mediaType, year, catalogPoster, workSelection,candidateToken } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string; workSelection?:string;candidateToken?:string }>();
   const router = useRouter(),focused=useIsFocused();
   const base=useSettingsStore(s=>s.apiBaseUrl),signedIn=useAuthStore(s=>s.isLoggedIn);
-  const catalogRoute=Platform.isTV&&source==="douban";
-  const initialIdentity = Platform.isTV && (catalogRoute||workSelection==="1") ? validCatalogIdentity(q,mediaType,year,catalogRoute?doubanId:undefined) : undefined;
+  const originalCatalog=Platform.isTV&&source==="douban";
+  const origin=originalCatalog?catalogOrigin(doubanId,q,mediaType):undefined;
+  const association=readCatalogAssociation(origin);
+  const catalogRoute=originalCatalog&&!association;
+  const discoveryTitle=association?.title||q,discoverySource=association?.source||source,discoveryId=association?.id||id;
+  const initialIdentity = association?validCatalogIdentity(association.title,association.type,association.year,undefined):Platform.isTV && (catalogRoute||workSelection==="1") ? validCatalogIdentity(q,mediaType,year,catalogRoute?doubanId:undefined) : undefined;
   const identityKey=JSON.stringify([base,api.sessionScopeKey,storageConfig.scope,signedIn,q,mediaType,year,doubanId]);
   const canRecover=catalogRoute&&!initialIdentity&&typeof q==="string"&&!!q.trim()&&(mediaType==="movie"||mediaType==="tv")&&typeof doubanId==="string"&&/^\d{4,15}$/.test(doubanId);
   const [recovery,setRecovery]=useState<{key:string;identity?:ReturnType<typeof recoverCatalogIdentity>}|null>(null);
@@ -44,7 +49,7 @@ export default function DetailScreen() {
   const identity=initialIdentity||(canRecover&&recovery?.key===identityKey?recovery.identity:undefined);
   const recovering=canRecover&&signedIn&&recovery?.key!==identityKey;
   const invalidCatalog=catalogRoute&&!identity;
-  const searchCandidates=()=>{if(typeof q==="string"&&q.trim())router.push({pathname:"/search",params:{initialQuery:q}});};
+  const searchCandidates=()=>{if(typeof q==="string"&&q.trim())router.push({pathname:"/search",params:{initialQuery:q,...(origin?{relinkToken:beginCatalogRelink(origin)}:{})}});};
 
   // 响应式布局配置
   const responsiveConfig = useResponsiveLayout();
@@ -65,12 +70,12 @@ export default function DetailScreen() {
     toggleFavorite,
   } = useDetailStore();
 
-  const routeKey=JSON.stringify([identityKey,q,source,id,mediaType,year,doubanId,workSelection,candidateToken,identity?.year]);
+  const routeKey=JSON.stringify([identityKey,q,source,id,mediaType,year,doubanId,workSelection,candidateToken,identity?.year,association]);
   const owned=useRef<AbortController|null>(null);
   const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
   const startDiscovery=(forceRefresh=false)=>{
     if(!q||invalidCatalog||Platform.isTV&&(!focused||!signedIn))return;
-    void init(q,source,id,identity,workSelection==="1"&&!identity,forceRefresh,candidateToken);
+    void init(discoveryTitle,discoverySource,discoveryId,identity,!!association||workSelection==="1"&&!identity,forceRefresh,association?undefined:candidateToken);
     const current=useDetailStore.getState().controller;
     owned.current=current;
     setRequest({key:routeKey,controller:current});
@@ -107,10 +112,10 @@ export default function DetailScreen() {
     poster={typeof catalogPoster==="string"?catalogPoster:undefined} recovering={recovering}
     onSearch={searchCandidates} onBack={()=>router.back()}/>;
   if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
-    identity={identity} catalogRoute={catalogRoute} initialSourcePinned={!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
+    identity={identity} catalogRoute={catalogRoute} initialSourcePinned={!!association||!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={!association&&typeof catalogPoster==="string"?catalogPoster:undefined} associationLabel={association?"已手动关联 · "+association.title:undefined}
     discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
     partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
-    onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={()=>startDiscovery(true)} onSearch={catalogRoute?searchCandidates:undefined}/>;
+    onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={()=>startDiscovery(true)} onSearch={searchCandidates}/>;
 
   if (loading && !detail) {
     return <VideoLoadingAnimation showProgressBar={false} />;
@@ -123,6 +128,7 @@ export default function DetailScreen() {
           {error}
         </ThemedText>
         <StyledButton text="重试" onPress={() => { startDiscovery(true); }} hasTVPreferredFocus />
+        {Platform.isTV&&<StyledButton text="重新搜索关联" onPress={searchCandidates}/>}
       </ThemedView>
     );
 
@@ -142,6 +148,7 @@ export default function DetailScreen() {
     const content = (
       <ThemedView style={[commonStyles.safeContainer, commonStyles.center]}>
         <ThemedText type="subtitle">未找到详情信息</ThemedText>
+        {Platform.isTV&&<StyledButton text="重新搜索关联" onPress={searchCandidates} hasTVPreferredFocus/>}
       </ThemedView>
     );
 

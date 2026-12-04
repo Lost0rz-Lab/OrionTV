@@ -23,12 +23,15 @@ import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 import { DeviceUtils } from "@/utils/DeviceUtils";
 import {groupSearchWorks,SearchWork} from "@/utils/tvSearchWorks";
 import {createSelectionHandoff} from "@/services/tvSelectionHandoff";
+import {readCatalogRelink,confirmCatalogRelink,resetCatalogRelink} from "@/services/tvCatalogAssociation";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('SearchScreen');
 
 export default function SearchScreen() {
-  const {initialQuery}=useLocalSearchParams<{initialQuery?:string}>();
+  const {initialQuery,relinkToken}=useLocalSearchParams<{initialQuery?:string;relinkToken?:string}>();
+  const relink=readCatalogRelink(relinkToken);
+  const [relinkCandidate,setRelinkCandidate]=useState<SearchResult|null>(null);
   const focused=useIsFocused();
   const base=useSettingsStore(s=>s.apiBaseUrl),signedIn=useAuthStore(s=>s.isLoggedIn);
   const sessionKey=api.sessionScopeKey;
@@ -82,6 +85,7 @@ export default function SearchScreen() {
     const controller = new AbortController();
     searchController.current = controller;
     setResults([]);
+    setRelinkCandidate(null);
     setSubmittedQuery(term.trim());
     setLoading(true);
     setError(null);
@@ -105,7 +109,7 @@ export default function SearchScreen() {
     }
   };
 
-  useEffect(()=>{if(typeof initialQuery==="string"&&initialQuery.trim()){setKeyword(initialQuery);void handleSearch(initialQuery);}},[initialQuery]);
+  useEffect(()=>{if(typeof initialQuery==="string"&&initialQuery.trim()){setKeyword(initialQuery);void handleSearch(initialQuery);}},[initialQuery,relinkToken]);
   const onSearchPress = () => handleSearch();
 
   const handleQrPress = () => {
@@ -133,6 +137,12 @@ export default function SearchScreen() {
 
   const grouped=deviceType==="tv"&&api.isLibreTV;
   const works=useMemo(()=>grouped?groupSearchWorks(results,submittedQuery):[],[grouped,results,submittedQuery]);
+  const selecting=grouped&&!!relink;
+  const chooseRelink=()=>{
+    if(!relinkToken||!relinkCandidate||!results.some(x=>x.source===relinkCandidate.source&&String(x.id)===String(relinkCandidate.id)&&x.title===relinkCandidate.title))return;
+    if(confirmCatalogRelink(relinkToken,relinkCandidate))router.back();else setError("关联请求已失效，请返回影片详情重新操作");
+  };
+  const renderRelink=({item}:{item:SearchResult;index:number})=><VideoCard id={String(item.id)} source={item.source} title={item.title} poster={item.poster} year={item.year||"年份未知"} sourceName={item.source_name} workSummary={(item.type_name||"类型未知")+" · "+(item.episodes?.length?"可播放":"暂无片源")} onWorkSelect={()=>setRelinkCandidate(item)} api={api}/>;
   const renderWork=({item:work}:{item:SearchWork;index:number})=>(
     <VideoCard id={String(work.item.id)} source={work.item.source} title={work.item.title}
       poster={work.item.poster} year={work.item.year||"年份未知"} mediaType={work.identity?.type}
@@ -178,7 +188,17 @@ export default function SearchScreen() {
         )}
       </View>
 
-      {grouped&&works.length>0&&<ThemedText>找到 {works.length} 部候选作品 · 请选择影片</ThemedText>}
+      {selecting&&<View style={{paddingHorizontal:24,paddingVertical:12,gap:12}}>
+        <ThemedText style={{fontSize:24,fontWeight:"600"}}>重新搜索关联 · {relink.title}</ThemedText>
+        <ThemedText>逐条显示来源，请核对海报、年份和类型，选中后确认关联。</ThemedText>
+        {relinkCandidate&&<ThemedText>待确认：{relinkCandidate.title} · {relinkCandidate.year||"年份未知"} · {relinkCandidate.type_name||"类型未知"} · {relinkCandidate.source_name}</ThemedText>}
+        <View style={{flexDirection:"row",gap:20}}>
+          {relinkCandidate&&<StyledButton text="确认关联" disabled={!relinkCandidate.episodes?.length} onPress={chooseRelink}/>}
+          <StyledButton text="恢复自动匹配" onPress={()=>{if(relinkToken&&resetCatalogRelink(relinkToken))router.back();}}/>
+          <StyledButton text="取消" onPress={()=>router.back()}/>
+        </View>
+      </View>}
+      {grouped&&!selecting&&works.length>0&&<ThemedText>找到 {works.length} 部候选作品 · 请选择影片</ThemedText>}
       {loading && results.length > 0 && <ThemedText>正在继续搜索其他来源…</ThemedText>}
       {error && results.length > 0 && <ThemedText style={dynamicStyles.errorText}>{error}</ThemedText>}
       {loading && results.length === 0 ? (
@@ -189,9 +209,9 @@ export default function SearchScreen() {
         </View>
       ) : (
         <CustomScrollView
-          data={grouped?works:results}
-          renderItem={grouped?renderWork:renderItem}
-          keyExtractor={grouped?(item:SearchWork)=>item.key:undefined}
+          data={selecting?results:grouped?works:results}
+          renderItem={selecting?renderRelink:grouped?renderWork:renderItem}
+          keyExtractor={selecting?(item:SearchResult)=>JSON.stringify([item.source,item.id]):grouped?(item:SearchWork)=>item.key:undefined}
           loading={loading && results.length === 0}
           error={results.length ? null : error}
           emptyMessage="输入关键词开始搜索"

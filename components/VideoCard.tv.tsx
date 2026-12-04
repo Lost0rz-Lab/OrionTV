@@ -27,6 +27,7 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   sourceName?: string;
   searchWork?: boolean;
   createHandoff?:()=>string;
+  onWorkSelect?:()=>void;
   workSummary?: string;
   progress?: number; // 播放进度，0-1之间的小数
   playTime?: number; // 播放时间 in ms
@@ -51,6 +52,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       sourceName,
       searchWork,
       createHandoff,
+      onWorkSelect,
       workSummary,
       progress,
       episodeIndex,
@@ -82,6 +84,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
         longPressTriggered.current = false;
         return;
       }
+      if(onWorkSelect){onWorkSelect();return;}
       // 如果有播放进度，直接转到播放页面
       if (progress !== undefined && episodeIndex !== undefined) {
         router.push({
