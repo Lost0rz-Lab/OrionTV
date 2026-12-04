@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useRef,useState} from "react";
 import {ActivityIndicator,FlatList,StyleSheet,Text,View,useWindowDimensions} from "react-native";
-import {useLocalSearchParams,useRouter} from "expo-router";
+import {useLocalSearchParams} from "expo-router";
+import TVTopNav,{useTVNav} from "./TVTopNav";
 import {api,DoubanItem} from "@/services/api";
 import {catalogContinuation} from "@/utils/tvCatalogPolicy";
 import {storageConfig} from "@/services/storageConfig";
@@ -14,12 +15,15 @@ const PAGE=24;
 type CatalogState={key:string;items:DoubanItem[];next:number;more:boolean;limited?:boolean;loading:boolean;error:boolean};
 const initial=(key:string):CatalogState=>({key,items:[],next:0,more:true,loading:false,error:false});
 export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
-  const router=useRouter(),params=useLocalSearchParams<{tag?:string}>(),{width}=useWindowDimensions();
+  const params=useLocalSearchParams<{tag?:string}>(),{width}=useWindowDimensions();
   const signedIn=useAuthStore(s=>s.isLoggedIn),base=useSettingsStore(s=>s.apiBaseUrl);
   const categories=useSettingsStore(s=>s.serverConfig?.Categories?.[type]);
   const tags=categories?.length?categories:["热门"];
   const [selected,setSelected]=useState(typeof params.tag==="string"?params.tag:"热门");
+  useEffect(()=>{if(typeof params.tag==="string")setSelected(params.tag);},[params.tag]);
   const tag=tags.includes(selected)?selected:tags[0];
+  const anime=type==="tv"&&tag==="日本动画";
+  const nav=useTVNav(type==="movie"?"movie":anime?"anime":"tv",signedIn);
   const key=JSON.stringify([base,storageConfig.scope,signedIn,type,tag]);
   const [state,setState]=useState<CatalogState>(()=>initial(key));
   const live=useRef(key),busy=useRef<string|null>(null),generation=useRef(0),request=useRef<AbortController|null>(null);
@@ -53,14 +57,11 @@ export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
   },[key,load]);
   const columns=Math.max(2,Math.floor((width-96)/196));
   const rows=Array.from({length:Math.ceil(current.items.length/columns)},(_,i)=>current.items.slice(i*columns,(i+1)*columns));
-  const focusRows=[{key:"nav",count:3},{key:"tags",count:tags.length},...rows.map((r,i)=>({key:"grid"+i,count:r.length})),{key:"more",count:!current.loading&&(current.more||current.error)?1:0}];
+  const focusRows=[{key:"nav",count:nav.count},{key:"tags",count:tags.length},...rows.map((r,i)=>({key:"grid"+i,count:r.length})),{key:"more",count:!current.loading&&(current.more||current.error)?1:0}];
   const next=()=>{if(current.more&&!current.loading&&!current.error)void load(current.next,generation.current);};
   return <View style={styles.screen}><TVFocusScope rows={focusRows}>
-    <TVFocusRow style={styles.nav}>
-      <Text style={styles.brand}>OrionTV</Text>
-      {[{label:"首页",action:()=>router.navigate("/")},{label:"电影",action:()=>{if(type!=="movie")router.replace("/movies");}},{label:"电视剧",action:()=>{if(type!=="tv")router.replace("/tv-shows");}}].map((n,i)=><TVFocusCell key={n.label} row="nav" index={i}><StyledButton text={n.label} onPress={n.action} isSelected={i===(type==="movie"?1:2)} style={styles.pill}/></TVFocusCell>)}
-    </TVFocusRow>
-    <Text style={styles.title}>{type==="movie"?"电影":"电视剧"}</Text>
+    <TVTopNav nav={nav} signedIn={signedIn}/>
+    <Text style={styles.title}>{type==="movie"?"电影":anime?"动画":"电视剧"}</Text>
     <FlatList horizontal data={tags} keyExtractor={t=>t} showsHorizontalScrollIndicator={false} style={{flexGrow:0}} contentContainerStyle={styles.tags} renderItem={({item,index})=><TVFocusCell row="tags" index={index}><StyledButton text={item} onPress={()=>setSelected(item)} isSelected={item===tag} style={styles.pill}/></TVFocusCell>}/>
     {!signedIn?<Text style={styles.message}>请先登录</Text>:<FlatList ref={list} data={rows} keyExtractor={(_,i)=>String(i)} showsVerticalScrollIndicator={false}
       contentContainerStyle={styles.grid} removeClippedSubviews={false} initialNumToRender={4} windowSize={7} onEndReached={next} onEndReachedThreshold={.6}

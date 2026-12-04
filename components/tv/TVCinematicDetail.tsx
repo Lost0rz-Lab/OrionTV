@@ -14,7 +14,7 @@ import {directBenchmarkAvailable,directEpisode,sampleLabel,sourceSampleKey} from
 import type {SearchResultWithResolution} from "@/stores/detailStore";
 import {CatalogIdentity,explicitMediaType,matchesCatalogIdentity} from "@/utils/tvMediaIdentity";
 import {TVFocusScope,TVFocusRow,TVFocusCell} from "./TVFocusScope";
-import TVCinematicBackground from "./TVCinematicBackground";
+import TVCinematicBackground,{TVPageAmbient} from "./TVCinematicBackground";
 import TVCinematicButton from "./TVCinematicButton";
 
 type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogPoster?:string;initialSourcePinned?:boolean;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void};
@@ -69,7 +69,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  };
  const ordered=ranked?[...results].sort((a,b)=>{const x=rankOrder.indexOf(idOf(a)),y=rankOrder.indexOf(idOf(b));return (x<0?Number.MAX_SAFE_INTEGER:x)-(y<0?Number.MAX_SAFE_INTEGER:y);}):results;
  const sourceCols=Math.max(2,Math.min(5,Math.floor((width-96)/245)));
- const episodeCols=Math.max(2,Math.min(6,Math.floor((width-96)/220)));
+ const episodeCols=Math.max(2,Math.min(10,Math.floor((width-96)/118)));
  const episodeWidth=Math.floor((width-96-(episodeCols-1)*10)/episodeCols);
  const sources=chunk(ordered,sourceCols),episodes=chunk(detail?.episodes||[],episodeCols);
  const series=type==="tv"||Boolean(detail&&detail.episodes.length>1);
@@ -77,14 +77,14 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const actions:{label:string;fn:()=>void;primary?:boolean}[]=[{label:"‹ 返回",fn:onBack},
    ...(playable?[{label:resume?(series?"▶ 继续第"+(resume.index+1)+"集":"▶ 继续观看"):(series?"▶ 播放第1集":"▶ 播放"),fn:()=>start(defaultIndex,resume?.position),primary:true}]:[]),
    ...(detail?[{label:favorite?"♥ 已收藏":"♡ 收藏",fn:onFavorite}]:[]),
-   ...(results.length?[{label:expanded?"收起片源":"切换片源 · "+results.length,fn:()=>setExpanded(v=>!v)}]:[]),
    ...(!loadingMore&&(partial||discoveryError)?[{label:"重新搜索片源",fn:onRetry}]:[])];
- const rows=[{key:"actions",count:actions.length},...(series?episodes.map((r,i)=>({key:"episode"+i,count:r.length})):[]),{key:"source-controls",count:results.length?(expanded?2:1):0},...(expanded?sources.map((r,i)=>({key:"source"+i,count:r.length})):[])];
+ const rows=[{key:"actions",count:actions.length},{key:"source-controls",count:results.length?(expanded?2:1):0},...(expanded?sources.map((r,i)=>({key:"source"+i,count:r.length})):[]),...(series?episodes.map((r,i)=>({key:"episode"+i,count:r.length})):[])];
  const sample=(item:SearchResultWithResolution)=>!api.isLibreTV?"":!directEpisode(item,probeIndex)?"无 HTTPS 直连":!directBenchmarkAvailable()?"本机测速不可用":sampleLabel(samples[sourceSampleKey(item,probeIndex)]);
- return <View style={s.screen}><TVFocusScope rows={rows}>
+ const displayPoster=fallback.current.poster?api.getImageSource(fallback.current.poster):undefined;
+ return <View style={s.screen}><TVPageAmbient backdrop={artwork?.backdrop} poster={displayPoster}/><TVFocusScope rows={rows}>
   <ScrollView showsVerticalScrollIndicator={false} removeClippedSubviews={false} contentContainerStyle={{paddingBottom:64}}>
-   <View style={[s.hero,{minHeight:Math.max(400,height*.7)}]}>
-    <TVCinematicBackground backdrop={artwork?.backdrop} poster={fallback.current.poster?api.getImageSource(fallback.current.poster):undefined}/>
+   <View style={[s.hero,{minHeight:Math.max(400,height*.58)}]}>
+    <TVCinematicBackground backdrop={artwork?.backdrop} poster={displayPoster}/>
     <View style={s.heroInfo}>
       {logo?<Image source={{uri:logo}} resizeMode="contain" style={s.logo} onError={()=>setFailedLogo(logo)}/>:<Text style={s.title} numberOfLines={2}>{title}</Text>}
       <Text style={s.meta}>{[meta?.rating?"豆瓣 "+meta.rating:null,year,artwork?.runtime?artwork.runtime+" 分钟":null,...(meta?.genres||[detail?.type_name]).filter(Boolean).slice(0,3),series&&detail?detail.episodes.length+" 集":null].filter(Boolean).join("  ·  ")}</Text>
@@ -94,15 +94,22 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
     </View>
    </View>
    <View style={s.body}>
+    {expanded&&api.isLibreTV&&<><Text style={s.secondary}>Apple TV 本机 · 第 {probeIndex+1} 集直连测速{manual?" · 已锁定手动来源":""}</Text>{recommendation&&<Text style={s.secondary}>推荐：{recommendation.source_name} · {sample(recommendation)}{manual||series?" · 供手动切换":""}</Text>}</>}
+    {results.length>0&&<TVFocusRow style={s.row}>
+      <TVFocusCell row="source-controls" index={0}><TVCinematicButton label={expanded?"收起片源 · "+results.length:"片源 · "+results.length+" · "+(detail?.source_name||"选择来源")} onPress={()=>setExpanded(v=>!v)}/></TVFocusCell>
+      {expanded&&<TVFocusCell row="source-controls" index={1}><TVCinematicButton label={ranked?"恢复原始顺序":"按直连速度排序"} onPress={()=>setRankOrder(ranked?[]:rankDirect(results,samples,probeIndex).map(idOf))}/></TVFocusCell>}
+    </TVFocusRow>}
+    {expanded&&sources.map((row,r)=><TVFocusRow key={r} style={s.row}>{row.map((item,i)=><TVFocusCell key={idOf(item)} row={"source"+r} index={i}><TVCinematicButton label={item.source_name} selected={selectedKey===idOf(item)} style={{width:232,alignItems:"flex-start",borderRadius:14}} onPress={()=>{setManual(true);onSelect(item);}}>
+      <Text style={s.sourceTitle} numberOfLines={1}>{selectedKey===idOf(item)?"✓ ":""}{item.source_name}{recommendation&&idOf(recommendation)===idOf(item)?" · 推荐":""}</Text>
+      <Text style={s.secondary}>{item.episodes.length} 集</Text><Text style={s.secondary} numberOfLines={2}>{sample(item)}</Text>
+    </TVCinematicButton></TVFocusCell>)}</TVFocusRow>)}
     {series&&detail&&<><Text style={s.heading}>选集 · {detail.episodes.length}</Text>
       {episodes.map((row,r)=><TVFocusRow key={r} style={s.row}>{row.map((_,i)=>{const index=r*episodeCols+i,active=resume?.index===index;return <TVFocusCell key={i} row={"episode"+r} index={i}>
-        <TVCinematicButton style={{width:episodeWidth,paddingHorizontal:0,paddingVertical:0,borderRadius:12,overflow:"hidden",alignItems:"stretch"}} label={"第 "+(index+1)+" 集"} selected={active} onFocus={()=>setEpisodeTarget(index)} onPress={()=>start(index,active?resume?.position:undefined)}>
-          <View style={[s.episodeArt,{height:Math.round(episodeWidth*9/16)}]}>
-            {artwork?.backdrop&&<Image source={{uri:artwork.backdrop}} resizeMode="cover" style={[StyleSheet.absoluteFillObject,{width:"100%",height:"100%",opacity:.25}]}/>}
-            <Text style={s.episodeNumber}>{String(index+1).padStart(2,"0")}</Text>
-            <Text style={s.secondary}>{artwork?.backdrop?"剧集统一背景":"选集"}</Text>
+        <TVCinematicButton style={{width:episodeWidth,minWidth:0,paddingHorizontal:0,paddingVertical:0,borderRadius:12,overflow:"hidden",alignItems:"stretch"}} label={"第 "+(index+1)+" 集"} selected={active} onFocus={()=>setEpisodeTarget(index)} onPress={()=>start(index,active?resume?.position:undefined)}>
+          <View style={{height:58,alignItems:"center",justifyContent:"center"}}>
+            <Text style={{color:"#fff",fontSize:24,fontWeight:"700"}}>{String(index+1).padStart(2,"0")}{active?" · ▶":""}</Text>
             {active&&<View style={s.episodeProgress}><View style={{height:4,width:Math.round(episodeWidth*resume!.percent/100),backgroundColor:"#fff"}}/></View>}
-          </View><Text style={s.episodeLabel}>第 {index+1} 集{active?" · 继续观看":""}</Text>
+          </View>
         </TVCinematicButton>
       </TVFocusCell>})}</TVFocusRow>)}
       {!detail.episodes.length&&<Text style={s.secondary}>当前来源暂无可播放剧集。</Text>}</>}
@@ -121,16 +128,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
       </View>:!!meta?.actors?.length&&<Text style={s.secondary}>主演：{meta.actors.join(" / ")}</Text>}
     </View>}
     {artwork&&<Text style={{color:"#a0a0a0",fontSize:14,marginVertical:12}}>影视图片及补充资料：TMDB</Text>}
-    <View style={s.sectionHeader}><Text style={s.heading}>播放来源 · {results.length}</Text>{loadingMore&&<ActivityIndicator color="#ddd"/>}</View>
-    {api.isLibreTV&&<><Text style={s.secondary}>Apple TV 本机 · 第 {probeIndex+1} 集直连测速{manual?" · 已锁定手动来源":""}</Text>{recommendation&&<Text style={s.secondary}>推荐：{recommendation.source_name} · {sample(recommendation)}{manual||series?" · 供手动切换":""}</Text>}</>}
-    {results.length>0&&<TVFocusRow style={s.row}>
-      <TVFocusCell row="source-controls" index={0}><TVCinematicButton label={expanded?"收起全部来源":"查看全部来源"} onPress={()=>setExpanded(v=>!v)}/></TVFocusCell>
-      {expanded&&<TVFocusCell row="source-controls" index={1}><TVCinematicButton label={ranked?"恢复原始顺序":"按直连速度排序"} onPress={()=>setRankOrder(ranked?[]:rankDirect(results,samples,probeIndex).map(idOf))}/></TVFocusCell>}
-    </TVFocusRow>}
-    {expanded&&sources.map((row,r)=><TVFocusRow key={r} style={s.row}>{row.map((item,i)=><TVFocusCell key={idOf(item)} row={"source"+r} index={i}><TVCinematicButton label={item.source_name} selected={selectedKey===idOf(item)} style={{width:232,alignItems:"flex-start",borderRadius:14}} onPress={()=>{setManual(true);onSelect(item);}}>
-      <Text style={s.sourceTitle} numberOfLines={1}>{selectedKey===idOf(item)?"✓ ":""}{item.source_name}{recommendation&&idOf(recommendation)===idOf(item)?" · 推荐":""}</Text>
-      <Text style={s.secondary}>{item.episodes.length} 集</Text><Text style={s.secondary} numberOfLines={2}>{sample(item)}</Text>
-    </TVCinematicButton></TVFocusCell>)}</TVFocusRow>)}
+
    </View>
   </ScrollView>
  </TVFocusScope></View>;

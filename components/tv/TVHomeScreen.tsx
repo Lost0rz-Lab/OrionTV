@@ -5,7 +5,7 @@ import {useTVDoubanDetail} from "@/hooks/useTVDoubanDetail";
 
 import {api} from "@/services/api";
 import {useTVArtwork} from "@/hooks/useTVArtwork";
-import TVCinematicBackground from "./TVCinematicBackground";
+import TVCinematicBackground,{TVPageAmbient} from "./TVCinematicBackground";
 import {FavoriteManager} from "@/services/storage";
 import {storageConfig} from "@/services/storageConfig";
 import {useIsFocused} from "@react-navigation/native";
@@ -17,14 +17,14 @@ import {useTVHomeCatalog} from "@/hooks/useTVHomeCatalog";
 
 import type {RowItem} from "@/stores/homeStore";
 import {useApiConfig,getApiConfigErrorMessage} from "@/hooks/useApiConfig";
-import useAuthStore from "@/stores/authStore";
+import TVTopNav,{useTVNav} from "./TVTopNav";
 
 export default function TVHomeScreen(){
   const router=useRouter(),{width,height}=useWindowDimensions();
   const {definitions,rows,records,more,refreshShelf,refreshRecords,signedIn}=useTVHomeCatalog();
   const screenFocused=useIsFocused();
   const metadataSupported=useSettingsStore(s=>s.serverConfig?.Capabilities?.doubanDetail===true);
-  const config=useApiConfig(),logout=useAuthStore(s=>s.logout);
+  const config=useApiConfig();
   
   const [heroCategory,setHeroCategory]=useState("movie-hot");
   const [heroIndex,setHeroIndex]=useState(0);
@@ -83,13 +83,8 @@ export default function TVHomeScreen(){
   const shelves=[...definitions].sort((a,b)=>(a.key==="tv-hot"?-1:b.key==="tv-hot"?1:0));
   const showHero=!!hero;
   const showRecords=records.length>0;
-  const nav=[{label:"首页",action:()=>{},selected:true},
-    {label:"电影",action:()=>router.push("/movies"),selected:false},
-    {label:"电视剧",action:()=>router.push("/tv-shows"),selected:false},
-    {label:"搜索",action:()=>router.push("/search")},{label:"收藏",action:()=>router.push("/favorites")},
-    {label:"设置",action:()=>router.push("/settings")},
-    ...(signedIn?[{label:"退出登录",action:()=>void logout()}]:[])];
-  const focusRows=[{key:"nav",count:nav.length},
+  const nav=useTVNav("home",signedIn);
+  const focusRows=[{key:"nav",count:nav.count},
     ...(showHero?[{key:"hero-top",count:2},{key:"hero-actions",count:2},{key:"hero",count:3}]:[]),
     ...(showRecords?[{key:"resume",count:records.length}]:[]),
     ...shelves.map(s=>({key:s.key,count:(rows[s.key]?.items.length||0)+
@@ -117,18 +112,9 @@ export default function TVHomeScreen(){
     </View>
   );
   return <View style={styles.screen}>
-    {showHero&&art&&<View pointerEvents="none" style={StyleSheet.absoluteFillObject}>
-      <Image source={art} resizeMode="cover" blurRadius={18} style={styles.pageAmbient} onError={()=>setLargeFailed(heroKey)}/>
-      <View style={[StyleSheet.absoluteFillObject,{backgroundColor:"rgba(8,10,19,.74)"}]}/>
-    </View>}
+    {showHero&&<TVPageAmbient backdrop={artwork?.backdrop} poster={art} onPosterError={()=>setLargeFailed(heroKey)}/>}
     <TVFocusScope rows={focusRows}>
-      <TVFocusRow style={styles.nav}>
-        <Text style={styles.brand}>OrionTV</Text>
-        {nav.map((n,i)=><TVFocusCell key={n.label} row="nav" index={i}>
-          <StyledButton text={n.label} onPress={n.action} isSelected={n.selected}
-            hasTVPreferredFocus={i===0&&!signedIn} textStyle={styles.navText} style={styles.navButton}/>
-        </TVFocusCell>)}
-      </TVFocusRow>
+      <TVTopNav nav={nav} signedIn={signedIn}/>
       {!config.isConfigured||!config.isValid?(
         <View style={styles.center}><Text style={styles.message}>{getApiConfigErrorMessage(config)}</Text></View>
       ):!signedIn?(
@@ -199,7 +185,7 @@ const styles=StyleSheet.create({
   brand:{fontSize:34,fontWeight:"800",color:"#fff",marginRight:28},
   navButton:{minWidth:88,borderRadius:28},navText:{fontSize:19,fontWeight:"600"},
   contentGuide:{flex:1},content:{flex:1},contentPadding:{paddingBottom:60},
-  hero:{overflow:"hidden",backgroundColor:"#101014",justifyContent:"center",marginBottom:8},
+  hero:{overflow:"hidden",backgroundColor:"transparent",justifyContent:"center",marginBottom:8},
   heroAmbient:{...StyleSheet.absoluteFillObject,width:"100%",height:"100%",opacity:.30},
   heroPoster:{position:"absolute",right:0,top:0,width:"66%",height:"100%"},
   heroTop:{position:"absolute",top:16,left:24,right:24,flexDirection:"row",justifyContent:"space-between"},
