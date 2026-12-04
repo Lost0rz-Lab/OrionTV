@@ -24,3 +24,10 @@ test("same-source different-id episodes are never used for exact playback",()=>{
  expect(exactPlaybackEpisodes(a,"a","1","其他")).toEqual([]);
  expect(exactPlaybackEpisodes(null,"a","1","作品")).toEqual([]);
 });
+
+test("explicit equivalent categories share the measured recommendation policy",()=>{
+ const movie={...a,type_name:"电影",episodes:["a1"]};
+ const other={...b,type_name:"剧情片",episodes:["b1"]};
+ expect(chooseMeasuredSource(movie,[other],0,()=>({status:"ok",speedMBps:8,at:now}),now)).toBe(other);
+ expect(chooseMeasuredSource(movie,[{...other,type_name:""}],0,()=>({status:"ok",speedMBps:8,at:now}),now)).toBeUndefined();
+});

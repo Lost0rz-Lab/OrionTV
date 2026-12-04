@@ -36,6 +36,8 @@ export interface VideoDetail {
   source_name: string;
   desc?: string;
   type?: string;
+  type_name?: string;
+  directEpisodes?: (string|null)[];
   year?: string;
   area?: string;
   director?: string;

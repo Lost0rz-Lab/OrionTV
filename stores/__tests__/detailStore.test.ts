@@ -116,3 +116,18 @@ test("exact work selection rejects mismatched detail instead of falling back by 
  expect(detail.getState().error).toContain("身份不一致");
  expect(search).not.toHaveBeenCalled();
 });
+
+test("unconfirmed search candidate stays source-pinned even when exact detail adds metadata",async()=>{
+ const a=movie("a","Test","2024","42");
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue(a as any);
+ const search=jest.spyOn(api,"searchVideos");
+ await detail.getState().init("Test","a","42",undefined,true);
+ expect(detail.getState().searchResults.map(x=>x.id)).toEqual(["42"]);
+ expect(search).not.toHaveBeenCalled();
+});
+test("unplayable exact result cannot report a successful detail",async()=>{
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue({...movie("a","Test","2024","42"),episodes:[]} as any);
+ jest.spyOn(api,"searchVideos").mockResolvedValue({results:[]});
+ await detail.getState().init("Test","a","42");
+ expect(detail.getState().error).toContain("未找到可播放片源");
+});

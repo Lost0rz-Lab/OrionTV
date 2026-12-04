@@ -23,7 +23,7 @@ interface DetailState {
   isFavorited: boolean;
   failedSources: Set<string>; // 记录失败的source列表
 
-  init: (q: string, preferredSource?: string, id?: string, identity?:CatalogIdentity) => Promise<void>;
+  init: (q: string, preferredSource?: string, id?: string, identity?:CatalogIdentity, sourceOnly?:boolean) => Promise<void>;
   setDetail: (detail: SearchResultWithResolution) => Promise<void>;
   abort: () => void;
   toggleFavorite: () => Promise<void>;
@@ -44,7 +44,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
   isFavorited: false,
   failedSources: new Set(),
 
-  init: async (q, preferredSource, id, identity) => {
+  init: async (q, preferredSource, id, identity, sourceOnly=false) => {
     const perfStart = performance.now();
     logger.info(`[PERF] DetailStore.init START - q: ${q}, preferredSource: ${preferredSource}, id: ${id}`);
     
@@ -90,7 +90,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
         const primary = selected;
         const unique = new Map<string, SearchResult>([[primary.source, primary]]);
         for (const item of items) {
-          if (matches(item) && playable(item) && sameWork(item, primary) &&
+          if (!sourceOnly && matches(item) && playable(item) && sameWork(item, primary) &&
               !unique.has(item.source)) unique.set(item.source, item);
         }
         const results = Array.from(unique.values());
@@ -125,6 +125,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
             if (String(exact.id) !== String(id) || exact.source !== preferredSource || exact.title!==q || (identity&&!matchesCatalogIdentity(exact,identity))) throw new Error("DETAIL_ID_MISMATCH");
             selected = {...exact, episodes:exact.episodes || [], year:exact.year || ""} as SearchResult;
             publish([selected]);
+            if(sourceOnly){if(!playable(selected))set({error:"该候选暂无可播放片源"});return;}
           }
           const result = await api.searchVideos(q, signal, publish);
           if (!current()) return;
@@ -149,7 +150,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
           if (signal.aborted) abortDiscovery();
           else signal.addEventListener("abort", abortDiscovery, {once:true});
         })]);
-        if (current() && !get().detail) set({error:"未找到可播放片源，请重试"});
+        if (current() && !get().detail?.episodes.length) set({error:"未找到可播放片源，请重试"});
       } catch (error) {
         if (current()) set({sourceSearchPartial:true,
           error:get().detail ? null : error instanceof Error&&error.message==="DETAIL_ID_MISMATCH" ? "影片身份不一致，请返回重新选择" : "片源搜索失败，请检查网络后重试"});

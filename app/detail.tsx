@@ -48,7 +48,7 @@ export default function DetailScreen() {
   const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
   const startDiscovery=()=>{
     if(!q||invalidCatalog)return;
-    void init(q,source,id,identity);
+    void init(q,source,id,identity,workSelection==="1"&&!identity);
     const current=useDetailStore.getState().controller;
     owned.current=current;
     setRequest({key:routeKey,controller:current});
