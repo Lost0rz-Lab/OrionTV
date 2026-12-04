@@ -30,3 +30,9 @@ test("native ref detach and reattach with unchanged handles does not publish ano
   expect(reconcileFocusNodes(prior,{"nav:0":11})).toEqual({"nav:0":11});
   expect(reconcileFocusNodes(prior,{"nav:0":21,"nav:1":12})).not.toBe(prior);
 });
+
+// Keep the existing exact workflow's focused regression lane inclusive of V2 policies.
+import "../../__tests__/transientMetadataCache.test";
+import "../../__tests__/tvMediaIdentity.test";
+import "../../__tests__/tvResume.test";
+import "../../__tests__/tvSourcePolicy.test";

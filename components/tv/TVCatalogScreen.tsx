@@ -21,34 +21,37 @@ export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
   const tag=tags.includes(selected)?selected:tags[0];
   const key=JSON.stringify([base,storageConfig.scope,signedIn,type,tag]);
   const [state,setState]=useState<CatalogState>(()=>initial(key));
-  const live=useRef(key),busy=useRef<string|null>(null),generation=useRef(0);
+  const live=useRef(key),busy=useRef<string|null>(null),generation=useRef(0),request=useRef<AbortController|null>(null);
   live.current=key;
   const list=useRef<FlatList<DoubanItem[]>>(null);
   const current=state.key===key?state:initial(key);
   const load=useCallback(async(next:number,gen:number)=>{
     if(!signedIn||live.current!==key||generation.current!==gen||busy.current===key)return;
     busy.current=key;
+    const controller=new AbortController();request.current=controller;
     setState(prev=>({... (prev.key===key?prev:initial(key)),loading:true,error:false}));
     try{
-      const result=await api.getDoubanData(type,tag,PAGE,next);
-      if(live.current!==key||generation.current!==gen)return;
+      const result=await api.getDoubanData(type,tag,PAGE,next,controller.signal);
+      if(controller.signal.aborted||live.current!==key||generation.current!==gen)return;
+      if(!Array.isArray(result.list))throw Error("INVALID_CATALOG");
       const cursor=result.nextStart??next+result.list.length;
+      if(!Number.isSafeInteger(cursor)||cursor<next)throw Error("INVALID_CATALOG_CURSOR");
       setState(prev=>{
         if(prev.key!==key)return prev;
         const items=Array.from(new Map([...(next===0?[]:prev.items),...result.list].map(item=>[item.id||JSON.stringify([item.title,item.year]),item])).values());
-        return {key,items,next:cursor,more:(result.hasMore??result.list.length===PAGE)&&cursor>next,loading:false,error:false};
+        return {key,items,next:cursor,more:(result.hasMore??result.list.length===PAGE)&&cursor>next&&result.list.length>0,loading:false,error:false};
       });
-    }catch{if(live.current===key&&generation.current===gen)setState(prev=>prev.key===key?{...prev,loading:false,error:true}:prev);}
+    }catch{if(!controller.signal.aborted&&live.current===key&&generation.current===gen)setState(prev=>prev.key===key?{...prev,loading:false,error:true}:prev);}
     finally{if(generation.current===gen&&busy.current===key)busy.current=null;}
   },[key,signedIn,type,tag]);
   useEffect(()=>{
     const gen=++generation.current;busy.current=null;setState(initial(key));
     list.current?.scrollToOffset({offset:0,animated:false});void load(0,gen);
-    return ()=>{if(generation.current===gen){generation.current++;busy.current=null;}};
+    return ()=>{if(generation.current===gen){generation.current++;request.current?.abort();request.current=null;busy.current=null;}};
   },[key,load]);
   const columns=Math.max(2,Math.floor((width-96)/196));
   const rows=Array.from({length:Math.ceil(current.items.length/columns)},(_,i)=>current.items.slice(i*columns,(i+1)*columns));
-  const focusRows=[{key:"nav",count:3},{key:"tags",count:tags.length},...rows.map((r,i)=>({key:"grid"+i,count:r.length})),{key:"more",count:current.more||current.error?1:0}];
+  const focusRows=[{key:"nav",count:3},{key:"tags",count:tags.length},...rows.map((r,i)=>({key:"grid"+i,count:r.length})),{key:"more",count:!current.loading&&(current.more||current.error)?1:0}];
   const next=()=>{if(current.more&&!current.loading&&!current.error)void load(current.next,generation.current);};
   return <View style={styles.screen}><TVFocusScope rows={focusRows}>
     <TVFocusRow style={styles.nav}>

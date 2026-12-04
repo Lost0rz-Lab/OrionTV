@@ -1,7 +1,8 @@
 import React,{useEffect,useRef,useState} from "react";
 import {ActivityIndicator,Image,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useIsFocused} from "@react-navigation/native";
-import {api,DoubanDetail} from "@/services/api";
+import {api} from "@/services/api";
+import {useTVDoubanDetail} from "@/hooks/useTVDoubanDetail";
 import {PlayRecordManager} from "@/services/storage";
 import {resumeForSource} from "@/utils/tvResume";
 import {chooseMeasuredSource} from "@/utils/tvSourcePolicy";
@@ -22,7 +23,6 @@ const idOf=(x:SearchResultWithResolution)=>x.source+":"+x.id;
 export default function TVCinematicDetail({detail,results,identity,catalogPoster,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack}:Props){
  const {width,height}=useWindowDimensions(),focused=useIsFocused();
  const base=useSettingsStore(s=>s.apiBaseUrl),scope=storageConfig.scope;
- const doubanEnabled=useSettingsStore(s=>s.serverConfig?.Capabilities?.doubanDetail===true);
  const valid=identity&&(!detail||matchesCatalogIdentity(detail,identity))?identity:undefined;
  const type=valid?.type||explicitMediaType(detail?.type_name);
  const title=valid?.title||detail?.title||"",year=valid?.year||detail?.year||"";
@@ -34,17 +34,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  if(!fallback.current.poster&&detail?.poster)fallback.current.poster=detail.poster;
  if(!fallback.current.desc&&detail?.desc)fallback.current.desc=detail.desc;
  const artwork=useTVArtwork({type:type||"movie",title,year,active:focused&&!!type});
- const [metadata,setMetadata]=useState<{key:string;data:DoubanDetail}|null>(null);
- const metaKey=JSON.stringify([workKey,valid?.doubanId]);
- useEffect(()=>{
-   if(!focused||!doubanEnabled||!valid?.doubanId)return;
-   const c=new AbortController();let active=true;
-   void api.getDoubanDetail(valid.doubanId,valid.type,"auto",c.signal).then(data=>{
-     if(active&&(!data.year||data.year===year)&&data.title===title)setMetadata({key:metaKey,data});
-   }).catch(()=>{});
-   return ()=>{active=false;c.abort();};
- },[focused,doubanEnabled,metaKey]);
- const meta=metadata?.key===metaKey?metadata.data:undefined;
+ const meta=useTVDoubanDetail(valid?.doubanId,valid?.type||"movie",title,year,focused)?.data;
  const [failedLogo,setFailedLogo]=useState("");
  const logo=artwork?.logo&&failedLogo!==artwork.logo?artwork.logo:undefined;
  const [expanded,setExpanded]=useState(false);
@@ -60,12 +50,13 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
    return ()=>{active=false;};
  },[focused,resumeKey,detail?.episodes.length]);
  const resume=resumeState?.key===resumeKey?resumeState.value:null;
- const [ranked,setRanked]=useState(false);
+ const [rankOrder,setRankOrder]=useState<string[]>([]);
+ const ranked=rankOrder.length>0;
  const [manual,setManual]=useState(false);
  const [episodeTarget,setEpisodeTarget]=useState<number|null>(null);
  const defaultIndex=resume?.index||0;
  const [probeIndex,setProbeIndex]=useState(defaultIndex);
- const targetIndex=episodeTarget??defaultIndex;
+ const targetIndex=episodeTarget!==null&&episodeTarget<(detail?.episodes.length||0)?episodeTarget:defaultIndex;
  useEffect(()=>{if(!focused)return;const t=setTimeout(()=>setProbeIndex(targetIndex),350);return()=>clearTimeout(t);},[targetIndex,focused]);
  useEffect(()=>{setEpisodeTarget(null);},[selectedKey]);
  const samples=useDirectSamples(results,probeIndex,focused&&api.isLibreTV);
@@ -73,10 +64,10 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const start=(index:number,position?:number)=>{
    if(!detail)return;
    // Never silently cross-source a resume or series episode with unverified alignment.
-   const canAuto=!manual&&position===undefined&&type==="movie"&&detail.episodes.length===1&&probeIndex===index;
+   const canAuto=!manual&&resumeState?.key===resumeKey&&!resume&&position===undefined&&type==="movie"&&detail.episodes.length===1&&probeIndex===index;
    onPlay(index,position,canAuto?recommendation||detail:detail);
  };
- const ordered=ranked?rankDirect(results,samples,probeIndex):results;
+ const ordered=ranked?[...results].sort((a,b)=>{const x=rankOrder.indexOf(idOf(a)),y=rankOrder.indexOf(idOf(b));return (x<0?Number.MAX_SAFE_INTEGER:x)-(y<0?Number.MAX_SAFE_INTEGER:y);}):results;
  const sourceCols=Math.max(2,Math.min(5,Math.floor((width-96)/245)));
  const episodeCols=Math.max(2,Math.min(6,Math.floor((width-96)/220)));
  const episodeWidth=Math.floor((width-96-(episodeCols-1)*10)/episodeCols);
@@ -122,7 +113,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
     {api.isLibreTV&&<><Text style={s.secondary}>Apple TV 本机 · 第 {probeIndex+1} 集直连测速{manual?" · 已锁定手动来源":""}</Text>{recommendation&&<Text style={s.secondary}>推荐：{recommendation.source_name} · {sample(recommendation)}{manual||series?" · 供手动切换":""}</Text>}</>}
     {results.length>0&&<TVFocusRow style={s.row}>
       <TVFocusCell row="source-controls" index={0}><TVCinematicButton label={expanded?"收起全部来源":"查看全部来源"} onPress={()=>setExpanded(v=>!v)}/></TVFocusCell>
-      {expanded&&<TVFocusCell row="source-controls" index={1}><TVCinematicButton label={ranked?"恢复原始顺序":"按直连速度排序"} onPress={()=>setRanked(v=>!v)}/></TVFocusCell>}
+      {expanded&&<TVFocusCell row="source-controls" index={1}><TVCinematicButton label={ranked?"恢复原始顺序":"按直连速度排序"} onPress={()=>setRankOrder(ranked?[]:rankDirect(results,samples,probeIndex).map(idOf))}/></TVFocusCell>}
     </TVFocusRow>}
     {expanded&&sources.map((row,r)=><TVFocusRow key={r} style={s.row}>{row.map((item,i)=><TVFocusCell key={idOf(item)} row={"source"+r} index={i}><TVCinematicButton label={item.source_name} selected={selectedKey===idOf(item)} style={{width:232,alignItems:"flex-start",borderRadius:14}} onPress={()=>{setManual(true);onSelect(item);}}>
       <Text style={s.sourceTitle} numberOfLines={1}>{selectedKey===idOf(item)?"✓ ":""}{item.source_name}{recommendation&&idOf(recommendation)===idOf(item)?" · 推荐":""}</Text>
