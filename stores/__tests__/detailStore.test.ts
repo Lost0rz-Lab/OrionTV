@@ -1,5 +1,6 @@
 import { api, SearchResult } from "../../services/api";
 import detail from "../detailStore";
+import {createSelectionHandoff} from "../../services/tvSelectionHandoff";
 
 jest.mock("@react-native-async-storage/async-storage", () => ({
   __esModule: true, default: { setItem: jest.fn(), getItem: jest.fn() }
@@ -158,4 +159,15 @@ test("complete scoped search snapshot avoids duplicate discovery",async()=>{
  expect(detail.getState().detail?.id).toBe("42");
  expect(detail.getState().searchResults).toHaveLength(2);
  expect(exact).not.toHaveBeenCalled();expect(search).not.toHaveBeenCalled();
+});
+
+test("selected candidate handoff from broader search renders without duplicate exact detail",async()=>{
+ const selected=movie("a","Test sequel","2024","42"),other=movie("b","Test sequel","2024","43");
+ const token=createSelectionHandoff("search",selected);
+ const exact=jest.spyOn(api,"getVideoDetail");
+ jest.spyOn(api,"searchVideos").mockResolvedValue({results:[other]});
+ await detail.getState().init("Test sequel","a","42",{title:"Test sequel",year:"2024",type:"movie"},false,false,token);
+ expect(exact).not.toHaveBeenCalled();
+ expect(detail.getState().detail?.id).toBe("42");
+ expect(detail.getState().searchResults.map(x=>x.source)).toEqual(["a","b"]);
 });

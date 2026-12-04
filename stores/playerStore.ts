@@ -129,7 +129,9 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       try{
         const handoff=readSelectionHandoff(playbackToken,"play",source,id,title);
         const prior=fromPlayback&&previous.playbackScope===scope?previous.playbackSources:[];
-        const candidates=handoff?[handoff.selected,...handoff.items]:prior.some(x=>exactPlaybackIdentity(x,source,id,title))?prior:[];
+        const priorSelected=prior.some(x=>exactPlaybackIdentity(x,source,id,title));
+        if(playbackToken&&!handoff&&!priorSelected)throw Error("影片选择已失效，请返回详情重新选择");
+        const candidates=handoff?[handoff.selected,...handoff.items]:priorSelected?prior:[];
         let selected=candidates.find(x=>exactPlaybackIdentity(x,source,id,title)&&x.episodes.length>0);
         if(!selected){const data=await api.getVideoDetail(source,id,controller.signal);if(!current())return;
           if(!exactPlaybackIdentity(data,source,id,title))throw Error("影片身份不一致");
@@ -313,7 +315,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
 
   playEpisode: async (index) => {
     const { episodes } = get();
-    if (index >= 0 && index < episodes.length && index!==get().currentEpisodeIndex) {
+    if (get().isPlaybackCurrent()&&index >= 0 && index < episodes.length && index!==get().currentEpisodeIndex) {
       get()._savePlayRecord({}, {immediate:true});
       if(recordTimer!==undefined)clearTimeout(recordTimer);recordTimer=undefined;
       if(get()._seekTimeout)clearTimeout(get()._seekTimeout);

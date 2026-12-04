@@ -217,6 +217,7 @@ export class PlayRecordManager {
     if(scope!==storageConfig.scope||session!==api.sessionScopeKey||type!==this.getStorageType())throw Error("STALE_STORAGE_SCOPE");
     const raw=local?await AsyncStorage.getItem(key):null;
     const records=local?(raw===null?{}:JSON.parse(raw)):await api.getPlayRecords();
+    if(scope!==storageConfig.scope||session!==api.sessionScopeKey||type!==this.getStorageType())throw Error("STALE_STORAGE_SCOPE");
     if(!records||typeof records!=="object"||Array.isArray(records))throw Error("INVALID_HISTORY");
     return records;
   }

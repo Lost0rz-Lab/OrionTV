@@ -110,7 +110,7 @@ export default function DetailScreen() {
     <StyledButton text="返回" onPress={()=>router.back()} />
   </ThemedView>;
   if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
-    identity={identity} initialSourcePinned={!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
+    identity={identity} catalogRoute={catalogRoute} initialSourcePinned={!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
     discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
     partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
     onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={()=>startDiscovery(true)} onSearch={catalogRoute?searchCandidates:undefined}/>;

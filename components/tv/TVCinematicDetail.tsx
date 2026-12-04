@@ -20,10 +20,10 @@ import {useTVBackdrop} from "@/hooks/useTVBackdrop";
 import {heroMinHeight} from "@/utils/tvPresentationPolicy";
 import TVCinematicButton from "./TVCinematicButton";
 
-type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogPoster?:string;initialSourcePinned?:boolean;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution,explicit?:boolean)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void;onSearch?:()=>void};
+type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogRoute?:boolean;catalogPoster?:string;initialSourcePinned?:boolean;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution,explicit?:boolean)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void;onSearch?:()=>void};
 const chunk=<T,>(items:T[],n:number)=>Array.from({length:Math.ceil(items.length/n)},(_,i)=>items.slice(i*n,(i+1)*n));
 const idOf=(x:SearchResultWithResolution)=>x.source+":"+x.id;
-export default function TVCinematicDetail({detail,results,identity,catalogPoster,initialSourcePinned,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack,onSearch}:Props){
+export default function TVCinematicDetail({detail,results,identity,catalogRoute,catalogPoster,initialSourcePinned,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack,onSearch}:Props){
  const {width,height}=useWindowDimensions(),focused=useIsFocused();
  const base=useSettingsStore(s=>s.apiBaseUrl),scope=storageConfig.scope;
  const valid=identity&&(!detail||matchesCatalogIdentity(detail,identity))?identity:undefined;
@@ -57,7 +57,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const probeSession=useMemo(()=>createDirectBenchmarkSession(),[workKey,focused,refreshEpoch]);
  const [manual,setManual]=useState(Boolean(initialSourcePinned));
  const [confirmedSource,setConfirmedSource]=useState("");
- const catalogNeedsChoice=!!identity?.doubanId&&(loadingMore||partial);
+ const catalogNeedsChoice=!!catalogRoute&&(loadingMore||partial);
  const explicitlySelected=!!selectedKey&&confirmedSource===selectedKey;
  const [episodeTarget,setEpisodeTarget]=useState<number|null>(null);
  const defaultIndex=resume?.index||0;

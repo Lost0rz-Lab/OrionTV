@@ -55,3 +55,20 @@ test("timeout invalidates pending exact detail",async()=>{
  expect(player.getState().playbackError).toBe("timeout");
  expect(player.getState().playbackDetail).toBeNull();
 });
+
+test("playback never adds candidates from unrelated detail store",async()=>{
+ const selected=movie("1","selected"),other={...selected,source:"b",id:"2"};
+ (detailStore.getState as jest.Mock).mockReturnValue({sessionScope:api.sessionScopeKey,detail:selected,searchResults:[selected,other]});
+ await player.getState().loadVideo({source:"a",id:"1",title:"selected",episodeIndex:0,position:0,playbackToken:createSelectionHandoff("play",selected)});
+ expect(player.getState().playbackSources.map(x=>x.source)).toEqual(["a"]);
+ expect(player.getState().initialPosition).toBe(0);
+ expect(PlayRecordManager.getWithSettings).not.toHaveBeenCalled();
+});
+test("final record survives a subsequent unloaded status",async()=>{
+ const selected=movie("1","selected");
+ await player.getState().loadVideo({source:"a",id:"1",title:"selected",episodeIndex:0,position:0,playbackToken:createSelectionHandoff("play",selected)});
+ player.getState().handlePlaybackStatusUpdate({isLoaded:true,positionMillis:51000,durationMillis:100000,isPlaying:true} as any);
+ player.getState().handlePlaybackStatusUpdate({isLoaded:false,error:"fixture"});
+ player.getState().reset();
+ expect(PlayRecordManager.save).toHaveBeenLastCalledWith("a","1",expect.objectContaining({play_time:51}));
+});
