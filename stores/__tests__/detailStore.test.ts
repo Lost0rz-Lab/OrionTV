@@ -184,3 +184,27 @@ test("late favorite read cannot overwrite completed toggle",async()=>{
  finish(false);await Promise.resolve();
  expect(detail.getState().isFavorited).toBe(true);
 });
+
+
+test("confirmed catalog association discovers all compatible sources without pinning playback",async()=>{
+ const {catalogAssociationPolicy}=require("../../services/tvCatalogAssociation") as typeof import("../../services/tvCatalogAssociation");
+ const anchor=movie("a","Test","2024","42"),alternate=movie("b","Test","2024","43");
+ const policy=catalogAssociationPolicy({revision:1,source:"a",id:"42",title:"Test",year:"2024",type:"movie"});
+ expect(policy.initialSourcePinned).toBe(false);
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue(anchor);
+ const search=jest.spyOn(api,"searchVideos").mockResolvedValue({results:[anchor,alternate,movie("old","Test","1999"),{...movie("series"),type_name:"国产剧"},{...movie("unknown"),year:""}]});
+ await detail.getState().init("Test","a","42",policy.identity,policy.sourceOnly,true);
+ expect(search).toHaveBeenCalledTimes(1);
+ expect(detail.getState().searchResults.map(x=>x.source)).toEqual(["a","b"]);
+ await detail.getState().setDetail(alternate);
+ expect(detail.getState().detail?.id).toBe("43");
+});
+test("unverified catalog association still fails closed rather than mixing same-name works",async()=>{
+ const {catalogAssociationPolicy}=require("../../services/tvCatalogAssociation") as typeof import("../../services/tvCatalogAssociation");
+ const policy=catalogAssociationPolicy({revision:1,source:"a",id:"42",title:"Test"});
+ expect(policy.sourceOnly).toBe(true);expect(policy.initialSourcePinned).toBe(true);
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue(movie("a","Test","2024","42"));
+ const search=jest.spyOn(api,"searchVideos");
+ await detail.getState().init("Test","a","42",policy.identity,policy.sourceOnly,true);
+ expect(search).not.toHaveBeenCalled();expect(detail.getState().searchResults.map(x=>x.id)).toEqual(["42"]);
+});
