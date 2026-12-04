@@ -6,6 +6,13 @@ export type CatalogProgress<T>={items:T[];next:number;more:boolean;provider?:Cat
 export const CATALOG_INITIAL=48;
 export const CATALOG_INITIAL_REQUEST_LIMIT=12;
 export function catalogAutoFill(count:number,noGrowth:number,requests:number){return noGrowth===1||(count<CATALOG_INITIAL&&requests<CATALOG_INITIAL_REQUEST_LIMIT); }
+export function catalogRequestKey(generation:number,start:number,provider?:CatalogProvider){return generation+":"+(provider||"auto")+":"+start;}
+export function continueSpecialty<T>(progress:CatalogProgress<T>,channel:string,libreTV:boolean):CatalogProgress<T>{
+ if(libreTV&&(channel==="anime"||channel==="documentary")&&progress.provider==="mobile"&&progress.endReason==="empty"){
+  return {...progress,provider:"legacy",next:0,more:true,endReason:undefined,noGrowth:0};
+ }
+ return progress;
+}
 export function nearCatalogEnd(row:number,totalRows:number){return totalRows>0&&row>=Math.max(0,totalRows-2);}
 export function appendCatalogPage<T extends CatalogItem>(previous:CatalogProgress<T>,start:number,page:Page<T>,libreTV:boolean,pageSize=24):CatalogProgress<T>{
  if(!Array.isArray(page.list)||!page.list.every(x=>x&&typeof x.title==="string"&&x.title.trim()))throw Error("INVALID_CATALOG");
@@ -20,8 +27,12 @@ export function appendCatalogPage<T extends CatalogItem>(previous:CatalogProgres
  if(page.pagination===2&&(typeof page.hasMore!=="boolean"||
     (page.list.length===0&&(page.hasMore||page.endReason!=="empty"||next!==start))||
     (page.list.length>0&&(page.endReason==="empty"||(page.endReason==="limit")!==(next>480)||page.hasMore!==(next<=480)))))throw Error("INVALID_CATALOG_END");
- const old=start===0?[]:previous.items;
- const items=Array.from(new Map([...old,...page.list].map(item=>[item.id||JSON.stringify([item.title,item.year]),item])).values());
+ // A pinned supplemental provider starts at zero without resetting confirmed items.
+ const old=start===0&&!previous.provider?[]:previous.items;
+ const identity=(item:T)=>item.id||JSON.stringify([item.title,item.year]);
+ const merged=new Map(old.map(item=>[identity(item),item]));
+ for(const item of page.list){const key=identity(item);if(!merged.has(key))merged.set(key,item);}
+ const items=Array.from(merged.values());
  const noGrowth=items.length===old.length&&page.list.length>0?previous.noGrowth+1:0;
  let endReason:CatalogEnd|undefined;
  if(page.list.length===0)endReason="empty";

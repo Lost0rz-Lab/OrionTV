@@ -73,3 +73,6 @@ Client fills a target of 48 items using sequential 24-item pages, prefetches on 
 
 ## Pagination audit R6
 Negotiate stable mode only at first page or with a pinned provider; a v1 list stays v1 even if server upgrades mid-scroll. Validate stable page metadata (including bounds and terminal reason), continue one no-growth page without requiring a second focus event, cap unattended initial fill to 12 successful requests. Maintain focusable footer during loading; remount list on channel key change; 15-second deadline with abort and retryable error. No data fabrication. Full Jest and native focus regression remain pending.
+
+## V2.2 R7 specialty paging after operator live receipt
+Production transport local probe: movie/TV 120 each; anime mobile 21 + legacy 120 - 11 overlap = 130; documentary mobile 24 + legacy 120 - 0 overlap = 144. Anime legacy cold request 2116ms, prior 1900ms timeout too short. LibreTV #75 extends opt-in specialty legacy timeout to 5000ms. Client switches only on confirmed mobile empty for anime/documentary, independent legacy offset zero, provider-qualified request identity, first-source metadata retained when IDs overlap, no switch on errors or legacy end, no new provider or database. Old server remains single-source. Added fixture tests; not yet executed, real combined deployed route/native acceptance pending.

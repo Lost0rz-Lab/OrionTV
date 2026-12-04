@@ -148,3 +148,39 @@ test("stable paging rejects contradictory terminal metadata and version changes"
  const old=appendCatalogPage(blank,0,{list:[item],nextStart:1,hasMore:false},true);
  expect(()=>appendCatalogPage(old,1,{list:[item],nextStart:2,pagination:2,provider:"mobile",hasMore:true},true)).toThrow("CATALOG_CONTRACT_CHANGED");
 });
+
+import {continueSpecialty,catalogRequestKey} from "../tvCatalogPaging";
+test("specialty switches only on mobile empty, retaining items across legacy offset zero",()=>{
+ const blank:CatalogProgress<{id:string;title:string}>={items:[],next:0,more:true,noGrowth:0};
+ const primary=Array.from({length:21},(_,i)=>({id:String(i+1),title:"mobile "+i}));
+ const mobile=appendCatalogPage(blank,0,{list:primary,nextStart:21,pagination:2,provider:"mobile",hasMore:true},true);
+ const end=appendCatalogPage(mobile,21,{list:[],nextStart:21,pagination:2,provider:"mobile",hasMore:false,endReason:"empty"},true);
+ const secondary=continueSpecialty(end,"anime",true);
+ expect(secondary.provider).toBe("legacy");expect(secondary.next).toBe(0);expect(secondary.more).toBe(true);
+ const legacy=Array.from({length:24},(_,i)=>({id:String(i+11),title:"legacy "+i}));
+ const combined=appendCatalogPage(secondary,0,{list:legacy,nextStart:24,pagination:2,provider:"legacy",hasMore:true},true);
+ expect(combined.items).toHaveLength(34);
+ expect(combined.items.slice(0,21)).toEqual(primary);
+ expect(combined.next).toBe(24);
+ expect(continueSpecialty(end,"documentary",true).provider).toBe("legacy");
+ expect(continueSpecialty(end,"movie",true)).toBe(end);
+ expect(continueSpecialty(end,"tv",true)).toBe(end);
+ expect(continueSpecialty(end,"anime",false)).toBe(end);
+ const done=appendCatalogPage(combined,24,{list:[],nextStart:24,pagination:2,provider:"legacy",hasMore:false,endReason:"empty"},true);
+ expect(continueSpecialty(done,"anime",true)).toBe(done);
+ expect(catalogRequestKey(1,0,"mobile")).not.toBe(catalogRequestKey(1,0,"legacy"));
+ expect(catalogRequestKey(1,0)).not.toBe(catalogRequestKey(1,0,"legacy"));
+});
+test("observed specialty coverage is reproducible with distinct independent offsets",()=>{
+ for(const [channel,primaryCount,overlap,expected] of [["anime",21,11,130],["documentary",24,0,144]] as const){
+  const blank:CatalogProgress<{id:string;title:string}>={items:[],next:0,more:true,noGrowth:0};
+  const items=(start:number,n:number)=>Array.from({length:n},(_,i)=>({id:String(start+i),title:"fixture "+(start+i)}));
+  let state=appendCatalogPage(blank,0,{list:items(1,primaryCount),nextStart:primaryCount,pagination:2,provider:"mobile",hasMore:true},true);
+  state=continueSpecialty(appendCatalogPage(state,primaryCount,{list:[],nextStart:primaryCount,pagination:2,provider:"mobile",hasMore:false,endReason:"empty"},true),channel,true);
+  const legacy=[...items(1,overlap),...items(primaryCount+1,120-overlap)];
+  for(let offset=0;offset<120;offset+=24){
+   state=continueSpecialty(appendCatalogPage(state,offset,{list:legacy.slice(offset,offset+24),nextStart:offset+24,pagination:2,provider:"legacy",hasMore:true},true),channel,true);
+  }
+  expect(state.items.length).toBe(expected);expect(state.more).toBe(true);
+ }
+});

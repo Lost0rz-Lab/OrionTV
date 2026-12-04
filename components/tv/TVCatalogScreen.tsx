@@ -5,7 +5,7 @@ import {channelForFeed,channelFeed,channelAvailable} from "@/utils/tvChannels";
 import {useIsFocused} from "@react-navigation/native";
 import TVTopNav,{useTVNav} from "./TVTopNav";
 import {api,DoubanItem} from "@/services/api";
-import {appendCatalogPage,catalogAutoFill,nearCatalogEnd,CatalogProgress} from "@/utils/tvCatalogPaging";
+import {appendCatalogPage,catalogAutoFill,nearCatalogEnd,CatalogProgress,catalogRequestKey,continueSpecialty} from "@/utils/tvCatalogPaging";
 import {catalogOnFocus} from "@/utils/tvPresentationPolicy";
 import {storageConfig} from "@/services/storageConfig";
 import useAuthStore from "@/stores/authStore";
@@ -34,9 +34,9 @@ export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
   const current=state.key===key?state:initial(key);
   const load=useCallback(async(next:number,gen:number)=>{
     if(!focused||!signedIn||!available||live.current!==key||generation.current!==gen||busy.current===key)return;
-    const requestKey=gen+":"+next;
-    if(completed.current===requestKey)return;
     const previous=latest.current.key===key?latest.current:initial(key);
+    const requestKey=catalogRequestKey(gen,next,previous.provider);
+    if(completed.current===requestKey)return;
     if(previous.next!==next||!previous.more)return;
     busy.current=key;
     const controller=new AbortController();request.current=controller;
@@ -48,14 +48,14 @@ export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
         new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error("CATALOG_TIMEOUT")),15000);})
       ]);
       if(controller.signal.aborted||live.current!==key||generation.current!==gen)return;
-      const progress=appendCatalogPage(previous,next,result,api.isLibreTV,PAGE);
+      const progress=continueSpecialty(appendCatalogPage(previous,next,result,api.isLibreTV,PAGE),channel,api.isLibreTV);
       completed.current=requestKey;
       const updated={key,...progress,loading:false,error:false,requests:previous.requests+1};
       latest.current=updated;
       setState(prev=>prev.key===key?updated:prev);
     }catch{if(!controller.signal.aborted&&live.current===key&&generation.current===gen){const failed={...previous,loading:false,error:true};latest.current=failed;setState(failed);}}
     finally{if(timer!==undefined)clearTimeout(timer);controller.abort();if(generation.current===gen&&busy.current===key){busy.current=null;request.current=null;}}
-  },[key,signedIn,type,tag,focused,available]);
+  },[key,signedIn,type,tag,focused,available,channel]);
   useEffect(()=>{
     if(!focused||!available)return;
     const gen=++generation.current;busy.current=null;
