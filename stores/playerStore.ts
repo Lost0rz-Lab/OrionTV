@@ -7,6 +7,9 @@ import useDetailStore, { episodesSelectorBySource } from "./detailStore";
 import {directEpisode} from "@/services/directBenchmark";
 import {api} from "@/services/api";
 import {exactPlaybackIdentity,exactPlaybackEpisodes} from "@/utils/tvSourcePolicy";
+import {sameSourceWork} from "@/utils/tvMediaIdentity";
+import {storageConfig} from "@/services/storageConfig";
+import type {SearchResultWithResolution} from "./detailStore";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('PlayerStore');
@@ -18,6 +21,11 @@ interface Episode {
 }
 
 interface PlayerState {
+  playbackDetail: SearchResultWithResolution|null;
+  playbackSources: SearchResultWithResolution[];
+  playbackGeneration: number;
+  playbackScope: string;
+  playbackError: string|null;
   videoRef: RefObject<Video> | null;
   currentEpisodeIndex: number;
   episodes: Episode[];
@@ -64,8 +72,13 @@ interface PlayerState {
   handleVideoError: (errorType: 'ssl' | 'network' | 'other', failedUrl: string) => Promise<void>;
 }
 
+const scopeKey=()=>JSON.stringify([api.baseURL,storageConfig.scope,storageConfig.getStorageType()]);
+let playbackController:AbortController|null=null;
+let recordTimer:ReturnType<typeof setTimeout>|undefined;
+const snapshot=(item:SearchResultWithResolution):SearchResultWithResolution=>({...item,episodes:[...item.episodes],directEpisodes:item.directEpisodes?[...item.directEpisodes]:undefined});
 const usePlayerStore = create<PlayerState>((set, get) => ({
   videoRef: null,
+  playbackDetail:null,playbackSources:[],playbackGeneration:0,playbackScope:"",playbackError:null,
   episodes: [],
   currentEpisodeIndex: -1,
   status: null,
@@ -88,6 +101,31 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   setVideoRef: (ref) => set({ videoRef: ref }),
 
   loadVideo: async ({ source, id, episodeIndex, position, title }) => {
+    get()._savePlayRecord({}, {immediate:true});
+    playbackController?.abort();
+    const controller=new AbortController();playbackController=controller;
+    const generation=get().playbackGeneration+1,scope=scopeKey();
+    const current=()=>!controller.signal.aborted&&get().playbackGeneration===generation&&scopeKey()===scope;
+    const previous=get();
+    set({playbackGeneration:generation,playbackScope:scope,playbackError:null,playbackDetail:null,playbackSources:[],episodes:[],status:null,isLoading:true});
+    if(api.isLibreTV){
+      try{
+        const store=useDetailStore.getState();
+        const candidates=[...(previous.playbackScope===scope?previous.playbackSources:[]),...(store.detail?[store.detail]:[]),...store.searchResults];
+        let selected=candidates.find(x=>exactPlaybackIdentity(x,source,id,title)&&x.episodes.length>0);
+        if(!selected){const data=await api.getVideoDetail(source,id,controller.signal);if(!current())return;
+          if(!exactPlaybackIdentity(data,source,id,title))throw Error("影片身份不一致");
+          selected={...data,year:data.year||"",episodes:data.episodes||[]};
+        }
+        if(!Number.isInteger(episodeIndex)||episodeIndex<0||!selected.episodes[episodeIndex])throw Error("当前剧集不可用");
+        const detail=snapshot(selected),sources=[detail,...candidates.filter(x=>x.source!==detail.source&&sameSourceWork(x,detail)&&x.episodes.length>0).map(snapshot)];
+        const unique=Array.from(new Map(sources.map(x=>[x.source+":"+x.id,x])).values());
+        const [record,settings]=await Promise.all([PlayRecordManager.get(source,id).catch(()=>null),PlayerSettingsManager.get(source,id).catch(()=>null)]);
+        if(!current())return;
+        set({playbackDetail:detail,playbackSources:unique,currentEpisodeIndex:episodeIndex,initialPosition:position??(record?.index===episodeIndex+1?(record.play_time||0)*1000:0),playbackRate:settings?.playbackRate||1,introEndTime:record?.introEndTime??settings?.introEndTime,outroStartTime:record?.outroStartTime??settings?.outroStartTime,episodes:detail.episodes.map((ep,index)=>{const direct=directEpisode(detail,index);return {url:direct||ep,fallbackUrl:direct?ep:undefined,title:`第 ${index+1} 集`};}),isLoading:false});
+      }catch(e){if(current())set({isLoading:false,playbackError:e instanceof Error?e.message:"播放加载失败"});}
+      return;
+    }
     const perfStart = performance.now();
     logger.info(`[PERF] PlayerStore.loadVideo START - source: ${source}, id: ${id}, title: ${title}`);
     
@@ -117,6 +155,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       logger.info(`[PERF] DetailStore.init START - ${title}`);
       
       await useDetailStore.getState().init(title, source, id);
+      if(!current())return;
       
       const detailInitEnd = performance.now();
       logger.info(`[PERF] DetailStore.init END - took ${(detailInitEnd - detailInitStart).toFixed(2)}ms`);
@@ -211,6 +250,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       logger.info(`[PERF] PlayRecordManager.get took ${(storagePlayRecordEnd - storageStart).toFixed(2)}ms`);
       
       const playerSettings = await PlayerSettingsManager.get(detail!.source, detail!.id.toString());
+      if(!current())return;
       const storageEnd = performance.now();
       logger.info(`[PERF] PlayerSettingsManager.get took ${(storageEnd - storagePlayRecordEnd).toFixed(2)}ms`);
       logger.info(`[PERF] Total storage operations took ${(storageEnd - storageStart).toFixed(2)}ms`);
@@ -232,6 +272,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         currentEpisodeIndex: episodeIndex,
         initialPosition: position ?? initialPositionFromRecord,
         playbackRate: savedPlaybackRate,
+        playbackDetail:snapshot(detail),playbackSources:useDetailStore.getState().searchResults.map(snapshot),
         episodes: mappedEpisodes,
         introEndTime: playRecord?.introEndTime || playerSettings?.introEndTime,
         outroStartTime: playRecord?.outroStartTime || playerSettings?.outroStartTime,
@@ -242,7 +283,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       
     } catch (error) {
       logger.debug("Failed to load play record", error);
-      set({ isLoading: false });
+      if(current())set({ isLoading: false });
       
       const perfEnd = performance.now();
       logger.info(`[PERF] PlayerStore.loadVideo ERROR - total time: ${(perfEnd - perfStart).toFixed(2)}ms`);
@@ -251,9 +292,11 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
 
   playEpisode: async (index) => {
     const { episodes, videoRef } = get();
-    if (index >= 0 && index < episodes.length) {
+    if (index >= 0 && index < episodes.length && index!==get().currentEpisodeIndex) {
+      get()._savePlayRecord({}, {immediate:true});
       set({
         currentEpisodeIndex: index,
+        status:null,
         showNextEpisodeOverlay: false,
         initialPosition: 0,
         progressPosition: 0,
@@ -285,7 +328,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   seek: async (duration) => {
-    const { status, videoRef } = get();
+    const { status, videoRef,playbackGeneration } = get();
     if (!status?.isLoaded || !status.durationMillis) return;
 
     const newPosition = Math.max(0, Math.min(status.positionMillis + duration, status.durationMillis));
@@ -296,6 +339,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       Toast.show({ type: "error", text1: "快进/快退失败" });
     }
 
+    if(get().playbackGeneration!==playbackGeneration)return;
     set({
       isSeeking: true,
       seekPosition: newPosition / status.durationMillis,
@@ -304,13 +348,13 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     if (get()._seekTimeout) {
       clearTimeout(get()._seekTimeout);
     }
-    const timeoutId = setTimeout(() => set({ isSeeking: false }), 1000);
+    const timeoutId = setTimeout(() => {if(get().playbackGeneration===playbackGeneration)set({ isSeeking: false });}, 1000);
     set({ _seekTimeout: timeoutId });
   },
 
   setIntroEndTime: () => {
     const { status, introEndTime: existingIntroEndTime } = get();
-    const detail = useDetailStore.getState().detail;
+    const detail = get().playbackDetail;
     if (!status?.isLoaded || !detail) return;
 
     if (existingIntroEndTime) {
@@ -336,7 +380,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setOutroStartTime: () => {
     const { status, outroStartTime: existingOutroStartTime } = get();
-    const detail = useDetailStore.getState().detail;
+    const detail = get().playbackDetail;
     if (!status?.isLoaded || !detail) return;
 
     if (existingOutroStartTime) {
@@ -368,19 +412,18 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         return;
       }
       set({ _isRecordSaveThrottled: true });
-      setTimeout(() => {
-        set({ _isRecordSaveThrottled: false });
+      recordTimer=setTimeout(() => {
+        recordTimer=undefined;set({ _isRecordSaveThrottled: false });
       }, 10000); // 10 seconds
     }
 
-    const { detail } = useDetailStore.getState();
-    const { currentEpisodeIndex, episodes, status, introEndTime, outroStartTime } = get();
-    if (detail && status?.isLoaded) {
+    const { playbackDetail:detail,playbackScope,currentEpisodeIndex, episodes, status, introEndTime, outroStartTime } = get();
+    if (detail && playbackScope===scopeKey() && status?.isLoaded && currentEpisodeIndex>=0 && episodes[currentEpisodeIndex]) {
       const existingRecord = {
         introEndTime,
         outroStartTime,
       };
-      PlayRecordManager.save(detail.source, detail.id.toString(), {
+      void PlayRecordManager.save(detail.source, detail.id.toString(), {
         title: detail.title,
         cover: detail.poster || "",
         index: currentEpisodeIndex + 1,
@@ -391,11 +434,12 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         year: detail.year || "",
         ...existingRecord,
         ...updates,
-      });
+      }).catch(error=>logger.warn("Playback record write failed",error));
     }
   },
 
   handlePlaybackStatusUpdate: (newStatus) => {
+    if(!get().playbackDetail||get().playbackScope!==scopeKey())return;
     if (!newStatus.isLoaded) {
       if (newStatus.error) {
         logger.debug(`Playback Error: ${newStatus.error}`);
@@ -405,7 +449,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     }
 
     const { currentEpisodeIndex, episodes, outroStartTime, playEpisode } = get();
-    const detail = useDetailStore.getState().detail;
+    const detail = get().playbackDetail;
 
     if (
       outroStartTime &&
@@ -419,7 +463,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     }
 
     if (detail && newStatus.durationMillis) {
-      get()._savePlayRecord();
+      set({status:newStatus});get()._savePlayRecord();
 
       const isNearEnd = newStatus.positionMillis / newStatus.durationMillis > 0.95;
       if (isNearEnd && currentEpisodeIndex < episodes.length - 1 && !outroStartTime) {
@@ -432,6 +476,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     if (newStatus.didJustFinish) {
       if (currentEpisodeIndex < episodes.length - 1) {
         playEpisode(currentEpisodeIndex + 1);
+        return;
       }
     }
 
@@ -447,11 +492,12 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   setShowNextEpisodeOverlay: (show) => set({ showNextEpisodeOverlay: show }),
 
   setPlaybackRate: async (rate) => {
-    const { videoRef } = get();
-    const detail = useDetailStore.getState().detail;
+    const { videoRef,playbackGeneration } = get();
+    const detail = get().playbackDetail;
     
     try {
       await videoRef?.current?.setRateAsync(rate, true);
+      if(get().playbackGeneration!==playbackGeneration||get().playbackScope!==scopeKey())return;
       set({ playbackRate: rate });
       
       // Save the playback rate preference
@@ -464,7 +510,12 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   reset: () => {
+    get()._savePlayRecord({}, {immediate:true});
+    playbackController?.abort();playbackController=null;
+    if(recordTimer!==undefined)clearTimeout(recordTimer);recordTimer=undefined;
+    if(get()._seekTimeout)clearTimeout(get()._seekTimeout);
     set({
+      playbackGeneration:get().playbackGeneration+1,playbackDetail:null,playbackSources:[],playbackScope:"",playbackError:null,videoRef:null,_seekTimeout:undefined,_isRecordSaveThrottled:false,isSeeking:false,seekPosition:0,progressPosition:0,
       episodes: [],
       currentEpisodeIndex: 0,
       status: null,
@@ -486,8 +537,8 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     logger.error(`[VIDEO_ERROR] Handling ${errorType} error for URL: ${failedUrl}`);
     
     const detailStoreState = useDetailStore.getState();
-    const { detail } = detailStoreState;
-    const { currentEpisodeIndex } = get();
+    const { playbackDetail:detail,currentEpisodeIndex,playbackGeneration,playbackScope } = get();
+    if(playbackScope!==scopeKey())return;
     
     if (!detail) {
       logger.error(`[VIDEO_ERROR] Cannot fallback - no detail available`);
@@ -504,6 +555,10 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       set({episodes:next,initialPosition:status?.isLoaded?status.positionMillis:get().initialPosition,isLoading:true});
       Toast.show({type:"info",text1:"直连播放失败，尝试中转"});
       return;
+    }
+    if(api.isLibreTV){
+      // Cross-source episode alignment is not authoritative. Explicit manual selection only.
+      set({isLoading:false,playbackError:"当前片源播放失败，请手动选择其他来源"});return;
     }
     // 标记当前source为失败
     const currentSource = detail.source;
@@ -529,6 +584,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     try {
       // 更新DetailStore的当前detail为fallback source
       await useDetailStore.getState().setDetail(fallbackSource);
+      if(get().playbackGeneration!==playbackGeneration||scopeKey()!==playbackScope)return;
       
       // 重新加载当前集数的episodes
       const newEpisodes = fallbackSource.episodes || [];
@@ -540,6 +596,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         }));
         
         set({
+          playbackDetail:snapshot(fallbackSource),
           episodes: mappedEpisodes,
           isLoading: false, // 让Video组件重新渲染
         });

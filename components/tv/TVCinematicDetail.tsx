@@ -65,7 +65,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const samples=useDirectSamples(results,probeIndex,focused&&api.isLibreTV,probeSession);
  const recommendation=api.isLibreTV?chooseMeasuredSource(detail||undefined,results,probeIndex,(item,i)=>samples[sourceSampleKey(item,i)]):undefined;
  const start=(index:number,position?:number)=>{
-   if(!detail)return;
+   if(!detail||identity?.doubanId&&loadingMore)return;
    // Never silently cross-source a resume or series episode with unverified alignment.
    const canAuto=!manual&&resumeState?.key===resumeKey&&!resume&&position===undefined&&type==="movie"&&detail.episodes.length===1&&probeIndex===index;
    onPlay(index,position,canAuto?recommendation||detail:detail);
@@ -76,7 +76,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const episodeWidth=Math.floor((width-96-(episodeCols-1)*10)/episodeCols);
  const sources=chunk(ordered,sourceCols),episodes=chunk(detail?.episodes||[],episodeCols);
  const series=type==="tv"||Boolean(detail&&detail.episodes.length>1);
- const playable=Boolean(detail?.episodes.length);
+ const playable=Boolean(detail?.episodes.length)&&(!identity?.doubanId||!loadingMore);
  const actions:{label:string;fn:()=>void;primary?:boolean}[]=[{label:"‹ 返回",fn:onBack},
    ...(playable?[{label:resume?(series?"▶ 继续第"+(resume.index+1)+"集":"▶ 继续观看"):(series?"▶ 播放第1集":"▶ 播放"),fn:()=>start(defaultIndex,resume?.position),primary:true}]:[]),
    ...(detail?[{label:favorite?"♥ 已收藏":"♡ 收藏",fn:onFavorite}]:[]),
@@ -111,7 +111,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
       <Text style={s.sourceTitle} numberOfLines={1}>{selectedKey===idOf(item)?"✓ ":""}{item.source_name}{recommendation&&idOf(recommendation)===idOf(item)?" · 推荐":""}</Text>
       <Text style={s.secondary}>{item.episodes.length} 集</Text><Text style={s.secondary} numberOfLines={2}>{sample(item)}</Text>
     </TVCinematicButton></TVFocusCell>)}</TVFocusRow>)}
-    {series&&detail&&<><Text style={s.heading}>选集 · {detail.episodes.length}</Text>
+    {series&&detail&&playable&&<><Text style={s.heading}>选集 · {detail.episodes.length}</Text>
       {episodes.map((row,r)=><TVFocusRow key={r} style={s.row}>{row.map((_,i)=>{const index=r*episodeCols+i,active=resume?.index===index;return <TVFocusCell key={i} row={"episode"+r} index={i}>
         <TVCinematicButton style={{width:episodeWidth,minWidth:0,backgroundColor:palette.panel,paddingHorizontal:0,paddingVertical:0,borderRadius:12,overflow:"hidden",alignItems:"stretch"}} label={"第 "+(index+1)+" 集"} selected={active} onFocus={()=>setEpisodeTarget(index)} onPress={()=>start(index,active?resume?.position:undefined)}>
           <View style={{height:58,alignItems:"center",justifyContent:"center"}}>

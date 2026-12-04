@@ -1,3 +1,4 @@
+import { StyledButton } from "@/components/StyledButton";
 import React, { useEffect, useRef, useCallback, memo, useMemo } from "react";
 import { StyleSheet, TouchableOpacity, BackHandler, AppState, AppStateStatus, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -93,10 +94,12 @@ export default function PlayScreen() {
   const episodeIndex = parseInt(episodeIndexStr || "0", 10);
   const position = positionStr ? parseInt(positionStr, 10) : undefined;
 
-  const { detail } = useDetailStore();
-  const source = sourceStr || detail?.source;
-  const id = videoId || detail?.id.toString();
-  const title = videoTitle || detail?.title;
+  const routeDetail = useDetailStore(s=>s.detail);
+  const detail=usePlayerStore(s=>s.playbackDetail);
+  const playbackError=usePlayerStore(s=>s.playbackError);
+  const source = sourceStr || routeDetail?.source;
+  const id = videoId || routeDetail?.id.toString();
+  const title = videoTitle || routeDetail?.title;
   const {
     isLoading,
     showControls,
@@ -164,7 +167,8 @@ export default function PlayScreen() {
   useEffect(() => {
     const handleAppStateChange = (nextAppState: AppStateStatus) => {
       if (nextAppState === "background" || nextAppState === "inactive") {
-        videoRef.current?.pauseAsync();
+        usePlayerStore.getState()._savePlayRecord({}, {immediate:true});
+        void videoRef.current?.pauseAsync().catch(()=>{});
       }
     };
 
@@ -209,7 +213,7 @@ export default function PlayScreen() {
     };
   }, [isLoading]);
 
-  if (!detail) {
+  if (!detail && !playbackError) {
     return <VideoLoadingAnimation showProgressBar />;
   }
 
@@ -222,7 +226,7 @@ export default function PlayScreen() {
         disabled={deviceType !== "tv" && showControls} // 移动端和平板端在显示控制条时禁用触摸
       >
         {/* 条件渲染Video组件：只有在有有效URL时才渲染 */}
-        {currentEpisode?.url ? (
+        {playbackError ? <View style={dynamicStyles.loadingContainer}><StyledButton text={playbackError+" · 返回"} onPress={()=>router.back()} /></View> : currentEpisode?.url ? (
           <Video ref={videoRef} style={dynamicStyles.videoPlayer} {...videoProps} />
         ) : (
           <LoadingContainer style={dynamicStyles.loadingContainer} currentEpisode={currentEpisode} />

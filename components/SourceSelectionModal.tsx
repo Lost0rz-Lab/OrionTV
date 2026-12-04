@@ -12,17 +12,20 @@ const logger = Logger.withTag('SourceSelectionModal');
 
 export const SourceSelectionModal: React.FC = () => {
   const { showSourceModal, setShowSourceModal, loadVideo, currentEpisodeIndex, status } = usePlayerStore();
-  const { searchResults, detail, setDetail } = useDetailStore();
+  const legacy=useDetailStore();
+  const playbackDetail=usePlayerStore(s=>s.playbackDetail),playbackSources=usePlayerStore(s=>s.playbackSources);
+  const searchResults=api.isLibreTV?playbackSources:legacy.searchResults,detail=api.isLibreTV?playbackDetail:legacy.detail;
   const samples=useDirectSamples(searchResults,Math.max(0,currentEpisodeIndex),showSourceModal);
 
   const onSelectSource = (index: number) => {
     logger.debug("onSelectSource", index, searchResults[index].source, detail?.source);
     if (searchResults[index].source !== detail?.source) {
       const newDetail = searchResults[index];
-      setDetail(newDetail);
+      if(!newDetail.episodes[currentEpisodeIndex])return;
+      if(!api.isLibreTV)void legacy.setDetail(newDetail);
       
       // Reload the video with the new source, preserving current position
-      const currentPosition = status?.isLoaded ? status.positionMillis : undefined;
+      const currentPosition = !api.isLibreTV&&status?.isLoaded ? status.positionMillis : undefined;
       loadVideo({
         source: newDetail.source,
         id: newDetail.id.toString(),

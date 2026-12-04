@@ -26,7 +26,10 @@ export const useVideoHandlers = ({
   detail,
 }: UseVideoHandlersProps) => {
   
+  const generation=usePlayerStore(s=>s.playbackGeneration),episodeIndex=usePlayerStore(s=>s.currentEpisodeIndex);
+  const active=useCallback(()=>{const s=usePlayerStore.getState();return s.playbackGeneration===generation&&s.currentEpisodeIndex===episodeIndex&&s.episodes[episodeIndex]?.url===currentEpisode?.url;},[generation,episodeIndex,currentEpisode?.url]);
   const onLoad = useCallback(async () => {
+    if(!active())return;const video=videoRef.current;
     console.info(`[PERF] Video onLoad - video ready to play`);
     
     try {
@@ -34,12 +37,14 @@ export const useVideoHandlers = ({
       const jumpPosition = initialPosition || introEndTime || 0;
       if (jumpPosition > 0) {
         console.info(`[PERF] Setting initial position to ${jumpPosition}ms`);
-        await videoRef.current?.setPositionAsync(jumpPosition);
+        await video?.setPositionAsync(jumpPosition);
+        if(!active())return;
       }
       
       // 2. 显式调用播放以确保自动播放
       console.info(`[AUTOPLAY] Attempting to start playback after onLoad`);
-      await videoRef.current?.playAsync();
+      await video?.playAsync();
+      if(!active())return;
       console.info(`[AUTOPLAY] Auto-play successful after onLoad`);
       
       usePlayerStore.setState({ isLoading: false });
@@ -47,20 +52,20 @@ export const useVideoHandlers = ({
     } catch (error) {
       console.warn(`[AUTOPLAY] Failed to auto-play after onLoad:`, error);
       // 即使自动播放失败，也要设置加载完成状态
-      usePlayerStore.setState({ isLoading: false });
+      if(active())usePlayerStore.setState({ isLoading: false });
       // 不显示错误提示，因为自动播放失败是常见且预期的情况
     }
-  }, [videoRef, initialPosition, introEndTime]);
+  }, [videoRef, initialPosition, introEndTime,active]);
 
   const onLoadStart = useCallback(() => {
-    if (!currentEpisode?.url) return;
+    if (!currentEpisode?.url||!active()) return;
     
     console.info(`[PERF] Video onLoadStart - starting to load video: [redacted media URL]`);
     usePlayerStore.setState({ isLoading: true });
-  }, [currentEpisode?.url]);
+  }, [currentEpisode?.url,active]);
 
   const onError = useCallback((error: any) => {
-    if (!currentEpisode?.url) return;
+    if (!currentEpisode?.url||!active()) return;
     
     console.error(`[ERROR] Video playback error:`, error);
     
@@ -98,7 +103,7 @@ export const useVideoHandlers = ({
       });
       usePlayerStore.getState().handleVideoError('other', currentEpisode.url);
     }
-  }, [currentEpisode?.url]);
+  }, [currentEpisode?.url,active]);
 
   // 优化的Video组件props
   const videoProps = useMemo(() => ({
@@ -106,7 +111,7 @@ export const useVideoHandlers = ({
     posterSource: api.getImageSource(detail?.poster ?? ""),
     resizeMode: ResizeMode.CONTAIN,
     rate: playbackRate,
-    onPlaybackStatusUpdate: handlePlaybackStatusUpdate,
+    onPlaybackStatusUpdate: (status:any)=>{if(active())handlePlaybackStatusUpdate(status);},
     onLoad,
     onLoadStart,
     onError,
@@ -117,6 +122,7 @@ export const useVideoHandlers = ({
     detail?.poster,
     playbackRate,
     handlePlaybackStatusUpdate,
+    active,
     onLoad,
     onLoadStart,
     onError,
