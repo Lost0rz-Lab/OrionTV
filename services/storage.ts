@@ -222,14 +222,14 @@ export class PlayRecordManager {
   }
 
   static async save(source: string, id: string, record: Omit<PlayRecord, "save_time">): Promise<void> {
-    const key=generateKey(source,id),storageType=this.getStorageType(),scope=storageConfig.scope,base=api.baseURL;
+    const key=generateKey(source,id),storageType=this.getStorageType(),scope=storageConfig.scope,base=api.baseURL,session=api.sessionScopeKey;
     const localKey=storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS);
     const {introEndTime,outroStartTime,...apiRecord}=record;
     const settingsWrite=PlayerSettingsManager.save(source,id,{introEndTime,outroStartTime});
     const write=storageType==="localstorage"?mutateMap<PlayRecord>(localKey,data=>{
       data[key]={...data[key],...apiRecord,save_time:Date.now()};
     }):serialWrite("remote:"+JSON.stringify([base,scope,storageType]),async()=>{
-      if(api.baseURL!==base||storageConfig.scope!==scope||this.getStorageType()!==storageType)throw Error("STALE_STORAGE_SCOPE");
+      if(api.baseURL!==base||api.sessionScopeKey!==session||storageConfig.scope!==scope||this.getStorageType()!==storageType)throw Error("STALE_STORAGE_SCOPE");
       const receipt=await api.savePlayRecord(key,apiRecord);
       if(receipt?.success!==true)throw Error("PLAY_RECORD_SAVE_FAILED");
     });
@@ -267,9 +267,9 @@ export class PlayRecordManager {
       const localKey=storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS);
       await mutateMap<PlayRecord>(localKey,records=>{delete records[key];});
     }else{
-      const base=api.baseURL,scope=storageConfig.scope,type=this.getStorageType();
+      const base=api.baseURL,scope=storageConfig.scope,type=this.getStorageType(),session=api.sessionScopeKey;
       await serialWrite("remote:"+JSON.stringify([base,scope,type]),async()=>{
-        if(api.baseURL!==base||storageConfig.scope!==scope||this.getStorageType()!==type)throw Error("STALE_STORAGE_SCOPE");
+        if(api.baseURL!==base||api.sessionScopeKey!==session||storageConfig.scope!==scope||this.getStorageType()!==type)throw Error("STALE_STORAGE_SCOPE");
         const receipt=await api.deletePlayRecord(key);if(receipt?.success!==true)throw Error("HISTORY_DELETE_FAILED");
       });
     }
@@ -279,9 +279,9 @@ export class PlayRecordManager {
     if(this.getStorageType()==="localstorage"){
       await clearMap(storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS));
     }else{
-      const base=api.baseURL,scope=storageConfig.scope,type=this.getStorageType();
+      const base=api.baseURL,scope=storageConfig.scope,type=this.getStorageType(),session=api.sessionScopeKey;
       await serialWrite("remote:"+JSON.stringify([base,scope,type]),async()=>{
-        if(api.baseURL!==base||storageConfig.scope!==scope||this.getStorageType()!==type)throw Error("STALE_STORAGE_SCOPE");
+        if(api.baseURL!==base||api.sessionScopeKey!==session||storageConfig.scope!==scope||this.getStorageType()!==type)throw Error("STALE_STORAGE_SCOPE");
         const receipt=await api.deletePlayRecord();if(receipt?.success!==true)throw Error("HISTORY_CLEAR_FAILED");
       });
     }

@@ -123,6 +123,8 @@ export class API {
   private authEpoch = 0;
   public get sessionScopeKey(){return JSON.stringify([this.baseURL,this.authEpoch]);}
   private searchSnapshots=new Map<string,{at:number;results:SearchResult[]}>();
+  private pendingNativeCancels=new Set<()=>void>();
+  private cancelNativeRequests(){for(const cancel of this.pendingNativeCancels)cancel();this.pendingNativeCancels.clear();}
   public readSearchSnapshot(query:string):SearchResult[]|undefined{
     const key=JSON.stringify([this.sessionScopeKey,query.trim()]),hit=this.searchSnapshots.get(key);
     if(!hit||Date.now()-hit.at>=45000){this.searchSnapshots.delete(key);return;}
@@ -137,7 +139,7 @@ export class API {
   public setBaseUrl(url: string) {
     if (this.baseURL !== url) {
       this.nativeCookie = ""; this.cookieLoaded = false; this.persistedCookie = "";
-      this.persistenceStatus = "unknown"; this.authEpoch++;this.searchSnapshots.clear();
+      this.persistenceStatus = "unknown"; this.authEpoch++;this.searchSnapshots.clear();this.cancelNativeRequests();
     }
     this.baseURL = url;
   }
@@ -219,7 +221,7 @@ export class API {
     this.nativeCookie = "";
     this.cookieLoaded = true;
     this.persistedCookie = "";
-    this.searchSnapshots.clear();const nextEpoch = ++this.authEpoch;
+    this.searchSnapshots.clear();this.cancelNativeRequests();const nextEpoch = ++this.authEpoch;
     void this.persist(base, "", nextEpoch);
     return true;
   }
@@ -290,6 +292,7 @@ export class API {
         pending,
         new Promise<never>((_, reject) => {
           onAbort = () => {if(cancellable)try{bridge.cancelJSON(token);}catch{} reject(new Error("REQUEST_CANCELLED"));};
+          this.pendingNativeCancels.add(onAbort);
           signal?.addEventListener("abort", onAbort,{once:true});
           if(signal?.aborted)onAbort();
         }),
@@ -302,7 +305,7 @@ export class API {
         headers: { get: (name: string) => name.toLowerCase() === "set-cookie" ? raw.sessionCookie || null : null },
         json: async () => JSON.parse(raw.body),
       } as Response;
-    } finally { signal?.removeEventListener("abort", onAbort); }
+    } finally { this.pendingNativeCancels.delete(onAbort);signal?.removeEventListener("abort", onAbort); }
   }
 
   public setSessionRestorer(restorer: (() => Promise<boolean>) | null) {
@@ -404,7 +407,7 @@ export class API {
   }
 
   async login(username?: string | undefined, password?: string): Promise<{ ok: boolean }> {
-    if (this.isLibreTV) { this.authEpoch++;this.searchSnapshots.clear(); this.nativeCookie = ""; this.cookieLoaded = true; this.persistedCookie = ""; }
+    if (this.isLibreTV) { this.authEpoch++;this.searchSnapshots.clear();this.cancelNativeRequests(); this.nativeCookie = ""; this.cookieLoaded = true; this.persistedCookie = ""; }
     const base = this.baseURL, epoch = this.authEpoch;
     const response = await this._fetch("/api/login", {
       method: "POST",
@@ -429,7 +432,7 @@ export class API {
 
   async logout(): Promise<{ ok: boolean }> {
     const base = this.baseURL;
-    if (this.isLibreTV) {this.authEpoch++;this.searchSnapshots.clear();}
+    if (this.isLibreTV) {this.authEpoch++;this.searchSnapshots.clear();this.cancelNativeRequests();}
     const epoch = this.authEpoch;
     try {
       const response = await this._fetch("/api/logout", { method: "POST" });

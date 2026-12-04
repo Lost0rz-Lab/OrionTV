@@ -1,33 +1,47 @@
-import {useEffect,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 import {freshSample} from "@/utils/tvSourcePolicy";
-import {SearchResult} from "@/services/api";
-import {benchmarkDirect,directBenchmarkAvailable,sourceSampleKey,DirectSample,directEpisode,DirectBenchmarkSession} from "@/services/directBenchmark";
+import {api,SearchResult} from "@/services/api";
+import {benchmarkDirect,directBenchmarkAvailable,sourceSampleKey,DirectSample,directEpisode,DirectBenchmarkSession,createDirectBenchmarkSession} from "@/services/directBenchmark";
 import {storageConfig} from "@/services/storageConfig";
 
+type Scheduler={active:boolean;running:Map<string,AbortController>;pending:Map<string,SearchResult>;samples:Record<string,DirectSample>;pump:()=>void};
 export function useDirectSamples(results:SearchResult[],index:number,enabled:boolean,session?:DirectBenchmarkSession){
-  const scope=storageConfig.scope;
+  const scope=JSON.stringify([api.sessionScopeKey,storageConfig.scope]);
+  const ownedSession=useMemo(()=>createDirectBenchmarkSession(),[scope,enabled]);
+  const actual=session||ownedSession;
   const signature=results.map(item=>sourceSampleKey(item,index)).join("|");
-  const [state,setState]=useState<{scope:string;session?:DirectBenchmarkSession;samples:Record<string,DirectSample>}>({scope:"",samples:{}});
+  const scheduler=useRef<Scheduler|null>(null);
+  const [state,setState]=useState<{scope:string;session:DirectBenchmarkSession;index:number;samples:Record<string,DirectSample>}|null>(null);
   const [revision,setRevision]=useState(0);
   useEffect(()=>{if(!enabled)return;const timer=setInterval(()=>setRevision(v=>v+1),60000);return()=>clearInterval(timer);},[enabled]);
   useEffect(()=>{
     if(!enabled||!directBenchmarkAvailable())return;
-    let current=true;const controller=new AbortController();
-    const queue=results.filter(item=>!!directEpisode(item,index));
-    const worker=async()=>{
-      while(current&&queue.length){
-        const item=queue.shift()!;
-        const key=sourceSampleKey(item,index);
-        const sample=await benchmarkDirect(item,index,controller.signal,session);
-        if(current&&scope===storageConfig.scope)setState(prev=>({
-          scope,session,samples:{...Object.fromEntries(Object.entries(prev.scope===scope&&prev.session===session?prev.samples:{}).filter(([k,v])=>k!==key&&freshSample(v)).slice(-249)),[key]:sample}
-        }));
+    const s:Scheduler={active:true,running:new Map(),pending:new Map(),samples:{},pump:()=>{}};
+    const valid=()=>s.active&&scope===JSON.stringify([api.sessionScopeKey,storageConfig.scope]);
+    s.pump=()=>{
+      while(valid()&&s.running.size<2&&s.pending.size){
+        const [key,item]=s.pending.entries().next().value!;
+        s.pending.delete(key);const controller=new AbortController();s.running.set(key,controller);
+        void benchmarkDirect(item,index,controller.signal,actual).then(sample=>{
+          if(valid()&&!controller.signal.aborted){
+            s.samples={...Object.fromEntries(Object.entries(s.samples).filter(([k,v])=>k!==key&&freshSample(v)).slice(-249)),[key]:sample};
+            setState({scope,session:actual,index,samples:s.samples});
+          }
+        }).catch(()=>{}).finally(()=>{if(s.running.get(key)===controller)s.running.delete(key);s.pump();});
       }
     };
-    void Promise.all([worker(),worker()]);
-    return()=>{current=false;controller.abort();};
-  },[signature,scope,index,enabled,revision,session]);
-  return enabled&&state.scope===scope&&state.session===session?Object.fromEntries(Object.entries(state.samples).filter(([,v])=>freshSample(v))):{};
+    scheduler.current=s;
+    return()=>{s.active=false;s.pending.clear();for(const c of s.running.values())c.abort();scheduler.current=null;};
+  },[scope,index,enabled,actual]);
+  useEffect(()=>{
+    const s=scheduler.current;if(!s||!enabled)return;
+    const desired=new Map(results.filter(item=>!!directEpisode(item,index)).map(item=>[sourceSampleKey(item,index),item]));
+    for(const key of s.pending.keys())if(!desired.has(key))s.pending.delete(key);
+    for(const [key,c] of s.running)if(!desired.has(key))c.abort();
+    for(const [key,item] of desired)if(!s.running.has(key)&&!s.pending.has(key)&&!freshSample(s.samples[key]))s.pending.set(key,item);
+    s.pump();
+  },[signature,scope,index,enabled,revision,actual]);
+  return enabled&&state?.scope===scope&&state.session===actual&&state.index===index?Object.fromEntries(Object.entries(state.samples).filter(([,v])=>freshSample(v))):{};
 }
 export function rankDirect<T extends SearchResult>(items:T[],samples:Record<string,DirectSample>,index:number):T[]{
   const score=(item:T)=>{

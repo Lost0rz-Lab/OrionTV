@@ -149,3 +149,13 @@ test("exact selected ID survives late collision without cross-source aggregation
  await detail.getState().init("Test","a","1",{title:"Test",year:"2024",type:"movie"});
  expect(detail.getState().searchResults.map(x=>x.id)).toEqual(["1"]);
 });
+
+test("complete scoped search snapshot avoids duplicate discovery",async()=>{
+ const a=movie("a","Test","2024","42");
+ jest.spyOn(api,"readSearchSnapshot").mockReturnValue([a,movie("b")]);
+ const exact=jest.spyOn(api,"getVideoDetail"),search=jest.spyOn(api,"searchVideos");
+ await detail.getState().init("Test","a","42",{title:"Test",year:"2024",type:"movie"});
+ expect(detail.getState().detail?.id).toBe("42");
+ expect(detail.getState().searchResults).toHaveLength(2);
+ expect(exact).not.toHaveBeenCalled();expect(search).not.toHaveBeenCalled();
+});

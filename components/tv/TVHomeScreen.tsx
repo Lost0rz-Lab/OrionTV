@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from "react";
-import {ActivityIndicator,Image,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
+import {ActivityIndicator,FlatList,Image,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useRouter} from "expo-router";
 import {useTVDoubanDetail} from "@/hooks/useTVDoubanDetail";
 import {normalizedMediaYear} from "@/utils/tvMediaIdentity";
@@ -120,11 +120,10 @@ export default function TVHomeScreen(){
     <View key={key} style={styles.shelf}>
       {key!=="resume"&&<Text style={styles.sectionTitle}>{title}</Text>}
       <TVFocusRow style={styles.shelfGuide}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} removeClippedSubviews={false}
-          contentContainerStyle={[styles.shelfContent,key==="resume"&&{paddingTop:12,paddingBottom:16}]}>
-          {items.map((item,index)=>card(item,index,key))}
-          {extra}
-        </ScrollView>
+        <FlatList horizontal data={items} keyExtractor={item=>item.source+":"+item.id} renderItem={({item,index})=>card(item,index,key)}
+          initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5} showsHorizontalScrollIndicator={false} removeClippedSubviews={false}
+          contentContainerStyle={[styles.shelfContent,key==="resume"&&{paddingTop:12,paddingBottom:16}]}
+          ListFooterComponent={extra?<>{extra}</>:null}/>
       </TVFocusRow>
     </View>
   );

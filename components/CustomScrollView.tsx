@@ -202,12 +202,12 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
         initialNumToRender={5} maxToRenderPerBatch={5} windowSize={9} removeClippedSubviews={false} contentContainerStyle={dynamicStyles.listContent}
         onScroll={handleScroll} scrollEventThrottle={32} showsVerticalScrollIndicator={false} ListFooterComponent={renderFooter()}/>:
       <ScrollView
-        removeClippedSubviews={deviceType !== "tv"}
+        removeClippedSubviews={true}
         ref={scrollViewRef}
         contentContainerStyle={dynamicStyles.listContent}
         onScroll={handleScroll}
         scrollEventThrottle={16}
-        showsVerticalScrollIndicator={responsiveConfig.deviceType !== 'tv'}
+        showsVerticalScrollIndicator={true}
       >
         {data.length > 0 ? (
           <>

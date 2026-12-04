@@ -350,3 +350,18 @@ test("native JSON abort reaches native request token",async()=>{
   expect(cancelJSON).toHaveBeenCalledWith(requestJSONCancelable.mock.calls[0]?.[5]);
  }finally{NativeModules.OrionSessionCookies=previous;}
 });
+
+test("only complete search snapshots are reused within the same auth epoch",async()=>{
+ const client=new API("https://tv.example.org/orion");
+ global.fetch=jest.fn(async()=>response({results:[item("1","a")],pendingPages:[],nextCursor:null,partial:false})) as typeof fetch;
+ await client.searchVideos("Test");
+ const cached=client.readSearchSnapshot("Test");
+ expect(cached?.map(x=>x.id)).toEqual(["1"]);
+ cached![0].title="mutated";
+ expect(client.readSearchSnapshot("Test")?.[0].title).toBe("Test");
+ client.setBaseUrl("https://other.example.org/orion");
+ expect(client.readSearchSnapshot("Test")).toBeUndefined();
+ global.fetch=jest.fn(async()=>response({results:[item("2","a")],pendingPages:[],nextCursor:null,partial:true})) as typeof fetch;
+ await client.searchVideos("Test");
+ expect(client.readSearchSnapshot("Test")).toBeUndefined();
+});

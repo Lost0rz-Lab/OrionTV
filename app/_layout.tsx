@@ -44,7 +44,7 @@ export default function RootLayout() {
       } else await loadSettings();
     };
     void initializeApp().catch(error=>logger.error("App initialization failed",error));
-    initUpdateStore(); // 初始化更新存储
+    if(Platform.OS==="android")initUpdateStore(); // Android-only update state
   }, [loadSettings]);
 
   useEffect(() => {
@@ -78,6 +78,7 @@ export default function RootLayout() {
     } else {
       stopServer();
     }
+    return ()=>{stopServer();};
   }, [remoteInputEnabled, startServer, stopServer, responsiveConfig.deviceType]);
 
   if (!loaded && !error) {

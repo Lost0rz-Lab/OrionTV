@@ -300,7 +300,10 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     const { episodes } = get();
     if (index >= 0 && index < episodes.length && index!==get().currentEpisodeIndex) {
       get()._savePlayRecord({}, {immediate:true});
+      if(recordTimer!==undefined)clearTimeout(recordTimer);recordTimer=undefined;
+      if(get()._seekTimeout)clearTimeout(get()._seekTimeout);
       set({
+        _isRecordSaveThrottled:false,_seekTimeout:undefined,isSeeking:false,playbackError:null,isLoading:true,
         currentEpisodeIndex: index,
         status:null,
         showNextEpisodeOverlay: false,
@@ -536,7 +539,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
 
   handleVideoError: async (errorType: 'ssl' | 'network' | 'other', failedUrl: string) => {
     const perfStart = performance.now();
-    logger.error(`[VIDEO_ERROR] Handling ${errorType} error for URL: ${failedUrl}`);
+    logger.error(`[VIDEO_ERROR] Handling ${errorType} error for current media`);
     
     const detailStoreState = useDetailStore.getState();
     const { playbackDetail:detail,currentEpisodeIndex,playbackGeneration,playbackScope } = get();
@@ -564,7 +567,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     }
     // 标记当前source为失败
     const currentSource = detail.source;
-    const errorReason = `${errorType} error: ${failedUrl.substring(0, 100)}...`;
+    const errorReason = `${errorType} error`;
     useDetailStore.getState().markSourceAsFailed(currentSource, errorReason);
     
     // 获取下一个可用的source
@@ -605,7 +608,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         
         const perfEnd = performance.now();
         logger.info(`[VIDEO_ERROR] Successfully switched to fallback source in ${(perfEnd - perfStart).toFixed(2)}ms`);
-        logger.info(`[VIDEO_ERROR] New episode URL: ${newEpisodes[currentEpisodeIndex].substring(0, 100)}...`);
+        logger.info("[VIDEO_ERROR] New episode prepared");
         
         Toast.show({ 
           type: "success", 
