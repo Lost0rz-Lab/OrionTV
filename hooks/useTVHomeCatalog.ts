@@ -1,5 +1,4 @@
 import {useCallback,useEffect,useRef,useState} from "react";
-import {useFocusEffect} from "expo-router";
 import {useIsFocused} from "@react-navigation/native";
 import {api} from "@/services/api";
 import {PlayRecordManager} from "@/services/storage";
@@ -9,7 +8,7 @@ import useAuthStore from "@/stores/authStore";
 import type {RowItem} from "@/stores/homeStore";
 import {supportedShelves,Shelf} from "@/utils/tvNavigation";
 
-export type ShelfState={items:RowItem[];loading:boolean;error:boolean;next:number;more:boolean};
+export type ShelfState={items:RowItem[];loading:boolean;error:boolean;next:number;more:boolean;loadedAt?:number};
 type Catalog={scope:string;rows:Record<string,ShelfState>;records:RowItem[]};
 const blank: ShelfState={items:[],loading:false,error:false,next:0,more:true};
 const PAGE=16, MAX=64;
@@ -18,7 +17,7 @@ export function useTVHomeCatalog(){
   const base=useSettingsStore(s=>s.apiBaseUrl);
   const categories=useSettingsStore(s=>s.serverConfig?.Categories);
   const signedIn=useAuthStore(s=>s.isLoggedIn);
-  const scope=signedIn?base+"|"+storageConfig.scope:"";
+  const scope=signedIn?JSON.stringify([base,api.sessionScopeKey,storageConfig.scope]):"";
   const definitions=supportedShelves(categories);
   const signature=definitions.map(d=>d.key).join(",");
   const [catalog,setCatalog]=useState<Catalog>({scope:"",rows:{},records:[]});
@@ -28,7 +27,7 @@ export function useTVHomeCatalog(){
   const stateRef=useRef(catalog);
   stateRef.current=catalog;
   const valid=useCallback((key:string,gen:number)=>active.current===key&&generation.current===gen&&
-    useAuthStore.getState().isLoggedIn&&api.baseURL===base&&base+"|"+storageConfig.scope===key,[base]);
+    useAuthStore.getState().isLoggedIn&&api.baseURL===base&&JSON.stringify([base,api.sessionScopeKey,storageConfig.scope])===key,[base]);
   const load=useCallback(async(shelf:Shelf,key:string,gen:number,next:number)=>{
     if(!focused||!valid(key,gen))return;
     const request=gen+":"+shelf.key;
@@ -44,7 +43,7 @@ export function useTVHomeCatalog(){
         const old=prev.rows[shelf.key]||blank;
         const items=Array.from(new Map([...(next===0?[]:old.items),...page].map(item=>[item.id,item])).values()).slice(0,MAX);
         const cursor=result.nextStart??next+page.length;
-        return {...prev,rows:{...prev.rows,[shelf.key]:{items,loading:false,error:false,next:cursor,
+        return {...prev,rows:{...prev.rows,[shelf.key]:{items,loading:false,error:false,next:cursor,loadedAt:Date.now(),
           more:(result.hasMore??page.length===PAGE)&&cursor>next&&items.length<MAX}}};
       });
     }catch{
@@ -57,7 +56,7 @@ export function useTVHomeCatalog(){
     setCatalog(prev=>prev.scope===scope?{...prev,rows:Object.fromEntries(Object.entries(prev.rows).map(([k,v])=>[k,{...v,loading:false}]))}:{scope,rows:{},records:[]});
     if(!scope||!signature||!focused)return;
     // Retain loaded shelves on return; start hot movie and TV first, then other shelves.
-    const queue=supportedShelves(categories).filter(s=>stateRef.current.scope!==scope||!stateRef.current.rows[s.key]?.items.length);
+    const queue=supportedShelves(categories).filter(s=>{const row=stateRef.current.scope===scope?stateRef.current.rows[s.key]:undefined;return !row?.items.length||row.next<=PAGE&&Date.now()-(row.loadedAt||0)>5*60000;});
     const worker=async()=>{while(queue.length&&valid(scope,gen)){const shelf=queue.shift()!;await load(shelf,scope,gen,0);}};
     void Promise.all([worker(),worker()]);
     return ()=>{if(generation.current===gen){generation.current++;active.current="";for(const controller of busy.current.values())controller.abort();busy.current.clear();}};
@@ -79,7 +78,7 @@ export function useTVHomeCatalog(){
       setCatalog(prev=>prev.scope===scope?{...prev,records:items}:prev);
     }catch{/* A local history error must not suppress recommendations. */}
   },[scope,valid]);
-  useFocusEffect(useCallback(()=>{void refreshRecords();},[refreshRecords]));
+  useEffect(()=>{if(focused)void refreshRecords();},[focused,refreshRecords]);
   const more=useCallback((shelf:Shelf)=>{
     const row=stateRef.current.scope===scope?stateRef.current.rows[shelf.key]:undefined;
     if(!scope||row?.loading||row?.more===false&&!row?.error)return;

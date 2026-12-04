@@ -24,7 +24,7 @@ interface DetailState {
   isFavorited: boolean;
   failedSources: Set<string>; // 记录失败的source列表
 
-  init: (q: string, preferredSource?: string, id?: string, identity?:CatalogIdentity, sourceOnly?:boolean) => Promise<void>;
+  init: (q: string, preferredSource?: string, id?: string, identity?:CatalogIdentity, sourceOnly?:boolean,forceRefresh?:boolean) => Promise<void>;
   setDetail: (detail: SearchResultWithResolution) => Promise<void>;
   abort: () => void;
   toggleFavorite: () => Promise<void>;
@@ -46,7 +46,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
   isFavorited: false,
   failedSources: new Set(),
 
-  init: async (q, preferredSource, id, identity, sourceOnly=false) => {
+  init: async (q, preferredSource, id, identity, sourceOnly=false,forceRefresh=false) => {
     const perfStart = performance.now();
     logger.info(`[PERF] DetailStore.init START - q: ${q}, preferredSource: ${preferredSource}, id: ${id}`);
     
@@ -135,7 +135,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
         // Bound detail discovery as a whole. Partial confirmed sources survive.
         const discovery = (async () => {
           if (exactRequested) {
-            const cached=api.readSearchSnapshot(q)?.find(x=>x.source===preferredSource&&String(x.id)===String(id)&&matches(x)&&playable(x));
+            const cached=(forceRefresh?undefined:api.readSearchSnapshot(q))?.find(x=>x.source===preferredSource&&String(x.id)===String(id)&&matches(x)&&playable(x));
             const exact = cached||await api.getVideoDetail(preferredSource!, id!, signal);
             if (!current()) return;
             if (String(exact.id) !== String(id) || exact.source !== preferredSource || exact.title!==q || (identity&&!matchesCatalogIdentity(exact,identity))) throw new Error("DETAIL_ID_MISMATCH");
@@ -143,7 +143,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
             publish([selected]);
             if(sourceOnly){if(!playable(selected))set({error:"该候选暂无可播放片源"});return;}
           }
-          const snapshot=api.readSearchSnapshot(q);
+          const snapshot=forceRefresh?undefined:api.readSearchSnapshot(q);
           const result = snapshot?{results:snapshot,partial:false}:await api.searchVideos(q, signal, publish);
           if (!current()) return;
           if (!selected) {
@@ -434,6 +434,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
 
   setDetail: async (detail) => {
     const { source, id } = detail;
+    if(api.isLibreTV&&(get().sessionScope!==api.sessionScopeKey||!get().searchResults.some(x=>x.source===source&&String(x.id)===String(id)&&x.title===detail.title)))return;
     const {controller,detail:previous}=get(),base=api.baseURL;
     const same=previous?.source===source&&String(previous.id)===String(id);
     set({detail,...(!same?{isFavorited:false}:{})});

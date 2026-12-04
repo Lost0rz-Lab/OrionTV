@@ -52,7 +52,7 @@ export default function RootLayout() {
   }, [apiBaseUrl, checkLoginStatus]);
 
   useEffect(() => {
-    if (loaded || error) {
+    if (Platform.isTV || loaded || error) {
       SplashScreen.hideAsync();
       if (error) {
         logger.warn(`Error in loading fonts: ${error}`);
@@ -81,7 +81,7 @@ export default function RootLayout() {
     return ()=>{stopServer();};
   }, [remoteInputEnabled, startServer, stopServer, responsiveConfig.deviceType]);
 
-  if (!loaded && !error) {
+  if (!Platform.isTV && !loaded && !error) {
     return null;
   }
 

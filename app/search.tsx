@@ -6,6 +6,7 @@ import { ThemedText } from "@/components/ThemedText";
 import VideoCard from "@/components/VideoCard";
 import VideoLoadingAnimation from "@/components/VideoLoadingAnimation";
 import { api, SearchResult } from "@/services/api";
+import useAuthStore from "@/stores/authStore";
 import { Search, QrCode } from "lucide-react-native";
 import { StyledButton } from "@/components/StyledButton";
 import { useRemoteControlStore } from "@/stores/remoteControlStore";
@@ -28,6 +29,8 @@ const logger = Logger.withTag('SearchScreen');
 export default function SearchScreen() {
   const {initialQuery}=useLocalSearchParams<{initialQuery?:string}>();
   const focused=useIsFocused();
+  const base=useSettingsStore(s=>s.apiBaseUrl),signedIn=useAuthStore(s=>s.isLoggedIn);
+  const sessionKey=api.sessionScopeKey;
   const [keyword, setKeyword] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [submittedQuery,setSubmittedQuery]=useState("");
@@ -37,6 +40,7 @@ export default function SearchScreen() {
   const searchController = useRef<AbortController | null>(null);
   useEffect(() => () => searchController.current?.abort(), []);
   useEffect(()=>{if(!focused){searchController.current?.abort();setLoading(false);}},[focused]);
+  useEffect(()=>{searchController.current?.abort();setResults([]);setLoading(false);setError(null);},[base,signedIn,sessionKey]);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const { showModal: showRemoteModal, lastMessage, targetPage, clearMessage } = useRemoteControlStore();
   const { remoteInputEnabled } = useSettingsStore();

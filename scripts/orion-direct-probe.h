@@ -109,6 +109,7 @@ RCT_EXPORT_METHOD(sampleCancelable:(NSString *)raw manifest:(BOOL)manifest token
 }
 RCT_EXPORT_METHOD(cancelSample:(NSString *)token) { @synchronized(self) { [self.tasks[token] cancel]; } }
 - (void)invalidate { @synchronized(self) { for (NSURLSessionDataTask *task in self.tasks.allValues) [task cancel]; [self.tasks removeAllObjects]; } }
+- (void)dealloc { for(NSURLSessionDataTask *task in _tasks.allValues) [task cancel]; }
 - (void)performSample:(NSString *)raw manifest:(BOOL)manifest token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject {
   NSURL *url=[NSURL URLWithString:raw];
   if (!OrionPublicDirectURL(url)) { reject(@"DIRECT_URL",@"Unsupported direct HTTPS URL",nil); return; }

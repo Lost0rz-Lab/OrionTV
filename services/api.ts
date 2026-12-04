@@ -123,6 +123,7 @@ export class API {
   private authEpoch = 0;
   public get sessionScopeKey(){return JSON.stringify([this.baseURL,this.authEpoch]);}
   private searchSnapshots=new Map<string,{at:number;results:SearchResult[]}>();
+  private searchGeneration=0;
   private pendingNativeCancels=new Set<()=>void>();
   private cancelNativeRequests(){for(const cancel of this.pendingNativeCancels)cancel();this.pendingNativeCancels.clear();}
   public readSearchSnapshot(query:string):SearchResult[]|undefined{
@@ -558,6 +559,8 @@ export class API {
     const url = `/api/search?q=${encodeURIComponent(query)}`;
     if (!this.isLibreTV) return (await this._fetch(url, { signal })).json();
     const base = this.baseURL,session=this.sessionScopeKey;
+    const snapshotKey=JSON.stringify([session,query.trim()]),generation=++this.searchGeneration;
+    this.searchSnapshots.delete(snapshotKey);
     const results = new Map<string, SearchResult>();
     const cursors = new Set<string>();
     const pending: { source: string; page: number }[] = [];
@@ -629,7 +632,7 @@ export class API {
     }
     assertActive();
     const found=Array.from(results.values());
-    if(!partial&&found.length<=1000&&found.every(x=>Array.isArray(x.episodes))){const key=JSON.stringify([session,query.trim()]);this.searchSnapshots.delete(key);this.searchSnapshots.set(key,{at:Date.now(),results:found.map(x=>({...x,episodes:[...x.episodes],directEpisodes:x.directEpisodes?[...x.directEpisodes]:undefined}))});while(this.searchSnapshots.size>6)this.searchSnapshots.delete(this.searchSnapshots.keys().next().value!);}
+    if(generation===this.searchGeneration&&!partial&&found.length<=1000&&found.every(x=>Array.isArray(x.episodes))){this.searchSnapshots.set(snapshotKey,{at:Date.now(),results:found.map(x=>({...x,episodes:[...x.episodes],directEpisodes:x.directEpisodes?[...x.directEpisodes]:undefined}))});while(this.searchSnapshots.size>6)this.searchSnapshots.delete(this.searchSnapshots.keys().next().value!);}
     return { results:found, partial };
   }
 

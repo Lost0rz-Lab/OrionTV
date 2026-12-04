@@ -20,7 +20,8 @@ export function useDirectSamples(results:SearchResult[],index:number,enabled:boo
     const valid=()=>s.active&&scope===JSON.stringify([api.sessionScopeKey,storageConfig.scope]);
     s.pump=()=>{
       while(valid()&&s.running.size<2&&s.pending.size){
-        const [key,item]=s.pending.entries().next().value!;
+        const next=Array.from(s.pending.entries()).find(([key])=>!s.running.has(key));if(!next)break;
+        const [key,item]=next;
         s.pending.delete(key);const controller=new AbortController();s.running.set(key,controller);
         void benchmarkDirect(item,index,controller.signal,actual).then(sample=>{
           if(valid()&&!controller.signal.aborted){
@@ -38,7 +39,7 @@ export function useDirectSamples(results:SearchResult[],index:number,enabled:boo
     const desired=new Map(results.filter(item=>!!directEpisode(item,index)).map(item=>[sourceSampleKey(item,index),item]));
     for(const key of s.pending.keys())if(!desired.has(key))s.pending.delete(key);
     for(const [key,c] of s.running)if(!desired.has(key))c.abort();
-    for(const [key,item] of desired)if(!s.running.has(key)&&!s.pending.has(key)&&!freshSample(s.samples[key]))s.pending.set(key,item);
+    for(const [key,item] of desired)if((!s.running.has(key)||s.running.get(key)?.signal.aborted)&&!s.pending.has(key)&&!freshSample(s.samples[key]))s.pending.set(key,item);
     s.pump();
   },[signature,scope,index,enabled,revision,actual]);
   return enabled&&state?.scope===scope&&state.session===actual&&state.index===index?Object.fromEntries(Object.entries(state.samples).filter(([,v])=>freshSample(v))):{};
@@ -51,5 +52,5 @@ export function rankDirect<T extends SearchResult>(items:T[],samples:Record<stri
     if(!sample&&directEpisode(item,index))return [2,0,0];
     return [3,0,0];
   };
-  return [...items].sort((a,b)=>{const x=score(a),y=score(b);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2];});
+  return items.map((item,index)=>({item,index,score:score(item)})).sort((a,b)=>a.score[0]-b.score[0]||a.score[1]-b.score[1]||a.score[2]-b.score[2]||a.index-b.index).map(x=>x.item);
 }

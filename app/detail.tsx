@@ -65,9 +65,9 @@ export default function DetailScreen() {
   const routeKey=JSON.stringify([identityKey,q,source,id,mediaType,year,doubanId,workSelection,identity?.year]);
   const owned=useRef<AbortController|null>(null);
   const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
-  const startDiscovery=()=>{
+  const startDiscovery=(forceRefresh=false)=>{
     if(!q||invalidCatalog)return;
-    void init(q,source,id,identity,workSelection==="1"&&!identity);
+    void init(q,source,id,identity,workSelection==="1"&&!identity,forceRefresh);
     const current=useDetailStore.getState().controller;
     owned.current=current;
     setRequest({key:routeKey,controller:current});
@@ -77,7 +77,12 @@ export default function DetailScreen() {
     return ()=>{owned.current?.abort();owned.current=null;};
   },[init,routeKey]);
   // A nested detail may replace the shared store while this screen stays mounted.
-  useEffect(()=>{if(Platform.isTV&&focused&&q&&owned.current!==useDetailStore.getState().controller)startDiscovery();},[focused,routeKey]);
+  useEffect(()=>{
+    if(!Platform.isTV)return;
+    const live=useDetailStore.getState();
+    if(!focused){if(owned.current&&!live.allSourcesLoaded)owned.current.abort();return;}
+    if(q&&(owned.current!==live.controller||owned.current?.signal.aborted&&!live.allSourcesLoaded))startDiscovery();
+  },[focused,routeKey]);
   // Do not render or play another route's stale detail from the shared store.
   const ready=request?.key===routeKey&&request.controller===controller;
   const detail=Platform.isTV&&!ready?null:storedDetail;
@@ -100,7 +105,7 @@ export default function DetailScreen() {
     identity={identity} initialSourcePinned={!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
     discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
     partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
-    onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={startDiscovery} onSearch={catalogRoute?searchCandidates:undefined}/>;
+    onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={()=>startDiscovery(true)} onSearch={catalogRoute?searchCandidates:undefined}/>;
 
   if (loading && !detail) {
     return <VideoLoadingAnimation showProgressBar={false} />;
@@ -112,7 +117,7 @@ export default function DetailScreen() {
         <ThemedText type="subtitle" style={commonStyles.textMedium}>
           {error}
         </ThemedText>
-        <StyledButton text="重试" onPress={() => { startDiscovery(); }} hasTVPreferredFocus />
+        <StyledButton text="重试" onPress={() => { startDiscovery(true); }} hasTVPreferredFocus />
       </ThemedView>
     );
 
@@ -188,7 +193,7 @@ export default function DetailScreen() {
             <View style={dynamicStyles.sourcesTitleContainer}>
               <ThemedText style={dynamicStyles.sourcesTitle}>播放源 ({searchResults.length})</ThemedText>
               {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
-                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { startDiscovery(); }} />}
+                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { startDiscovery(true); }} />}
             </View>
             <View style={dynamicStyles.sourceList}>
               {searchResults.map((item, index) => {
@@ -271,7 +276,7 @@ export default function DetailScreen() {
               <View style={dynamicStyles.sourcesTitleContainer}>
                 <ThemedText style={dynamicStyles.sourcesTitle}>选择播放源 共 {searchResults.length} 个</ThemedText>
                 {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
-                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { startDiscovery(); }} />}
+                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { startDiscovery(true); }} />}
               </View>
               <View style={dynamicStyles.sourceList}>
                 {searchResults.map((item, index) => {
