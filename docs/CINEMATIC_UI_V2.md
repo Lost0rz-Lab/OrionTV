@@ -10,3 +10,6 @@ Approved product direction: Jellyfin-like presentation, not a persistent media l
 - Cache clearing must not erase account, favorites or playback progress.
 - Phase 1: independent catalog routes, paginated grid, home gradient/poster fallback, bounded memory cache. Phase 2: server metadata contract and verified artwork, unified detail, episode/continue-watching cards and source selector. Phase 3: tvOS build, remote focus, screenshot review, source/playback regressions and real HTTPS verification.
 - No production deploy or merge until acceptance. Missing upstream metadata must not block playback.
+
+## S2 client contract (server pending)
+Optional `Capabilities.mediaArtwork` gates GET `/api/media-artwork?type=movie&title=...&year=2020`. A matched response echoes title, four-digit year and type, with positive integer tmdbId and optional HTTPS TMDB CDN backdrop/poster/logo, synopsis and runtime. Unresolved/disabled responses leave poster fallback intact. Only current visible hero is fetched; cancelled on focus/identity change, memory TTL 6h and negative TTL 5min. Client contains no provider credentials. Server implementation and real integration still pending; no claim of live artwork availability.

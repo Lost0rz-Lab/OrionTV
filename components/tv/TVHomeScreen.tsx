@@ -1,10 +1,11 @@
 import React,{useEffect,useRef,useState} from "react";
 import {ActivityIndicator,Image,Modal,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useRouter} from "expo-router";
-import {LinearGradient} from "expo-linear-gradient";
 import {TransientMetadataCache} from "@/utils/transientMetadataCache";
 
 import {api,DoubanDetail} from "@/services/api";
+import {useTVArtwork} from "@/hooks/useTVArtwork";
+import TVCinematicBackground from "./TVCinematicBackground";
 import {FavoriteManager} from "@/services/storage";
 import {storageConfig} from "@/services/storageConfig";
 import {useIsFocused} from "@react-navigation/native";
@@ -50,6 +51,9 @@ export default function TVHomeScreen(){
   const hero=heroes[heroIndex%Math.max(1,heroes.length)];
   const heroKey=hero?storageConfig.scope+"|"+hero.mediaType+"|"+hero.id:"";
   const detail=meta?.key===heroKey?meta.data:undefined;
+  const artwork=useTVArtwork({type:hero?.mediaType||"movie",title:hero?.title||"",year:detail?.year||hero?.year||"",active:signedIn&&screenFocused&&!!hero});
+  const [failedLogo,setFailedLogo]=useState("");
+  const logo=artwork?.logo&&failedLogo!==artwork.logo?artwork.logo:undefined;
   useEffect(()=>{
     if(!signedIn||!hero?.doubanId||!metadataSupported||!screenFocused)return;
     let current=true;
@@ -151,23 +155,20 @@ export default function TVHomeScreen(){
             contentContainerStyle={styles.contentPadding}>
             {showHero&&hero&&(
               <View style={[styles.hero,{height:Math.max(480,height*.76)}]}>
-                <Image source={art} resizeMode="cover" blurRadius={24} style={styles.heroAmbient} onError={()=>setLargeFailed(heroKey)}/>
-                <Image source={art} resizeMode="contain" style={styles.heroPoster} onError={()=>setLargeFailed(heroKey)}/>
-                <LinearGradient pointerEvents="none" colors={["#101014","rgba(16,16,20,.88)","rgba(16,16,20,.12)","rgba(16,16,20,0)"]} locations={[0,.37,.72,1]} start={{x:0,y:0}} end={{x:1,y:0}} style={StyleSheet.absoluteFillObject}/>
-                <LinearGradient pointerEvents="none" colors={["rgba(16,16,20,0)","rgba(16,16,20,0)","#101014"]} locations={[0,.68,1]} style={StyleSheet.absoluteFillObject}/>
+                <TVCinematicBackground backdrop={artwork?.backdrop} poster={art} onPosterError={()=>setLargeFailed(heroKey)}/>
                 <TVFocusRow style={styles.heroTop}>
                   <TVFocusCell row="hero-top" index={0}><StyledButton {...heroFocus} text={(category?.title||"热门电影")+" ▾"} onPress={cycleCategory}/></TVFocusCell>
                   <TVFocusCell row="hero-top" index={1}><StyledButton {...heroFocus} text="换一批" onPress={()=>{if(category){if((heroBatch+1)*10<pool.length){setHeroBatch(b=>b+1);setHeroIndex(0);if(rows[category.key]?.more)more(category);}else if(rows[category.key]?.more){more(category);}else{setHeroBatch(0);setHeroIndex(0);refreshShelf(category);}}}}/></TVFocusCell>
                 </TVFocusRow>
                 <View style={styles.heroText}>
                   <Text style={styles.kicker}>豆瓣 · {category?.title||"精选推荐"}</Text>
-                  <Text numberOfLines={2} style={styles.heroTitle}>{detail?.title||hero.title}</Text>
+                  {logo?<Image source={{uri:logo}} resizeMode="contain" style={{width:"95%",height:108,marginBottom:16}} onError={()=>setFailedLogo(logo)}/>:<Text numberOfLines={2} style={styles.heroTitle}>{detail?.title||hero.title}</Text>}
                   <Text numberOfLines={2} style={styles.heroMeta}>{[detail?.rating||hero.rate?"豆瓣 "+(detail?.rating||hero.rate)+" / 10":null,detail?.year||hero.year,
                     ...(detail?.genres||[]).slice(0,3),detail?.ratingCount?detail.ratingCount.toLocaleString()+" 人评价":null].filter(Boolean).join("  ·  ")||"热门推荐"}</Text>
                   {!!(detail?.directors?.length||detail?.actors?.length)&&<Text numberOfLines={2} style={styles.people}>{[
                     detail?.directors?.length?"导演："+detail.directors.slice(0,2).join(" / "):null,
                     detail?.actors?.length?"主演："+detail.actors.slice(0,5).join(" / "):null].filter(Boolean).join("   ")}</Text>}
-                  <Text numberOfLines={4} style={styles.description}>{detail?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.key===heroKey&&meta.error?"豆瓣详情暂不可用，可直接搜索播放":"正在读取剧情简介…")}</Text>
+                  <Text numberOfLines={4} style={styles.description}>{detail?.synopsis||artwork?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.key===heroKey&&meta.error?"豆瓣详情暂不可用，可直接搜索播放":"正在读取剧情简介…")}</Text>
                   <TVFocusRow style={styles.heroChoices}>
                     <TVFocusCell row="hero-actions" index={0}><StyledButton {...heroFocus} text="▶ 搜索并播放" onPress={()=>open(hero)} textStyle={styles.navText}/></TVFocusCell>
                     <TVFocusCell row="hero-actions" index={1}><StyledButton {...heroFocus} text="查看详情" onPress={()=>setMetadataOpen(true)} textStyle={styles.navText}/></TVFocusCell>
