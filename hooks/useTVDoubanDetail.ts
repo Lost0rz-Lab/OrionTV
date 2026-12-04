@@ -1,4 +1,5 @@
 import {useCallback} from "react";
+import {normalizedMediaYear} from "@/utils/tvMediaIdentity";
 import {api,DoubanDetail} from "@/services/api";
 import {storageConfig} from "@/services/storageConfig";
 import {useSettingsStore} from "@/stores/settingsStore";
@@ -13,7 +14,7 @@ export function useTVDoubanDetail(id:string|undefined,type:"movie"|"tv",title:st
  const load=useCallback(async(signal:AbortSignal)=>{
    if(!id)return undefined;
    const data=await api.getDoubanDetail(id,type,"auto",signal);
-   if(data.title!==title||(year&&data.year&&data.year!==year))throw Error("DOUBAN_IDENTITY_MISMATCH");
+   if(data.title!==title||(normalizedMediaYear(year)&&normalizedMediaYear(data.year)&&normalizedMediaYear(data.year)!==normalizedMediaYear(year)))throw Error("DOUBAN_IDENTITY_MISMATCH");
    return data;
  },[id,type,title,year]);
  return useTVTransientMetadata<DoubanDetail>(scope,key,enabled&&signedIn&&active,load);

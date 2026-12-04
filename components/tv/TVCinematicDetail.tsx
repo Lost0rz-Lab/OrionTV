@@ -20,10 +20,10 @@ import {useTVBackdrop} from "@/hooks/useTVBackdrop";
 import {heroMinHeight} from "@/utils/tvPresentationPolicy";
 import TVCinematicButton from "./TVCinematicButton";
 
-type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogPoster?:string;initialSourcePinned?:boolean;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void};
+type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogPoster?:string;initialSourcePinned?:boolean;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void;onSearch?:()=>void};
 const chunk=<T,>(items:T[],n:number)=>Array.from({length:Math.ceil(items.length/n)},(_,i)=>items.slice(i*n,(i+1)*n));
 const idOf=(x:SearchResultWithResolution)=>x.source+":"+x.id;
-export default function TVCinematicDetail({detail,results,identity,catalogPoster,initialSourcePinned,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack}:Props){
+export default function TVCinematicDetail({detail,results,identity,catalogPoster,initialSourcePinned,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack,onSearch}:Props){
  const {width,height}=useWindowDimensions(),focused=useIsFocused();
  const base=useSettingsStore(s=>s.apiBaseUrl),scope=storageConfig.scope;
  const valid=identity&&(!detail||matchesCatalogIdentity(detail,identity))?identity:undefined;
@@ -80,7 +80,8 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const actions:{label:string;fn:()=>void;primary?:boolean}[]=[{label:"‹ 返回",fn:onBack},
    ...(playable?[{label:resume?(series?"▶ 继续第"+(resume.index+1)+"集":"▶ 继续观看"):(series?"▶ 播放第1集":"▶ 播放"),fn:()=>start(defaultIndex,resume?.position),primary:true}]:[]),
    ...(detail?[{label:favorite?"♥ 已收藏":"♡ 收藏",fn:onFavorite}]:[]),
-   ...(!loadingMore&&(partial||discoveryError)?[{label:"重新搜索片源",fn:onRetry}]:[])];
+   ...(!loadingMore&&(partial||discoveryError)?[{label:"重新搜索片源",fn:onRetry}]:[]),
+   ...(!loadingMore&&!playable&&onSearch?[{label:"搜索并选择影片",fn:onSearch}]:[])];
  const rows=[{key:"actions",count:actions.length},{key:"source-controls",count:results.length?(expanded&&api.isLibreTV?2:1):0},...(expanded?sources.map((r,i)=>({key:"source"+i,count:r.length})):[]),...(series?episodes.map((r,i)=>({key:"episode"+i,count:r.length})):[])];
  const sample=(item:SearchResultWithResolution)=>!api.isLibreTV?"":!directEpisode(item,probeIndex)?"无 HTTPS 直连":!directBenchmarkAvailable()?"本机测速不可用":sampleLabel(samples[sourceSampleKey(item,probeIndex)]);
  const [failedPoster,setFailedPoster]=useState("");

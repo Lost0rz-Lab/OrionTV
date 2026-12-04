@@ -1,7 +1,14 @@
 export type CatalogIdentity={title:string;type:"movie"|"tv";year:string;doubanId?:string};
+// Catalog providers may return a year or a truncated ISO release date.
+export function normalizedMediaYear(value:unknown):string|undefined{
+  if(typeof value!=="string"&&typeof value!=="number")return;
+  const match=String(value).trim().match(/^(\d{4})(?:$|[-/.]\d{1,2}(?:[-/.]\d{0,2})?$)/);
+  return match&&match[1]!=="0000"?match[1]:undefined;
+}
 export function validCatalogIdentity(title:unknown,type:unknown,year:unknown,id:unknown):CatalogIdentity|undefined{
-  if(typeof title!=="string"||!title.trim()||(type!=="movie"&&type!=="tv")||typeof year!=="string"||!/^\d{4}$/.test(year))return;
-  return {title,type,year,doubanId:typeof id==="string"&&/^\d{4,15}$/.test(id)?id:undefined};
+  const normalized=normalizedMediaYear(year);
+  if(typeof title!=="string"||!title.trim()||(type!=="movie"&&type!=="tv")||!normalized)return;
+  return {title,type,year:normalized,doubanId:typeof id==="string"&&/^\d{4,15}$/.test(id)?id:undefined};
 }
 // Only explicit category evidence is accepted. Do not infer movie vs series from one episode.
 export function explicitMediaType(category?:string):"movie"|"tv"|undefined{
@@ -11,7 +18,7 @@ export function explicitMediaType(category?:string):"movie"|"tv"|undefined{
 }
 export function matchesCatalogIdentity(item:{title:string;year?:string;type_name?:string},identity:CatalogIdentity){
   const type=explicitMediaType(item.type_name);
-  return item.title===identity.title&&item.year===identity.year&&type===identity.type;
+  return item.title===identity.title&&normalizedMediaYear(item.year)===identity.year&&type===identity.type;
 }
 
 // A missing year/type never becomes a wildcard. Keep such records separate.
@@ -21,4 +28,10 @@ export function sourceWorkIdentity(item:{title:string;year?:string;type_name?:st
 export function sameSourceWork(a:{title:string;year?:string;type_name?:string},b:{title:string;year?:string;type_name?:string}){
   const identity=sourceWorkIdentity(b);
   return !!identity&&matchesCatalogIdentity(a,identity);
+}
+
+// Only the same provider subject and exact title may supply a missing release year.
+export function recoverCatalogIdentity(title:unknown,type:unknown,id:unknown,detail:{id?:unknown;title?:unknown;year?:unknown}|undefined){
+  if(typeof id!=="string"||!/^\d{4,15}$/.test(id)||!detail||detail.id!==id||detail.title!==title)return;
+  return validCatalogIdentity(title,type,detail.year,id);
 }

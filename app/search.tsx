@@ -11,7 +11,7 @@ import { StyledButton } from "@/components/StyledButton";
 import { useRemoteControlStore } from "@/stores/remoteControlStore";
 import { RemoteControlModal } from "@/components/RemoteControlModal";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { useRouter } from "expo-router";
+import { useRouter,useLocalSearchParams } from "expo-router";
 import { Colors } from "@/constants/Colors";
 import CustomScrollView from "@/components/CustomScrollView";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
@@ -25,6 +25,7 @@ import Logger from '@/utils/Logger';
 const logger = Logger.withTag('SearchScreen');
 
 export default function SearchScreen() {
+  const {initialQuery}=useLocalSearchParams<{initialQuery?:string}>();
   const [keyword, setKeyword] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [submittedQuery,setSubmittedQuery]=useState("");
@@ -96,6 +97,7 @@ export default function SearchScreen() {
     }
   };
 
+  useEffect(()=>{if(typeof initialQuery==="string"&&initialQuery.trim()){setKeyword(initialQuery);void handleSearch(initialQuery);}},[initialQuery]);
   const onSearchPress = () => handleSearch();
 
   const handleQrPress = () => {
