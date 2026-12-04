@@ -529,7 +529,7 @@ export class API {
     signal?:AbortSignal,
     paging?:{provider?:"mobile"|"legacy"}
   ): Promise<DoubanResponse> {
-    const stable=this.isLibreTV&&paging?"&pagination=2"+(paging.provider?"&provider="+paging.provider:""):"";
+    const stable=this.isLibreTV&&paging&&(pageStart===0||paging.provider)?"&pagination=2"+(paging.provider?"&provider="+paging.provider:""):"";
     const url = `/api/douban?type=${type}&tag=${encodeURIComponent(tag)}&pageSize=${pageSize}&pageStart=${pageStart}`+stable;
     const response = await this._fetch(url,{signal});
     return response.json();

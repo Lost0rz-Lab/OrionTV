@@ -4,15 +4,22 @@ export type CatalogItem={id?:string;title:string;year?:string};
 export type Page<T>={list:T[];nextStart?:number;hasMore?:boolean;pagination?:number;provider?:CatalogProvider;endReason?:"empty"|"limit"};
 export type CatalogProgress<T>={items:T[];next:number;more:boolean;provider?:CatalogProvider;endReason?:CatalogEnd;noGrowth:number};
 export const CATALOG_INITIAL=48;
+export const CATALOG_INITIAL_REQUEST_LIMIT=12;
+export function catalogAutoFill(count:number,noGrowth:number,requests:number){return noGrowth===1||(count<CATALOG_INITIAL&&requests<CATALOG_INITIAL_REQUEST_LIMIT); }
 export function nearCatalogEnd(row:number,totalRows:number){return totalRows>0&&row>=Math.max(0,totalRows-2);}
 export function appendCatalogPage<T extends CatalogItem>(previous:CatalogProgress<T>,start:number,page:Page<T>,libreTV:boolean,pageSize=24):CatalogProgress<T>{
  if(!Array.isArray(page.list)||!page.list.every(x=>x&&typeof x.title==="string"&&x.title.trim()))throw Error("INVALID_CATALOG");
  if(page.pagination===2){
   if(!["mobile","legacy"].includes(page.provider||"")||(previous.provider&&page.provider!==previous.provider))throw Error("CATALOG_PROVIDER_CHANGED");
+  if(start>0&&!previous.provider)throw Error("CATALOG_CONTRACT_CHANGED");
  }else if(previous.provider)throw Error("CATALOG_CONTRACT_CHANGED");
  const provider=page.pagination===2?page.provider:undefined;
  const next=page.nextStart??start+page.list.length;
- if(!Number.isSafeInteger(next)||next<start||(page.list.length>0&&next===start))throw Error("INVALID_CATALOG_CURSOR");
+ if(!Number.isSafeInteger(next)||next<start||(page.list.length>0&&next===start)||
+    (page.pagination===2&&(next-start>pageSize||next-start<page.list.length)))throw Error("INVALID_CATALOG_CURSOR");
+ if(page.pagination===2&&(typeof page.hasMore!=="boolean"||
+    (page.list.length===0&&(page.hasMore||page.endReason!=="empty"||next!==start))||
+    (page.list.length>0&&(page.endReason==="empty"||(page.endReason==="limit")!==(next>480)||page.hasMore!==(next<=480)))))throw Error("INVALID_CATALOG_END");
  const old=start===0?[]:previous.items;
  const items=Array.from(new Map([...old,...page.list].map(item=>[item.id||JSON.stringify([item.title,item.year]),item])).values());
  const noGrowth=items.length===old.length&&page.list.length>0?previous.noGrowth+1:0;

@@ -111,7 +111,7 @@ test("portrait-only hero is smaller than a loaded landscape hero",()=>{
  expect(heroMinHeight(1080,false,true)).toBeLessThan(heroMinHeight(1080,true,true));
 });
 
-import {appendCatalogPage,nearCatalogEnd,CatalogProgress} from "../tvCatalogPaging";
+import {appendCatalogPage,nearCatalogEnd,CatalogProgress,catalogAutoFill} from "../tvCatalogPaging";
 test("catalog continues short legacy pages and stops on explicit empty page",()=>{
  const blank:CatalogProgress<{id:string;title:string}>={items:[],next:0,more:true,noGrowth:0};
  const page=appendCatalogPage(blank,0,{list:[{id:"1",title:"one"}],nextStart:1,hasMore:false},true);
@@ -122,7 +122,7 @@ test("catalog pins provider, rejects stalled cursors, bounds duplicate pages",()
  const blank:CatalogProgress<{id:string;title:string}>={items:[],next:0,more:true,noGrowth:0};
  const item={id:"1",title:"one"};
  const a=appendCatalogPage(blank,0,{list:[item],nextStart:1,pagination:2,provider:"mobile",hasMore:true},true);
- expect(()=>appendCatalogPage(a,1,{list:[item],nextStart:2,pagination:2,provider:"legacy"},true)).toThrow("CATALOG_PROVIDER_CHANGED");
+ expect(()=>appendCatalogPage(a,1,{list:[item],nextStart:2,pagination:2,provider:"legacy",hasMore:true},true)).toThrow("CATALOG_PROVIDER_CHANGED");
  expect(()=>appendCatalogPage(a,1,{list:[item],nextStart:1,pagination:2,provider:"mobile"},true)).toThrow("INVALID_CATALOG_CURSOR");
  const b=appendCatalogPage(a,1,{list:[item],nextStart:2,pagination:2,provider:"mobile",hasMore:true},true);
  const c=appendCatalogPage(b,2,{list:[item],nextStart:3,pagination:2,provider:"mobile",hasMore:true},true);
@@ -132,4 +132,19 @@ test("catalog pins provider, rejects stalled cursors, bounds duplicate pages",()
 test("prefetch begins in the final two rows",()=>{
  expect(nearCatalogEnd(2,5)).toBe(false);expect(nearCatalogEnd(3,5)).toBe(true);
  expect(nearCatalogEnd(0,0)).toBe(false);
+});
+
+test("catalog limits unattended initial requests and continues one duplicate page",()=>{
+ expect(catalogAutoFill(24,0,1)).toBe(true);
+ expect(catalogAutoFill(24,0,12)).toBe(false);
+ expect(catalogAutoFill(72,1,4)).toBe(true);
+ expect(catalogAutoFill(72,0,4)).toBe(false);
+});
+test("stable paging rejects contradictory terminal metadata and version changes",()=>{
+ const blank:CatalogProgress<{id:string;title:string}>={items:[],next:0,more:true,noGrowth:0};
+ expect(()=>appendCatalogPage(blank,0,{list:[],nextStart:0,pagination:2,provider:"mobile",hasMore:true},true)).toThrow("INVALID_CATALOG_END");
+ const item={id:"1",title:"one"};
+ expect(()=>appendCatalogPage(blank,0,{list:[item],nextStart:25,pagination:2,provider:"mobile",hasMore:true},true)).toThrow("INVALID_CATALOG_CURSOR");
+ const old=appendCatalogPage(blank,0,{list:[item],nextStart:1,hasMore:false},true);
+ expect(()=>appendCatalogPage(old,1,{list:[item],nextStart:2,pagination:2,provider:"mobile",hasMore:true},true)).toThrow("CATALOG_CONTRACT_CHANGED");
 });

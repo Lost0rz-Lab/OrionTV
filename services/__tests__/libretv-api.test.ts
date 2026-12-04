@@ -322,3 +322,16 @@ test("poster and HLS request headers are limited to the exact configured origin 
   expect(api.getPlaybackHeaders("https://elsewhere.example.org/media-proxy?ticket=test")).toBeUndefined();
   expect(api.getPlaybackHeaders("https://tv.example.org/unrelated")).toBeUndefined();
 });
+
+test("catalog negotiates stable paging only at start or with a pinned provider",async()=>{
+ const client=new API("https://tv.example.org/orion");
+ const urls:URL[]=[];
+ global.fetch=jest.fn(async(input:RequestInfo|URL)=>{urls.push(new URL(String(input)));return response({list:[],hasMore:false});}) as typeof fetch;
+ await client.getDoubanData("tv","纪录片",24,0,undefined,{});
+ await client.getDoubanData("tv","纪录片",24,8,undefined,{});
+ await client.getDoubanData("tv","纪录片",24,8,undefined,{provider:"legacy"});
+ expect(urls[0].searchParams.get("pagination")).toBe("2");
+ expect(urls[1].searchParams.has("pagination")).toBe(false);
+ expect(urls[2].searchParams.get("provider")).toBe("legacy");
+ expect(urls[2].searchParams.get("pagination")).toBe("2");
+});

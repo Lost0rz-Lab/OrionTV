@@ -70,3 +70,6 @@ LibreTV Orion server-config at a5883b3 advertises StorageType=localstorage and h
 
 ## V2.2 R5 catalog pagination
 Client fills a target of 48 items using sequential 24-item pages, prefetches on focus in final two rows as well as scroll, dedupes IDs, preserves current results on errors, and reports loaded count and end reason. Uses optional stable pagination=2 provider contract in LibreTV #75, tolerates old server short pages until empty or bounded limit, stops after two no-growth pages, rejects inconsistent provider/cursor. Home shelf limit unchanged. No production deployment. Full local tests and 100-item real per-channel verification pending.
+
+## Pagination audit R6
+Negotiate stable mode only at first page or with a pinned provider; a v1 list stays v1 even if server upgrades mid-scroll. Validate stable page metadata (including bounds and terminal reason), continue one no-growth page without requiring a second focus event, cap unattended initial fill to 12 successful requests. Maintain focusable footer during loading; remount list on channel key change; 15-second deadline with abort and retryable error. No data fabrication. Full Jest and native focus regression remain pending.
