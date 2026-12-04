@@ -20,6 +20,7 @@ import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 
 import TVCinematicDetail from "@/components/tv/TVCinematicDetail";
+import TVCatalogRecovery from "@/components/tv/TVCatalogRecovery";
 import { validCatalogIdentity,recoverCatalogIdentity } from "@/utils/tvMediaIdentity";
 import type {SearchResultWithResolution} from "@/stores/detailStore";
 
@@ -102,13 +103,9 @@ export default function DetailScreen() {
     router.push({pathname:"/play",params:{title:target.title,source:target.source,id:String(target.id),
       episodeIndex:String(episodeIndex),...(position!==undefined?{position:String(position)}:{}),...(playbackToken?{playbackToken}:{})}});
   };
-  if(invalidCatalog)return <ThemedView style={[commonStyles.safeContainer,commonStyles.center]}>
-    <ThemedText type="subtitle">{q}</ThemedText>
-    {recovering&&<ActivityIndicator size="large"/>}
-    <ThemedText>{recovering?"正在补齐推荐影片年份…":"推荐影片年份暂不可确认，请选择实际影片"}</ThemedText>
-    <StyledButton text="搜索并选择影片" onPress={searchCandidates} hasTVPreferredFocus />
-    <StyledButton text="返回" onPress={()=>router.back()} />
-  </ThemedView>;
+  if(invalidCatalog)return <TVCatalogRecovery title={typeof q==="string"?q:"推荐影片"} mediaType={mediaType}
+    poster={typeof catalogPoster==="string"?catalogPoster:undefined} recovering={recovering}
+    onSearch={searchCandidates} onBack={()=>router.back()}/>;
   if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
     identity={identity} catalogRoute={catalogRoute} initialSourcePinned={!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
     discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
