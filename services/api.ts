@@ -15,12 +15,17 @@ export interface DoubanDetail {
   id:string; title:string; year?:string; rating?:string; ratingCount?:number;
   synopsis?:string; directors?:string[]; actors?:string[]; genres?:string[];
 }
+import {decodeMediaArtwork, type MediaArtwork} from "@/utils/tvArtworkContract";
+export type {MediaArtwork,MediaCast} from "@/utils/tvArtworkContract";
 export interface DoubanResponse {
   code: number;
   message: string;
   list: DoubanItem[];
   hasMore?: boolean;
   nextStart?: number;
+  pagination?: number;
+  provider?: "mobile"|"legacy";
+  endReason?: "empty"|"limit";
 }
 
 export interface VideoDetail {
@@ -88,7 +93,7 @@ export interface ServerConfig {
   AuthMode?: "password";
   ApiVersion?: string;
   Categories?: { movie: string[]; tv: string[] };
-  Capabilities?: {doubanDetail?:boolean;directEpisodes?:boolean};
+  Capabilities?: {doubanDetail?:boolean;directEpisodes?:boolean;mediaArtwork?:boolean};
 }
 
 export class API {
@@ -502,22 +507,31 @@ export class API {
     return `${this.baseURL}/api/image-proxy?url=${encodeURIComponent(imageUrl)}`;
   }
 
-  async getDoubanDetail(id:string,type:"movie"|"tv",mode:"quick"|"full"|"auto"="auto"):Promise<DoubanDetail> {
+  async getDoubanDetail(id:string,type:"movie"|"tv",mode:"quick"|"full"|"auto"="auto",signal?:AbortSignal):Promise<DoubanDetail> {
     if(!/^\d{4,15}$/.test(id))throw new Error("INVALID_DOUBAN_ID");
-    const response=await this._fetch("/api/douban-detail?id="+encodeURIComponent(id)+"&type="+type+"&mode="+mode);
+    const response=await this._fetch("/api/douban-detail?id="+encodeURIComponent(id)+"&type="+type+"&mode="+mode,{signal});
     const data=await response.json();
     if(data?.id!==id)throw new Error("INVALID_DOUBAN_DETAIL");
     return data;
+  }
+
+  async getMediaArtwork(type:"movie"|"tv",title:string,year:string,signal?:AbortSignal):Promise<MediaArtwork> {
+    const p=new URLSearchParams({type,title,year});
+    const response=await this._fetch("/api/media-artwork?"+p.toString(),{signal});
+    return decodeMediaArtwork(await response.json(),type,title,year);
   }
 
   async getDoubanData(
     type: "movie" | "tv",
     tag: string,
     pageSize: number = 16,
-    pageStart: number = 0
+    pageStart: number = 0,
+    signal?:AbortSignal,
+    paging?:{provider?:"mobile"|"legacy"}
   ): Promise<DoubanResponse> {
-    const url = `/api/douban?type=${type}&tag=${encodeURIComponent(tag)}&pageSize=${pageSize}&pageStart=${pageStart}`;
-    const response = await this._fetch(url);
+    const stable=this.isLibreTV&&paging&&(pageStart===0||paging.provider)?"&pagination=2"+(paging.provider?"&provider="+paging.provider:""):"";
+    const url = `/api/douban?type=${type}&tag=${encodeURIComponent(tag)}&pageSize=${pageSize}&pageStart=${pageStart}`+stable;
+    const response = await this._fetch(url,{signal});
     return response.json();
   }
 

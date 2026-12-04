@@ -1,6 +1,7 @@
-import React, { useEffect } from "react";
-import { View, Text, StyleSheet, Image, ScrollView, ActivityIndicator, Platform, useWindowDimensions } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet, Image, ScrollView, ActivityIndicator, Platform } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import {useIsFocused} from "@react-navigation/native";
 import { ThemedView } from "@/components/ThemedView";
 import { ThemedText } from "@/components/ThemedText";
 import { StyledButton } from "@/components/StyledButton";
@@ -13,15 +14,14 @@ import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
 import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 
-import { TVFocusScope, TVFocusRow, TVFocusCell } from "@/components/tv/TVFocusScope";
-import type { SearchResultWithResolution } from "@/stores/detailStore";
-import {useDirectSamples,rankDirect} from "@/hooks/useDirectSamples";
-import {sampleLabel,sourceSampleKey,directEpisode,directBenchmarkAvailable} from "@/services/directBenchmark";
-import {useIsFocused} from "@react-navigation/native";
+import TVCinematicDetail from "@/components/tv/TVCinematicDetail";
+import { validCatalogIdentity } from "@/utils/tvMediaIdentity";
+import type {SearchResultWithResolution} from "@/stores/detailStore";
 
 export default function DetailScreen() {
-  const { q, source, id } = useLocalSearchParams<{ q: string; source?: string; id?: string }>();
-  const router = useRouter();
+  const { q, source, id, doubanId, mediaType, year, catalogPoster } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string }>();
+  const router = useRouter(),focused=useIsFocused();
+  const identity = Platform.isTV && source==="douban" ? validCatalogIdentity(q,mediaType,year,doubanId) : undefined;
 
   // 响应式布局配置
   const responsiveConfig = useResponsiveLayout();
@@ -29,7 +29,8 @@ export default function DetailScreen() {
   const { deviceType, spacing } = responsiveConfig;
 
   const {
-    detail,
+    detail: storedDetail,
+    controller,
     searchResults,
     loading,
     error,
@@ -41,26 +42,37 @@ export default function DetailScreen() {
     toggleFavorite,
   } = useDetailStore();
 
-  useEffect(() => {
-    if (!q) return;
-    void init(q, source, id);
-    const owned = useDetailStore.getState().controller;
-    return () => { owned?.abort(); };
-  }, [init, q, source, id]);
-
-  const handlePlay = (episodeIndex: number) => {
-    if (!detail) return;
-    router.push({
-      pathname: "/play",
-      params: {
-        // Pass necessary identifiers, the rest will be in the store
-        title: detail.title,
-        source: detail.source,
-        id: detail.id.toString(),
-        episodeIndex: episodeIndex.toString(),
-      },
-    });
+  const routeKey=JSON.stringify([q,source,id,mediaType,year,doubanId]);
+  const owned=useRef<AbortController|null>(null);
+  const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
+  const startDiscovery=()=>{
+    if(!q)return;
+    void init(q,source,id,identity);
+    const current=useDetailStore.getState().controller;
+    owned.current=current;
+    setRequest({key:routeKey,controller:current});
   };
+  useEffect(()=>{
+    startDiscovery();
+    return ()=>{owned.current?.abort();owned.current=null;};
+  },[init,routeKey]);
+  // A nested detail may replace the shared store while this screen stays mounted.
+  useEffect(()=>{if(Platform.isTV&&focused&&q&&owned.current!==useDetailStore.getState().controller)startDiscovery();},[focused,routeKey]);
+  // Do not render or play another route's stale detail from the shared store.
+  const ready=request?.key===routeKey&&request.controller===controller;
+  const detail=Platform.isTV&&!ready?null:storedDetail;
+  const handlePlay=(episodeIndex:number,position?:number,chosen?:SearchResultWithResolution)=>{
+    const target=chosen||detail;
+    if(!target||episodeIndex<0||episodeIndex>=target.episodes.length)return;
+    if(chosen&&detail&&(chosen.source!==detail.source||String(chosen.id)!==String(detail.id)))void setDetail(chosen).catch(()=>{});
+    router.push({pathname:"/play",params:{title:target.title,source:target.source,id:String(target.id),
+      episodeIndex:String(episodeIndex),...(position!==undefined?{position:String(position)}:{})}});
+  };
+  if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
+    identity={identity} initialSourcePinned={!!source&&source!=="douban"&&!!id} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
+    discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
+    partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
+    onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={startDiscovery}/>;
 
   if (loading && !detail) {
     return <VideoLoadingAnimation showProgressBar={false} />;
@@ -72,7 +84,7 @@ export default function DetailScreen() {
         <ThemedText type="subtitle" style={commonStyles.textMedium}>
           {error}
         </ThemedText>
-        <StyledButton text="重试" onPress={() => { if (q) void init(q, source, id); }} hasTVPreferredFocus />
+        <StyledButton text="重试" onPress={() => { startDiscovery(); }} hasTVPreferredFocus />
       </ThemedView>
     );
 
@@ -106,11 +118,6 @@ export default function DetailScreen() {
       </ResponsiveNavigation>
     );
   }
-
-  if (Platform.isTV) return <TVDetailContent detail={detail} results={searchResults}
-    loadingMore={!allSourcesLoaded} partial={sourceSearchPartial} favorite={isFavorited}
-    onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite}
-    onRetry={()=>{if(q)void init(q,source,id);}} />;
 
   // 动态样式
   const dynamicStyles = createResponsiveStyles(deviceType, spacing);
@@ -153,7 +160,7 @@ export default function DetailScreen() {
             <View style={dynamicStyles.sourcesTitleContainer}>
               <ThemedText style={dynamicStyles.sourcesTitle}>播放源 ({searchResults.length})</ThemedText>
               {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
-                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { if (q) void init(q, source, id); }} />}
+                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { startDiscovery(); }} />}
             </View>
             <View style={dynamicStyles.sourceList}>
               {searchResults.map((item, index) => {
@@ -236,7 +243,7 @@ export default function DetailScreen() {
               <View style={dynamicStyles.sourcesTitleContainer}>
                 <ThemedText style={dynamicStyles.sourcesTitle}>选择播放源 共 {searchResults.length} 个</ThemedText>
                 {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
-                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { if (q) void init(q, source, id); }} />}
+                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { startDiscovery(); }} />}
               </View>
               <View style={dynamicStyles.sourceList}>
                 {searchResults.map((item, index) => {
@@ -307,69 +314,6 @@ export default function DetailScreen() {
 }
 
 // Explicit rows for TV: no flex-wrap geometry dependency, including partial last rows.
-function TVDetailContent({detail,results,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry}:{
-  detail:SearchResultWithResolution;results:SearchResultWithResolution[];loadingMore:boolean;partial:boolean;favorite:boolean;
-  onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number)=>void;onFavorite:()=>void;onRetry:()=>void;
-}){
-  const {width}=useWindowDimensions();
-  const focused=useIsFocused();
-  const samples=useDirectSamples(results,0,focused&&api.isLibreTV);
-  const [order,setOrder]=React.useState<string[]>([]);
-  const ordered=[...results].sort((a,b)=>{
-    const x=order.indexOf(a.source+":"+a.id),y=order.indexOf(b.source+":"+b.id);
-    return (x<0?Number.MAX_SAFE_INTEGER:x)-(y<0?Number.MAX_SAFE_INTEGER:y);
-  });
-  const sourceColumns=Math.max(2,Math.floor((width-96)/292));
-  const episodeColumns=Math.max(3,Math.floor((width-96)/128));
-  const chunk=<T,>(items:T[],size:number)=>Array.from({length:Math.ceil(items.length/size)},(_,i)=>items.slice(i*size,(i+1)*size));
-  const sourceRows=chunk(ordered,sourceColumns);
-  const episodeRows=chunk(detail.episodes,episodeColumns);
-  const focusRows=[{key:"actions",count:partial&&!loadingMore?3:2},
-    ...sourceRows.map((r,i)=>({key:"source"+i,count:r.length})),
-    ...episodeRows.map((r,i)=>({key:"episode"+i,count:r.length}))];
-  return <ThemedView style={{flex:1,paddingTop:36}}>
-    <TVFocusScope rows={focusRows}>
-      <ScrollView removeClippedSubviews={false} contentContainerStyle={{paddingHorizontal:48,paddingBottom:64}}>
-        <View style={{flexDirection:"row",gap:28,marginBottom:24}}>
-          <Image source={api.getImageSource(detail.poster)} style={{width:192,height:288,borderRadius:12,backgroundColor:"#24242a"}}/>
-          <View style={{flex:1}}>
-            <ThemedText style={{fontSize:40,fontWeight:"700"}} numberOfLines={2}>{detail.title}</ThemedText>
-            <ThemedText style={{fontSize:20,color:"#aaa",marginVertical:12}}>{[detail.year,detail.type_name].filter(Boolean).join(" · ")}</ThemedText>
-            <ThemedText numberOfLines={5} style={{fontSize:18,lineHeight:28,color:"#ccc"}}>{detail.desc}</ThemedText>
-            <TVFocusRow style={{flexDirection:"row",gap:12,marginTop:14}}>
-              <TVFocusCell row="actions" index={0}><StyledButton text={favorite?"已收藏":"收藏"} onPress={onFavorite}/></TVFocusCell>
-              <TVFocusCell row="actions" index={1}><StyledButton text="按直连速度排序" onPress={()=>setOrder(rankDirect(results,samples,0).map(x=>x.source+":"+x.id))}/></TVFocusCell>
-              {partial&&!loadingMore&&<TVFocusCell row="actions" index={2}><StyledButton text="补充片源 · 重试" onPress={onRetry}/></TVFocusCell>}
-            </TVFocusRow>
-          </View>
-        </View>
-        <View style={{flexDirection:"row",alignItems:"center",gap:12,marginBottom:12}}>
-          <ThemedText style={{fontSize:26,fontWeight:"700"}}>播放来源 · {results.length}</ThemedText>
-          {api.isLibreTV&&<ThemedText style={{fontSize:16,color:"#aaa"}}>Apple TV 本机 · 首集直连测速</ThemedText>}
-          {loadingMore&&<ActivityIndicator/>}
-        </View>
-        {sourceRows.map((row,r)=><TVFocusRow key={"source"+r} style={{flexDirection:"row",gap:12,marginBottom:10,width:"100%"}}>
-          {row.map((item,i)=><TVFocusCell key={item.source+":"+item.id} row={"source"+r} index={i}>
-            <StyledButton style={{width:280}} onPress={()=>onSelect(item)} isSelected={detail.source===item.source}>
-              <View style={{flex:1}}><ThemedText numberOfLines={1} style={{fontSize:18}}>{item.source_name}</ThemedText>
-              <ThemedText style={{fontSize:15,color:"#ccc"}}>{item.episodes.length} 集</ThemedText>
-              {api.isLibreTV&&<ThemedText numberOfLines={2} style={{fontSize:15,color:"#a7d9c5"}}>{!directEpisode(item,0)?"无 HTTPS 直连":!directBenchmarkAvailable()?"本机测速不可用":sampleLabel(samples[sourceSampleKey(item,0)])}</ThemedText>}</View>
-            </StyledButton>
-          </TVFocusCell>)}
-        </TVFocusRow>)}
-        <ThemedText style={{fontSize:26,fontWeight:"700",marginTop:24,marginBottom:12}}>选集 · {detail.episodes.length}</ThemedText>
-        {episodeRows.map((row,r)=><TVFocusRow key={"episode"+r} style={{flexDirection:"row",gap:10,marginBottom:10,width:"100%"}}>
-          {row.map((_url,i)=><TVFocusCell key={i} row={"episode"+r} index={i}>
-            <StyledButton style={{width:118}} text={detail.episodes.length===1?"播放":String(r*episodeColumns+i+1)}
-              onPress={()=>onPlay(r*episodeColumns+i)}/>
-          </TVFocusCell>)}
-        </TVFocusRow>)}
-        {!detail.episodes.length&&<ThemedText>当前来源暂无可播放剧集，请切换来源。</ThemedText>}
-      </ScrollView>
-    </TVFocusScope>
-  </ThemedView>;
-}
-
 const createResponsiveStyles = (deviceType: string, spacing: number) => {
   const isTV = deviceType === 'tv';
   const isTablet = deviceType === 'tablet';

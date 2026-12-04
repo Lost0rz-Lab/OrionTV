@@ -1,8 +1,15 @@
 import React,{useEffect,useRef,useState} from "react";
-import {ActivityIndicator,Image,Modal,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
+import {ActivityIndicator,Image,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useRouter} from "expo-router";
+import {useTVDoubanDetail} from "@/hooks/useTVDoubanDetail";
 
-import {api,DoubanDetail} from "@/services/api";
+import {api} from "@/services/api";
+import {useTVArtwork} from "@/hooks/useTVArtwork";
+import TVCinematicBackground,{TVPageAmbient} from "./TVCinematicBackground";
+import {useTVPalette} from "@/hooks/useTVPalette";
+import {posterChoice,heroMinHeight} from "@/utils/tvPresentationPolicy";
+import {useTVBackdrop} from "@/hooks/useTVBackdrop";
+import {channelForFeed,channelFeed} from "@/utils/tvChannels";
 import {FavoriteManager} from "@/services/storage";
 import {storageConfig} from "@/services/storageConfig";
 import {useIsFocused} from "@react-navigation/native";
@@ -14,19 +21,23 @@ import {useTVHomeCatalog} from "@/hooks/useTVHomeCatalog";
 
 import type {RowItem} from "@/stores/homeStore";
 import {useApiConfig,getApiConfigErrorMessage} from "@/hooks/useApiConfig";
-import useAuthStore from "@/stores/authStore";
+import TVTopNav,{useTVNav} from "./TVTopNav";
+import TVHistoryManager from "./TVHistoryManager";
 
 export default function TVHomeScreen(){
   const router=useRouter(),{width,height}=useWindowDimensions();
   const {definitions,rows,records,more,refreshShelf,refreshRecords,signedIn}=useTVHomeCatalog();
   const screenFocused=useIsFocused();
+  const historyScope=JSON.stringify([api.baseURL,storageConfig.scope,storageConfig.getStorageType(),signedIn]);
+  const [manageScope,setManageScope]=useState("");
+  useEffect(()=>{setManageScope(previous=>previous===historyScope?previous:"");},[historyScope]);
+  const managing=signedIn&&manageScope===historyScope;
   const metadataSupported=useSettingsStore(s=>s.serverConfig?.Capabilities?.doubanDetail===true);
-  const config=useApiConfig(),logout=useAuthStore(s=>s.logout);
-  const [filter,setFilter]=useState<"all"|"movie"|"tv">("all");
+  const config=useApiConfig();
+  
   const [heroCategory,setHeroCategory]=useState("movie-hot");
   const [heroIndex,setHeroIndex]=useState(0);
   const [heroPaused,setHeroPaused]=useState(false);
-  const [metadataOpen,setMetadataOpen]=useState(false);
   const [heroBatch,setHeroBatch]=useState(0);
   const [fixtureProbePassed,setFixtureProbePassed]=useState(false);
   useEffect(()=>{
@@ -38,38 +49,27 @@ export default function TVHomeScreen(){
     }).catch(()=>{});
     return ()=>{current=false;};
   },[signedIn]);
-  const [meta,setMeta]=useState<{key:string;data?:DoubanDetail;error?:boolean}|null>(null);
   const [favorited,setFavorited]=useState(false);
-  const cache=useRef(new Map<string,DoubanDetail>());
   const category=definitions.find(s=>s.key===heroCategory)||definitions[0];
   const pool=(category?rows[category.key]?.items||[]:[]).filter(item=>item.poster);
   const heroes=pool.slice(heroBatch*10,heroBatch*10+10);
   const hero=heroes[heroIndex%Math.max(1,heroes.length)];
   const heroKey=hero?storageConfig.scope+"|"+hero.mediaType+"|"+hero.id:"";
-  const detail=meta?.key===heroKey?meta.data:undefined;
-  useEffect(()=>{
-    if(!signedIn||!hero?.doubanId||!metadataSupported||!screenFocused)return;
-    let current=true;
-    const key=heroKey, cached=cache.current.get(key);
-    if(cached){setMeta({key,data:cached});return;}
-    setMeta({key});
-    void api.getDoubanDetail(hero.doubanId,hero.mediaType||"movie","auto").then(data=>{
-      if(!current)return;
-      cache.current.set(key,data);if(cache.current.size>24)cache.current.delete(cache.current.keys().next().value!);
-      setMeta({key,data});
-    }).catch(()=>{if(current)setMeta({key,error:true});});
-    return ()=>{current=false;};
-  },[heroKey,signedIn,metadataSupported,screenFocused]);
+  const meta=useTVDoubanDetail(hero?.doubanId,hero?.mediaType||"movie",hero?.title||"",hero?.year||"",signedIn&&screenFocused&&!managing);
+  const detail=meta?.data;
+  const artwork=useTVArtwork({type:hero?.mediaType||"movie",title:hero?.title||"",year:detail?.year||hero?.year||"",active:signedIn&&screenFocused&&!managing&&!!hero});
+  const [failedLogo,setFailedLogo]=useState("");
+  const logo=artwork?.logo&&failedLogo!==artwork.logo?artwork.logo:undefined;
   useEffect(()=>{
     let current=true;setFavorited(false);
     if(hero&&signedIn)void FavoriteManager.isFavorited("douban",hero.id).then(value=>{if(current)setFavorited(value);}).catch(()=>{});
     return ()=>{current=false;};
   },[heroKey,signedIn,screenFocused]);
   useEffect(()=>{
-    if(!screenFocused||heroPaused||metadataOpen||filter!=="all"||heroes.length<2)return;
+    if(!screenFocused||managing||heroPaused||heroes.length<2)return;
     const timer=setInterval(()=>setHeroIndex(i=>(i+1)%heroes.length),7500);
     return ()=>clearInterval(timer);
-  },[screenFocused,heroPaused,metadataOpen,filter,heroes.length,heroCategory]);
+  },[screenFocused,managing,heroPaused,heroes.length,heroCategory]);
   const move=(delta:number)=>setHeroIndex(i=>(i+delta+heroes.length)%Math.max(1,heroes.length));
   const cycleCategory=()=>{
     if(!definitions.length)return;
@@ -88,56 +88,50 @@ export default function TVHomeScreen(){
   const activeHero=useRef(heroKey);activeHero.current=heroKey;
   const heroImage=hero?api.getImageSource(hero.poster.replace("/s_ratio_poster/public/","/m_ratio_poster/public/")):undefined;
   const [largeFailed,setLargeFailed]=useState("");
-  const art=hero&&largeFailed===heroKey?api.getImageSource(hero.poster):heroImage;
-  const shelves=definitions.filter(s=>filter==="all"||s.type===filter).sort((a,b)=>(a.key==="tv-hot"?-1:b.key==="tv-hot"?1:0));
-  const showHero=filter==="all"&&!!hero;
-  const showRecords=filter==="all"&&records.length>0;
-  const nav=[{label:"首页",action:()=>setFilter("all"),selected:filter==="all"},
-    {label:"电影",action:()=>setFilter("movie"),selected:filter==="movie"},
-    {label:"电视剧",action:()=>setFilter("tv"),selected:filter==="tv"},
-    {label:"搜索",action:()=>router.push("/search")},{label:"收藏",action:()=>router.push("/favorites")},
-    {label:"设置",action:()=>router.push("/settings")},
-    ...(signedIn?[{label:"退出登录",action:()=>void logout()}]:[])];
-  const focusRows=[{key:"nav",count:nav.length},
-    ...(showHero?[{key:"hero-top",count:2},{key:"hero-actions",count:3},{key:"hero",count:3}]:[]),
+  const [tmdbFailed,setTmdbFailed]=useState("");
+  const tmdbPoster=artwork?.poster?{uri:artwork.poster}:undefined;
+  const original=hero?api.getImageSource(hero.poster):undefined;
+  const displayArt=posterChoice(tmdbPoster,heroImage,original,tmdbFailed===tmdbPoster?.uri,largeFailed===heroKey);
+  const onPosterError=()=>{if(activeHero.current!==heroKey)return;if(tmdbPoster&&displayArt?.uri===tmdbPoster.uri)setTmdbFailed(tmdbPoster.uri);else if(heroImage&&displayArt?.uri===heroImage.uri)setLargeFailed(heroKey);};
+  const backdrop=useTVBackdrop(artwork?.backdrop);
+  const {palette,onPalette}=useTVPalette(JSON.stringify([heroKey,backdrop.backdrop,displayArt?.uri]));
+  const shelves=[...definitions].sort((a,b)=>(a.key==="tv-hot"?-1:b.key==="tv-hot"?1:0));
+  const showHero=!!hero;
+  const showRecords=records.length>0;
+  const nav=useTVNav("home",signedIn);
+  const focusRows=[{key:"nav",count:nav.count},
+    ...(showHero?[{key:"hero-top",count:2},{key:"hero-actions",count:2},{key:"hero",count:3}]:[]),
+    ...(signedIn?[{key:"history-tools",count:1}]:[]),
     ...(showRecords?[{key:"resume",count:records.length}]:[]),
     ...shelves.map(s=>({key:s.key,count:(rows[s.key]?.items.length||0)+
       (rows[s.key]&&(!rows[s.key].loading||rows[s.key].items.length>0)&&(rows[s.key].more||rows[s.key].error)?1:0)}))];
-  const open=(item:RowItem)=>router.push({pathname:"/detail",params:{q:item.title,source:item.source,...(item.source!=="douban"?{id:item.id}:{})}});
+  const open=(item:RowItem)=>router.push({pathname:"/detail",params:{q:item.title,source:item.source,...(item.source!=="douban"?{id:item.id}:{doubanId:item.doubanId||"",mediaType:item.mediaType||"",year:item.year||"",catalogPoster:item.poster})}});
   const heroFocus={onFocus:()=>setHeroPaused(true),onBlur:()=>setHeroPaused(false)};
   const card=(item:RowItem,index:number,row:string)=>(
     <TVFocusCell key={item.source+":"+item.id} row={row} index={index}>
       <VideoCard api={api} id={item.id} source={item.source} title={item.title} poster={item.poster}
-        rate={item.rate} year={item.year} progress={item.progress} playTime={item.play_time}
+        rate={item.rate} year={item.year} mediaType={item.mediaType} doubanId={item.doubanId} progress={item.progress} playTime={item.play_time}
         episodeIndex={item.episodeIndex} totalEpisodes={item.totalEpisodes} sourceName={item.sourceName}
         onRecordDeleted={refreshRecords}/>
     </TVFocusCell>
   );
   const renderShelf=(key:string,title:string,items:RowItem[],extra?:React.ReactNode)=>(
     <View key={key} style={styles.shelf}>
-      <Text style={styles.sectionTitle}>{title}</Text>
+      {key!=="resume"&&<Text style={styles.sectionTitle}>{title}</Text>}
       <TVFocusRow style={styles.shelfGuide}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} removeClippedSubviews={false}
-          contentContainerStyle={styles.shelfContent}>
+          contentContainerStyle={[styles.shelfContent,key==="resume"&&{paddingTop:12,paddingBottom:16}]}>
           {items.map((item,index)=>card(item,index,key))}
           {extra}
         </ScrollView>
       </TVFocusRow>
     </View>
   );
+  if(managing)return <TVHistoryManager key={historyScope} onClose={()=>{setManageScope("");void refreshRecords();}}/>;
   return <View style={styles.screen}>
-    {showHero&&art&&<View pointerEvents="none" style={StyleSheet.absoluteFillObject}>
-      <Image source={art} resizeMode="cover" blurRadius={18} style={styles.pageAmbient} onError={()=>setLargeFailed(heroKey)}/>
-      <View style={[StyleSheet.absoluteFillObject,{backgroundColor:"rgba(8,10,19,.74)"}]}/>
-    </View>}
+    {showHero&&<TVPageAmbient palette={palette} backdrop={backdrop.landscape?backdrop.backdrop:undefined} poster={displayArt} onPosterError={onPosterError}/>}
     <TVFocusScope rows={focusRows}>
-      <TVFocusRow style={styles.nav}>
-        <Text style={styles.brand}>OrionTV</Text>
-        {nav.map((n,i)=><TVFocusCell key={n.label} row="nav" index={i}>
-          <StyledButton text={n.label} onPress={n.action} isSelected={n.selected}
-            hasTVPreferredFocus={i===0&&!signedIn} textStyle={styles.navText} style={styles.navButton}/>
-        </TVFocusCell>)}
-      </TVFocusRow>
+      <TVTopNav nav={nav} signedIn={signedIn}/>
       {!config.isConfigured||!config.isValid?(
         <View style={styles.center}><Text style={styles.message}>{getApiConfigErrorMessage(config)}</Text></View>
       ):!signedIn?(
@@ -147,41 +141,36 @@ export default function TVHomeScreen(){
           <ScrollView style={styles.content} showsVerticalScrollIndicator={false} removeClippedSubviews={false}
             contentContainerStyle={styles.contentPadding}>
             {showHero&&hero&&(
-              <View style={[styles.hero,{height:Math.max(420,Math.min(650,height*.61))}]}>
-                <Image source={art} resizeMode="cover" style={styles.heroAmbient} onError={()=>setLargeFailed(heroKey)}/>
-                <View style={[StyleSheet.absoluteFillObject,{backgroundColor:"rgba(8,10,18,.60)"}]}/>
-                <Image source={art} resizeMode="cover" style={styles.heroPoster} onError={()=>setLargeFailed(heroKey)}/>
-                {/* A lightweight stepped scrim avoids additional native gradient dependencies. */}
-                {[.94,.91,.87,.80,.65,.47,.29,.12].map((opacity,i)=><View key={i} pointerEvents="none"
-                  style={{position:"absolute",top:0,bottom:0,left:(i*8)+"%",width:"8.1%",backgroundColor:"rgba(10,12,20,"+opacity+")"}}/>)}
+              <View style={[styles.hero,{minHeight:heroMinHeight(height,backdrop.landscape)}]}>
+                <TVCinematicBackground palette={palette} onPalette={screenFocused?onPalette:undefined} backdrop={backdrop.backdrop} onBackdropLoad={backdrop.onLoad} onBackdropError={backdrop.onError} poster={displayArt} onPosterError={onPosterError}/>
                 <TVFocusRow style={styles.heroTop}>
                   <TVFocusCell row="hero-top" index={0}><StyledButton {...heroFocus} text={(category?.title||"热门电影")+" ▾"} onPress={cycleCategory}/></TVFocusCell>
                   <TVFocusCell row="hero-top" index={1}><StyledButton {...heroFocus} text="换一批" onPress={()=>{if(category){if((heroBatch+1)*10<pool.length){setHeroBatch(b=>b+1);setHeroIndex(0);if(rows[category.key]?.more)more(category);}else if(rows[category.key]?.more){more(category);}else{setHeroBatch(0);setHeroIndex(0);refreshShelf(category);}}}}/></TVFocusCell>
                 </TVFocusRow>
-                <View style={styles.heroText}>
-                  <Text style={styles.kicker}>豆瓣 · {category?.title||"精选推荐"}</Text>
-                  <Text numberOfLines={2} style={styles.heroTitle}>{detail?.title||hero.title}</Text>
+                <View style={[styles.heroText,!backdrop.landscape&&styles.compactText]}>
+                  <Text style={[styles.kicker,{color:palette.accent}]}>豆瓣 · {category?.title||"精选推荐"}</Text>
+                  {logo?<Image source={{uri:logo}} resizeMode="contain" style={{width:"95%",height:108,marginBottom:16}} onError={()=>setFailedLogo(logo)}/>:<Text numberOfLines={2} style={[styles.heroTitle,!backdrop.landscape&&{fontSize:48}]}>{detail?.title||hero.title}</Text>}
                   <Text numberOfLines={2} style={styles.heroMeta}>{[detail?.rating||hero.rate?"豆瓣 "+(detail?.rating||hero.rate)+" / 10":null,detail?.year||hero.year,
                     ...(detail?.genres||[]).slice(0,3),detail?.ratingCount?detail.ratingCount.toLocaleString()+" 人评价":null].filter(Boolean).join("  ·  ")||"热门推荐"}</Text>
                   {!!(detail?.directors?.length||detail?.actors?.length)&&<Text numberOfLines={2} style={styles.people}>{[
                     detail?.directors?.length?"导演："+detail.directors.slice(0,2).join(" / "):null,
                     detail?.actors?.length?"主演："+detail.actors.slice(0,5).join(" / "):null].filter(Boolean).join("   ")}</Text>}
-                  <Text numberOfLines={4} style={styles.description}>{detail?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.key===heroKey&&meta.error?"豆瓣详情暂不可用，可直接搜索播放":"正在读取剧情简介…")}</Text>
+                  <Text numberOfLines={backdrop.landscape?4:3} style={styles.description}>{detail?.synopsis||artwork?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.error?"豆瓣详情暂不可用，可直接搜索播放":"正在读取剧情简介…")}</Text>
                   <TVFocusRow style={styles.heroChoices}>
-                    <TVFocusCell row="hero-actions" index={0}><StyledButton {...heroFocus} text="▶ 搜索并播放" onPress={()=>open(hero)} textStyle={styles.navText}/></TVFocusCell>
-                    <TVFocusCell row="hero-actions" index={1}><StyledButton {...heroFocus} text="查看详情" onPress={()=>setMetadataOpen(true)} textStyle={styles.navText}/></TVFocusCell>
-                    <TVFocusCell row="hero-actions" index={2}><StyledButton {...heroFocus} text={favorited?"★ 已收藏":"☆ 收藏"} onPress={()=>void favoriteHero()} textStyle={styles.navText}/></TVFocusCell>
+                    <TVFocusCell row="hero-actions" index={0}><StyledButton {...heroFocus} text="查看详情与播放" onPress={()=>open(hero)} textStyle={styles.navText}/></TVFocusCell>
+                    <TVFocusCell row="hero-actions" index={1}><StyledButton {...heroFocus} text={favorited?"★ 已收藏":"☆ 收藏"} onPress={()=>void favoriteHero()} textStyle={styles.navText}/></TVFocusCell>
                   </TVFocusRow>
                 </View>
                 <TVFocusRow style={styles.heroFooter}>
                   <TVFocusCell row="hero" index={0}><StyledButton {...heroFocus} text="‹" onPress={()=>move(-1)}/></TVFocusCell>
                   <View style={styles.dots}>{heroes.map((item,index)=><View key={item.id} style={{width:index===heroIndex?24:7,height:7,borderRadius:4,backgroundColor:index===heroIndex?"#fff":"#888"}}/>)}</View>
                   <TVFocusCell row="hero" index={1}><StyledButton {...heroFocus} text="›" onPress={()=>move(1)}/></TVFocusCell>
-                  <TVFocusCell row="hero" index={2}><StyledButton {...heroFocus} text="查看全部" onPress={()=>setFilter(category?.type||"movie")}/></TVFocusCell>
+                  <TVFocusCell row="hero" index={2}><StyledButton {...heroFocus} text="进入频道" onPress={()=>{const feed=channelFeed(channelForFeed(category?.type||"movie",category?.tag));router.push({pathname:feed.type==="tv"?"/tv-shows":"/movies",params:{tag:feed.tag}});}}/></TVFocusCell>
                 </TVFocusRow>
               </View>
             )}
-            {showRecords&&renderShelf("resume","继续观看",records)}
+            <TVFocusRow style={styles.historyHeader}><Text style={[styles.sectionTitle,{marginLeft:0}]}>继续观看</Text><TVFocusCell row="history-tools" index={0}><StyledButton text="管理历史" onPress={()=>setManageScope(historyScope)}/></TVFocusCell></TVFocusRow>
+            {showRecords?renderShelf("resume","继续观看",records):<Text style={{color:"#ddd",paddingHorizontal:48,paddingVertical:12}}>暂无待续播记录</Text>}
             {shelves.map(s=>{
               const row=rows[s.key];
               const extra=row&&(row.more||row.error)?(
@@ -202,28 +191,6 @@ export default function TVHomeScreen(){
         </View>
       )}
     </TVFocusScope>
-    {hero&&<Modal visible={metadataOpen} animationType="fade" transparent onRequestClose={()=>setMetadataOpen(false)}>
-      <View style={styles.detailBackdrop}>
-        <View style={styles.detailPanel}>
-          <Image source={api.getImageSource(hero.poster)} resizeMode="contain" style={styles.detailPoster}/>
-          <View style={styles.detailBody}>
-            <Text style={styles.kicker}>豆瓣影片资料</Text>
-            <Text style={styles.heroTitle} numberOfLines={2}>{detail?.title||hero.title}</Text>
-            <Text style={styles.heroMeta}>{[detail?.rating||hero.rate?"豆瓣 "+(detail?.rating||hero.rate)+" / 10":null,detail?.year||hero.year,...(detail?.genres||[]),detail?.ratingCount?detail.ratingCount.toLocaleString()+" 人评价":null].filter(Boolean).join(" · ")}</Text>
-            {!!detail?.directors?.length&&<Text style={styles.people}>导演：{detail.directors.join(" / ")}</Text>}
-            {!!detail?.actors?.length&&<Text style={styles.people}>主演：{detail.actors.join(" / ")}</Text>}
-            <ScrollView style={styles.detailPlot}>
-              <Text style={styles.description}>{detail?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.key===heroKey&&meta.error?"暂时无法读取详情":"正在读取剧情简介…")}</Text>
-            </ScrollView>
-            <View style={styles.heroChoices}>
-              <StyledButton text="▶ 搜索并播放" hasTVPreferredFocus onPress={()=>{setMetadataOpen(false);open(hero);}}/>
-              <StyledButton text={favorited?"★ 已收藏":"☆ 收藏"} onPress={()=>void favoriteHero()}/>
-              <StyledButton text="返回" onPress={()=>setMetadataOpen(false)}/>
-            </View>
-          </View>
-        </View>
-      </View>
-    </Modal>}
   </View>;
 }
 const styles=StyleSheet.create({
@@ -234,21 +201,22 @@ const styles=StyleSheet.create({
   detailPoster:{width:"27%",height:430,borderRadius:12},detailBody:{flex:1,minHeight:420},detailPlot:{maxHeight:230,marginBottom:12},
   nav:{flexDirection:"row",alignItems:"center",paddingHorizontal:48,paddingBottom:16,gap:12},
   brand:{fontSize:34,fontWeight:"800",color:"#fff",marginRight:28},
-  navButton:{minWidth:100},navText:{fontSize:19,fontWeight:"600"},
+  navButton:{minWidth:88,borderRadius:28},navText:{fontSize:19,fontWeight:"600"},
   contentGuide:{flex:1},content:{flex:1},contentPadding:{paddingBottom:60},
-  hero:{marginHorizontal:48,borderRadius:18,overflow:"hidden",backgroundColor:"#202028",justifyContent:"center",marginBottom:24},
+  hero:{overflow:"hidden",backgroundColor:"transparent",justifyContent:"space-between",marginBottom:8},
   heroAmbient:{...StyleSheet.absoluteFillObject,width:"100%",height:"100%",opacity:.30},
-  heroPoster:{position:"absolute",right:0,top:0,width:"62%",height:"100%"},
-  heroTop:{position:"absolute",top:16,left:24,right:24,flexDirection:"row",justifyContent:"space-between"},
-  heroFooter:{position:"absolute",left:24,right:24,bottom:16,flexDirection:"row",alignItems:"center",gap:12},
+  heroPoster:{position:"absolute",right:0,top:0,width:"66%",height:"100%"},
+  heroTop:{paddingHorizontal:24,paddingTop:12,flexDirection:"row",justifyContent:"space-between"},
+  heroFooter:{paddingHorizontal:24,paddingBottom:12,flexDirection:"row",alignItems:"center",gap:12},
   dots:{flexDirection:"row",gap:7,alignItems:"center"},
-  heroText:{width:"62%",paddingHorizontal:48,paddingVertical:30},
+  heroText:{width:"58%",paddingHorizontal:48,paddingVertical:24,flexGrow:1,justifyContent:"center"},compactText:{paddingVertical:10},
   people:{fontSize:18,color:"#ddd",marginBottom:10},description:{fontSize:20,lineHeight:28,color:"#eee",marginBottom:16},
   kicker:{fontSize:19,fontWeight:"700",color:"#a5b4fc",marginBottom:12},
   heroTitle:{fontSize:64,fontWeight:"800",color:"#fff",marginBottom:12},
   heroMeta:{fontSize:22,color:"#ddd",marginBottom:16},
   hint:{fontSize:17,color:"#a0a0ac",marginBottom:16},
   heroChoices:{flexDirection:"row",gap:8},heroChoice:{minWidth:64},
+  historyHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",paddingHorizontal:48,paddingVertical:8},
   shelf:{marginBottom:20},sectionTitle:{fontSize:27,fontWeight:"700",color:"#fff",marginLeft:48,marginBottom:4},
   shelfGuide:{width:"100%"},shelfContent:{paddingHorizontal:40,paddingBottom:4,alignItems:"center"},
   placeholder:{marginBottom:20,minHeight:96},more:{marginHorizontal:16,minWidth:150},

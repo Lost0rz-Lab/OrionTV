@@ -5,6 +5,8 @@ import { RefObject } from "react";
 import { PlayRecord, PlayRecordManager, PlayerSettingsManager } from "@/services/storage";
 import useDetailStore, { episodesSelectorBySource } from "./detailStore";
 import {directEpisode} from "@/services/directBenchmark";
+import {api} from "@/services/api";
+import {exactPlaybackIdentity,exactPlaybackEpisodes} from "@/utils/tvSourcePolicy";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('PlayerStore');
@@ -93,7 +95,9 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     let episodes: string[] = [];
     
     // 如果有detail，使用detail的source获取episodes；否则使用传入的source
-    if (detail && detail.source) {
+    if (api.isLibreTV) {
+      episodes = exactPlaybackEpisodes(detail,source,id,title);
+    } else if (detail && detail.source) {
       logger.info(`[INFO] Using existing detail source "${detail.source}" to get episodes`);
       episodes = episodesSelectorBySource(detail.source)(useDetailStore.getState());
     } else {
@@ -105,7 +109,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       isLoading: true,
     });
 
-    const needsDetailInit = !detail || !episodes || episodes.length === 0 || detail.title !== title;
+    const needsDetailInit = !detail || !episodes || episodes.length === 0 || detail.title !== title || (api.isLibreTV&&!exactPlaybackIdentity(detail,source,id,title));
     logger.info(`[PERF] Detail check - needsInit: ${needsDetailInit}, hasDetail: ${!!detail}, episodesCount: ${episodes?.length || 0}`);
 
     if (needsDetailInit) {
@@ -139,7 +143,8 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       
       // 使用DetailStore找到的实际source来获取episodes，而不是原始的preferredSource
       logger.info(`[INFO] Using actual source "${detail.source}" instead of preferred source "${source}"`);  
-      episodes = episodesSelectorBySource(detail.source)(useDetailStore.getState());
+      episodes = api.isLibreTV?exactPlaybackEpisodes(detail,source,id,title):episodesSelectorBySource(detail.source)(useDetailStore.getState());
+      if(api.isLibreTV&&!episodes.length){set({isLoading:false,episodes:[]});return;}
       
       if (!episodes || episodes.length === 0) {
         logger.error(`[ERROR] No episodes found for "${title}" from source "${detail.source}" (${detail.source_name})`);
@@ -178,6 +183,10 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       }
     }
 
+    if(api.isLibreTV){
+      episodes=exactPlaybackEpisodes(detail,source,id,title);
+      if(!Number.isInteger(episodeIndex)||episodeIndex<0||!episodes[episodeIndex]){set({isLoading:false,episodes:[]});return;}
+    }
     // 最终验证：确保我们有有效的detail和episodes数据
     if (!detail) {
       logger.error(`[ERROR] Final check failed: detail is null`);
@@ -206,7 +215,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       logger.info(`[PERF] PlayerSettingsManager.get took ${(storageEnd - storagePlayRecordEnd).toFixed(2)}ms`);
       logger.info(`[PERF] Total storage operations took ${(storageEnd - storageStart).toFixed(2)}ms`);
       
-      const initialPositionFromRecord = playRecord?.play_time ? playRecord.play_time * 1000 : 0;
+      const initialPositionFromRecord = playRecord?.index===episodeIndex+1&&playRecord.play_time ? playRecord.play_time * 1000 : 0;
       const savedPlaybackRate = playerSettings?.playbackRate || 1.0;
       
       const episodesMappingStart = performance.now();
@@ -221,7 +230,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       set({
         isLoading: false,
         currentEpisodeIndex: episodeIndex,
-        initialPosition: position || initialPositionFromRecord,
+        initialPosition: position ?? initialPositionFromRecord,
         playbackRate: savedPlaybackRate,
         episodes: mappedEpisodes,
         introEndTime: playRecord?.introEndTime || playerSettings?.introEndTime,

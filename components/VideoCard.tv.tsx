@@ -3,6 +3,8 @@ import { View, Text, Image, StyleSheet, Pressable, TouchableOpacity, Alert, Anim
 import { useRouter } from "expo-router";
 import { Star, Play } from "lucide-react-native";
 import { PlayRecordManager } from "@/services/storage";
+import {storageConfig} from "@/services/storageConfig";
+import useAuthStore from "@/stores/authStore";
 import { API } from "@/services/api";
 import { ThemedText } from "@/components/ThemedText";
 import { Colors } from "@/constants/Colors";
@@ -20,6 +22,8 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   poster: string;
   year?: string;
   rate?: string;
+  mediaType?: "movie"|"tv";
+  doubanId?: string;
   sourceName?: string;
   progress?: number; // 播放进度，0-1之间的小数
   playTime?: number; // 播放时间 in ms
@@ -39,9 +43,12 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       poster,
       year,
       rate,
+      mediaType,
+      doubanId,
       sourceName,
       progress,
       episodeIndex,
+      totalEpisodes,
       onFocus,
       onRecordDeleted,
       api,
@@ -78,7 +85,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       } else {
         router.push({
           pathname: "/detail",
-          params: { source, q: title, ...(source !== "douban" ? { id } : {}) },
+          params: { source, q: title, ...(source !== "douban" ? { id } : {doubanId:doubanId||"",mediaType:mediaType||"",year:year||"",catalogPoster:poster}) },
         });
       }
     };
@@ -116,6 +123,8 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       if (progress === undefined) return;
 
       longPressTriggered.current = true;
+      const base=api.baseURL,scope=storageConfig.scope,storageType=storageConfig.getStorageType();
+      const current=()=>useAuthStore.getState().isLoggedIn&&api.baseURL===base&&storageConfig.scope===scope&&storageConfig.getStorageType()===storageType;
 
       // Show confirmation dialog to delete play record
       Alert.alert("删除观看记录", `确定要删除"${title}"的观看记录吗？`, [
@@ -129,7 +138,9 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           onPress: async () => {
             try {
               // Delete from local storage
-              await PlayRecordManager.remove(source, id);
+              if(!current())throw Error("HISTORY_SCOPE_CHANGED");
+              await PlayRecordManager.removeHistory(source, id);
+              if(!current())return;
 
               // Call the onRecordDeleted callback
               if (onRecordDeleted) {
@@ -150,12 +161,15 @@ const VideoCard = forwardRef<View, VideoCardProps>(
 
     // 是否是继续观看的视频
     const isContinueWatching = progress !== undefined && progress > 0 && progress < 1;
+    // Without verified landscape artwork use the same portrait card as the catalog.
+    // Never present a blurred portrait as a real episode still.
 
     return (
       <Animated.View style={[styles.wrapper, animatedStyle, { opacity: fadeAnim }]}>
         <Pressable
           {...focusTarget}
           android_ripple={Platform.isTV || deviceType !== 'tv' ? { color: 'transparent' } : { color: Colors.dark.link }}
+          onPressIn={()=>{longPressTriggered.current=false;}}
           onPress={handlePress}
           onLongPress={handleLongPress}
           onFocus={handleFocus}
@@ -170,7 +184,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           delayLongPress={1000}
         >
           <View style={styles.card}>
-            <Image source={api.getImageSource(poster)} style={styles.poster} />
+            <Image source={api.getImageSource(poster)} resizeMode="contain" style={styles.poster}/>
             {isFocused && (
               <View style={styles.overlay}>
                 {isContinueWatching && (
@@ -211,7 +225,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
             {isContinueWatching && (
               <View style={styles.infoRow}>
                 <ThemedText style={styles.continueLabel}>
-                  第{episodeIndex}集 已观看 {Math.round((progress || 0) * 100)}%
+                  {(totalEpisodes||0)>1?("第"+episodeIndex+"集 · "):""}已观看 {Math.round((progress || 0) * 100)}%
                 </ThemedText>
               </View>
             )}
@@ -232,16 +246,19 @@ const CARD_HEIGHT = 240;
 const styles = StyleSheet.create({
   wrapper: {
     marginHorizontal: 8,
+    paddingVertical: 10,
+    flexShrink: 0,
   },
   pressable: {
     width: CARD_WIDTH + 20,
-    height: CARD_HEIGHT + 60,
-    justifyContent: 'center',
+    minHeight: CARD_HEIGHT + 60,
+    justifyContent: 'flex-start',
     alignItems: "center",
     overflow: "visible",
   },
   card: {
-    marginTop: 10,
+    marginTop: 4,
+    flexShrink: 0,
     width: CARD_WIDTH,
     height: CARD_HEIGHT,
     borderRadius: 8,
@@ -297,7 +314,8 @@ const styles = StyleSheet.create({
     width: CARD_WIDTH,
     marginTop: 8,
     alignItems: "flex-start",
-    marginBottom: 16,
+    marginBottom: 8,
+    flexShrink: 0,
     paddingHorizontal: 4,
   },
   infoRow: {

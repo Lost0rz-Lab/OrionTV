@@ -246,6 +246,40 @@ export class PlayRecordManager {
     return result;
   }
 
+  // Strict history reads for management: never report an unreadable store as empty.
+  static async getHistory(): Promise<Record<string, PlayRecord>> {
+    const local=this.getStorageType()==="localstorage";
+    const raw=local?await AsyncStorage.getItem(storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS)):null;
+    const records=local?(raw===null?{}:JSON.parse(raw)):await api.getPlayRecords();
+    if(!records||typeof records!=="object"||Array.isArray(records))throw Error("INVALID_HISTORY");
+    return records;
+  }
+
+  // History-only operations preserve separate playback preferences.
+  static async removeHistory(source: string, id: string): Promise<void> {
+    const key=generateKey(source,id);
+    if(this.getStorageType()==="localstorage"){
+      const localKey=storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS);
+      const raw=await AsyncStorage.getItem(localKey);
+      const records=raw===null?{}:JSON.parse(raw);
+      if(!records||typeof records!=="object"||Array.isArray(records))throw Error("INVALID_HISTORY");
+      delete records[key];
+      await AsyncStorage.setItem(localKey,JSON.stringify(records));
+    }else{
+      const receipt=await api.deletePlayRecord(key);
+      if(receipt?.success!==true)throw Error("HISTORY_DELETE_FAILED");
+    }
+  }
+
+  static async clearHistory(): Promise<void> {
+    if(this.getStorageType()==="localstorage"){
+      await AsyncStorage.removeItem(storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS));
+    }else{
+      const receipt=await api.deletePlayRecord();
+      if(receipt?.success!==true)throw Error("HISTORY_CLEAR_FAILED");
+    }
+  }
+
   static async remove(source: string, id: string): Promise<void> {
     const key = generateKey(source, id);
     await PlayerSettingsManager.remove(source, id); // Always remove local settings

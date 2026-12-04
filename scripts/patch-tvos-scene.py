@@ -457,3 +457,6 @@ rn_delegate.write_text(source)
 delegate.write_text(app)
 plist.write_bytes(plistlib.dumps(data, sort_keys=False))
 print("TVOS_SCENE_BRIDGE=APPLIED")
+
+import runpy
+runpy.run_path("scripts/install-tvos-palette.py", run_name="__main__")

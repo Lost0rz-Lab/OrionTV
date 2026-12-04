@@ -1,4 +1,4 @@
-jest.mock("@react-native-async-storage/async-storage",()=>({getItem:jest.fn(async()=>null),setItem:jest.fn(async()=>{})}));
+jest.mock("@react-native-async-storage/async-storage",()=>({getItem:jest.fn(async()=>null),setItem:jest.fn(async()=>{}),removeItem:jest.fn(async()=>{})}));
 jest.mock("../storageConfig",()=>({storageConfig:{scope:"test",scopedKey:(key:string)=>"test:"+key}}));
 jest.mock("../api",()=>({api:{isLibreTV:true}}));
 

@@ -60,14 +60,16 @@ export function useTVHomeCatalog(){
     void Promise.all([worker(),worker(),worker()]);
     return ()=>{if(generation.current===gen){generation.current++;active.current="";}};
   },[scope,signature,load,valid]);
+  const recordGeneration=useRef(0);
   const refreshRecords=useCallback(async()=>{
-    const gen=generation.current;
+    const gen=generation.current,revision=++recordGeneration.current;
     if(!scope||!valid(scope,gen))return;
     try{
       const records=await PlayRecordManager.getAll();
-      if(!valid(scope,gen))return;
+      if(!valid(scope,gen)||recordGeneration.current!==revision)return;
       const items=Object.entries(records).map(([key,record])=>{
-        const [source,id]=key.split("+");
+        const separator=key.indexOf("+");
+        const source=separator>0?key.slice(0,separator):"",id=separator>0?key.slice(separator+1):"";
         return {...record,source,id,poster:record.cover,progress:record.total_time>0?record.play_time/record.total_time:0,
           episodeIndex:record.index,totalEpisodes:record.total_episodes,sourceName:record.source_name,lastPlayed:record.save_time};
       }).filter(item=>item.id&&item.source&&item.progress>0&&item.progress<1)
