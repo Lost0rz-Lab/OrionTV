@@ -137,7 +137,7 @@ export class API {
   public setBaseUrl(url: string) {
     if (this.baseURL !== url) {
       this.nativeCookie = ""; this.cookieLoaded = false; this.persistedCookie = "";
-      this.persistenceStatus = "unknown"; this.authEpoch++;
+      this.persistenceStatus = "unknown"; this.authEpoch++;this.searchSnapshots.clear();
     }
     this.baseURL = url;
   }
@@ -219,7 +219,7 @@ export class API {
     this.nativeCookie = "";
     this.cookieLoaded = true;
     this.persistedCookie = "";
-    const nextEpoch = ++this.authEpoch;
+    this.searchSnapshots.clear();const nextEpoch = ++this.authEpoch;
     void this.persist(base, "", nextEpoch);
     return true;
   }
@@ -404,7 +404,7 @@ export class API {
   }
 
   async login(username?: string | undefined, password?: string): Promise<{ ok: boolean }> {
-    if (this.isLibreTV) { this.authEpoch++; this.nativeCookie = ""; this.cookieLoaded = true; this.persistedCookie = ""; }
+    if (this.isLibreTV) { this.authEpoch++;this.searchSnapshots.clear(); this.nativeCookie = ""; this.cookieLoaded = true; this.persistedCookie = ""; }
     const base = this.baseURL, epoch = this.authEpoch;
     const response = await this._fetch("/api/login", {
       method: "POST",
@@ -429,7 +429,7 @@ export class API {
 
   async logout(): Promise<{ ok: boolean }> {
     const base = this.baseURL;
-    if (this.isLibreTV) this.authEpoch++;
+    if (this.isLibreTV) {this.authEpoch++;this.searchSnapshots.clear();}
     const epoch = this.authEpoch;
     try {
       const response = await this._fetch("/api/logout", { method: "POST" });
@@ -626,7 +626,7 @@ export class API {
     }
     assertActive();
     const found=Array.from(results.values());
-    if(!partial&&found.length<=1000){const key=JSON.stringify([session,query.trim()]);this.searchSnapshots.delete(key);this.searchSnapshots.set(key,{at:Date.now(),results:found.map(x=>({...x,episodes:[...x.episodes],directEpisodes:x.directEpisodes?[...x.directEpisodes]:undefined}))});while(this.searchSnapshots.size>6)this.searchSnapshots.delete(this.searchSnapshots.keys().next().value!);}
+    if(!partial&&found.length<=1000&&found.every(x=>Array.isArray(x.episodes))){const key=JSON.stringify([session,query.trim()]);this.searchSnapshots.delete(key);this.searchSnapshots.set(key,{at:Date.now(),results:found.map(x=>({...x,episodes:[...x.episodes],directEpisodes:x.directEpisodes?[...x.directEpisodes]:undefined}))});while(this.searchSnapshots.size>6)this.searchSnapshots.delete(this.searchSnapshots.keys().next().value!);}
     return { results:found, partial };
   }
 

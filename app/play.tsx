@@ -1,4 +1,7 @@
 import { StyledButton } from "@/components/StyledButton";
+import {api} from "@/services/api";
+import useAuthStore from "@/stores/authStore";
+import {useSettingsStore} from "@/stores/settingsStore";
 import React, { useEffect, useRef, useCallback, memo, useMemo } from "react";
 import { StyleSheet, TouchableOpacity, BackHandler, AppState, AppStateStatus, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -97,9 +100,12 @@ export default function PlayScreen() {
   const routeDetail = useDetailStore(s=>s.detail);
   const detail=usePlayerStore(s=>s.playbackDetail);
   const playbackError=usePlayerStore(s=>s.playbackError);
-  const source = sourceStr || routeDetail?.source;
-  const id = videoId || routeDetail?.id.toString();
-  const title = videoTitle || routeDetail?.title;
+  const playbackGeneration=usePlayerStore(s=>s.playbackGeneration),currentEpisodeIndex=usePlayerStore(s=>s.currentEpisodeIndex);
+  const base=useSettingsStore(s=>s.apiBaseUrl),signedIn=useAuthStore(s=>s.isLoggedIn);
+  const sessionKey=api.sessionScopeKey;
+  const source = sourceStr || (!api.isLibreTV?routeDetail?.source:undefined);
+  const id = videoId || (!api.isLibreTV?routeDetail?.id.toString():undefined);
+  const title = videoTitle || (!api.isLibreTV?routeDetail?.title:undefined);
   const {
     isLoading,
     showControls,
@@ -164,6 +170,13 @@ export default function PlayScreen() {
     }
   }, [deviceType, tvRemoteHandler, setShowControls, showControls]);
 
+  useEffect(()=>{
+    const state=usePlayerStore.getState();
+    if(api.isLibreTV&&(!signedIn||(state.playbackScope&&!state.isPlaybackCurrent()&&state.playbackDetail))){
+      void videoRef.current?.unloadAsync().catch(()=>{});reset();router.back();
+    }
+  },[base,signedIn,sessionKey,reset,router]);
+
   useEffect(() => {
     const handleAppStateChange = (nextAppState: AppStateStatus) => {
       if (nextAppState === "background" || nextAppState === "inactive") {
@@ -227,7 +240,7 @@ export default function PlayScreen() {
       >
         {/* 条件渲染Video组件：只有在有有效URL时才渲染 */}
         {playbackError ? <View style={dynamicStyles.loadingContainer}><StyledButton text={playbackError+" · 返回"} onPress={()=>router.back()} /><StyledButton text="选择其他片源" onPress={()=>usePlayerStore.getState().setShowSourceModal(true)} /></View> : currentEpisode?.url ? (
-          <Video ref={videoRef} style={dynamicStyles.videoPlayer} {...videoProps} />
+          <Video key={JSON.stringify([playbackGeneration,currentEpisodeIndex,currentEpisode.url])} ref={videoRef} style={dynamicStyles.videoPlayer} {...videoProps} />
         ) : (
           <LoadingContainer style={dynamicStyles.loadingContainer} currentEpisode={currentEpisode} />
         )}

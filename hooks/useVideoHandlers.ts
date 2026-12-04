@@ -27,7 +27,7 @@ export const useVideoHandlers = ({
 }: UseVideoHandlersProps) => {
   
   const generation=usePlayerStore(s=>s.playbackGeneration),episodeIndex=usePlayerStore(s=>s.currentEpisodeIndex);
-  const active=useCallback(()=>{const s=usePlayerStore.getState();return s.playbackGeneration===generation&&s.currentEpisodeIndex===episodeIndex&&s.episodes[episodeIndex]?.url===currentEpisode?.url;},[generation,episodeIndex,currentEpisode?.url]);
+  const active=useCallback(()=>{const s=usePlayerStore.getState();return s.isPlaybackCurrent()&&s.playbackGeneration===generation&&s.currentEpisodeIndex===episodeIndex&&s.episodes[episodeIndex]?.url===currentEpisode?.url;},[generation,episodeIndex,currentEpisode?.url]);
   const onLoad = useCallback(async () => {
     if(!active())return;const video=videoRef.current;
     console.info(`[PERF] Video onLoad - video ready to play`);

@@ -26,6 +26,7 @@ interface PlayerState {
   playbackGeneration: number;
   playbackScope: string;
   playbackError: string|null;
+  isPlaybackCurrent: ()=>boolean;
   videoRef: RefObject<Video> | null;
   currentEpisodeIndex: number;
   episodes: Episode[];
@@ -98,6 +99,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   _seekTimeout: undefined,
   _isRecordSaveThrottled: false,
 
+  isPlaybackCurrent:()=>get().playbackScope===scopeKey()&&!!get().playbackDetail,
   setVideoRef: (ref) => set({ videoRef: ref }),
 
   loadVideo: async ({ source, id, episodeIndex, position, title }) => {
@@ -295,7 +297,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   playEpisode: async (index) => {
-    const { episodes, videoRef } = get();
+    const { episodes } = get();
     if (index >= 0 && index < episodes.length && index!==get().currentEpisodeIndex) {
       get()._savePlayRecord({}, {immediate:true});
       set({
@@ -306,12 +308,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         progressPosition: 0,
         seekPosition: 0,
       });
-      try {
-        await videoRef?.current?.replayAsync();
-      } catch (error) {
-        logger.debug("Failed to replay video:", error);
-        Toast.show({ type: "error", text1: "播放失败" });
-      }
+      // A keyed Video instance loads the new episode. Replaying the old ref here races the render.
     }
   },
 
@@ -443,7 +440,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   handlePlaybackStatusUpdate: (newStatus) => {
-    if(!get().playbackDetail||get().playbackScope!==scopeKey())return;
+    if(!get().isPlaybackCurrent())return;
     if (!newStatus.isLoaded) {
       if (newStatus.error) {
         logger.debug(`Playback Error: ${newStatus.error}`);
@@ -461,6 +458,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       newStatus.positionMillis >= newStatus.durationMillis - outroStartTime
     ) {
       if (currentEpisodeIndex < episodes.length - 1) {
+        set({status:newStatus});
         playEpisode(currentEpisodeIndex + 1);
         return; // Stop further processing for this update
       }

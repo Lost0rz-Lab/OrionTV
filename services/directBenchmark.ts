@@ -85,7 +85,7 @@ export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSig
   for(const [k,v] of cache)if(!freshSample(v))cache.delete(k);
   const cached=cache.get(key);
   if(cached)return cached;
-  const existing=pending.get(key);if(existing)return existing;
+  const existing=pending.get(key);if(existing){const prior=await existing;if(signal?.aborted)return {status:"unavailable",at:Date.now()};if(prior.status!=="unavailable")return prior; if(pending.get(key)===existing)pending.delete(key);return benchmarkDirect(item,index,signal,session);}
   const run=withSlot<DirectSample>(async()=>{
     if(signal?.aborted)return {status:"unavailable",at:Date.now()};
     let result:DirectSample;
@@ -108,12 +108,12 @@ export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSig
       if(sample.bytes<1||!Number.isFinite(sample.elapsedMs)||sample.elapsedMs<=0)throw Error("EMPTY_SAMPLE");
       result={status:"ok",responseMs:Math.round(manifestMs+sample.responseMs),
         speedMBps:sample.bytes>=32768?sample.bytes/1000/sample.elapsedMs:undefined,resolution,at:Date.now()};
-    }catch{result={status:"failed",at:Date.now()};}
+    }catch{result={status:signal?.aborted?"unavailable":"failed",at:Date.now()};}
     if(!signal?.aborted){
       cache.set(key,result);if(cache.size>250)cache.delete(cache.keys().next().value!);
 
     }
-    return result;
+    return signal?.aborted?{status:"unavailable",at:Date.now()}:result;
   },signal).catch(()=>({status:signal?.aborted?"unavailable":"failed",at:Date.now()} as DirectSample));
   pending.set(key,run);
   try{return await run;}finally{if(pending.get(key)===run)pending.delete(key);}

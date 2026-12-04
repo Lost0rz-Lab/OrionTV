@@ -67,7 +67,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const start=(index:number,position?:number)=>{
    if(!detail||identity?.doubanId&&loadingMore)return;
    // Never silently cross-source a resume or series episode with unverified alignment.
-   const canAuto=!manual&&resumeState?.key===resumeKey&&!resume&&position===undefined&&type==="movie"&&detail.episodes.length===1&&probeIndex===index;
+   const canAuto=!loadingMore&&!partial&&!manual&&resumeState?.key===resumeKey&&!resume&&position===undefined&&type==="movie"&&detail.episodes.length===1&&probeIndex===index;
    onPlay(index,position,canAuto?recommendation||detail:detail);
  };
  const ordered=api.isLibreTV?rankDirect(results,samples,probeIndex):results;
@@ -81,7 +81,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
    ...(playable?[{label:resume?(series?"▶ 继续第"+(resume.index+1)+"集":"▶ 继续观看"):(series?"▶ 播放第1集":"▶ 播放"),fn:()=>start(defaultIndex,resume?.position),primary:true}]:[]),
    ...(detail?[{label:favorite?"♥ 已收藏":"♡ 收藏",fn:onFavorite}]:[]),
    ...(!loadingMore&&(partial||discoveryError)?[{label:"重新搜索片源",fn:onRetry}]:[]),
-   ...(!loadingMore&&!playable&&onSearch?[{label:"搜索并选择影片",fn:onSearch}]:[])];
+   ...(!playable&&onSearch&&(!loadingMore||!!detail)?[{label:"搜索并选择影片",fn:onSearch}]:[])];
  const rows=[{key:"actions",count:actions.length},{key:"source-controls",count:results.length?(expanded&&api.isLibreTV?2:1):0},...(expanded?sources.map((r,i)=>({key:"source"+i,count:r.length})):[]),...(series?episodes.map((r,i)=>({key:"episode"+i,count:r.length})):[])];
  const sample=(item:SearchResultWithResolution)=>!api.isLibreTV?"":!directEpisode(item,probeIndex)?"无 HTTPS 直连":!directBenchmarkAvailable()?"本机测速不可用":sampleLabel(samples[sourceSampleKey(item,probeIndex)]);
  const [failedPoster,setFailedPoster]=useState("");

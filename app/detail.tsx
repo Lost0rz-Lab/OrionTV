@@ -83,7 +83,7 @@ export default function DetailScreen() {
   const detail=Platform.isTV&&!ready?null:storedDetail;
   const handlePlay=(episodeIndex:number,position?:number,chosen?:SearchResultWithResolution)=>{
     const target=chosen||detail;
-    if(!target||!ready||episodeIndex<0||episodeIndex>=target.episodes.length||(catalogRoute&&!allSourcesLoaded))return;
+    if(!target||episodeIndex<0||episodeIndex>=target.episodes.length||(Platform.isTV&&!ready)||(catalogRoute&&!allSourcesLoaded))return;
     if(chosen&&detail&&(chosen.source!==detail.source||String(chosen.id)!==String(detail.id)))void setDetail(chosen).catch(()=>{});
     router.push({pathname:"/play",params:{title:target.title,source:target.source,id:String(target.id),
       episodeIndex:String(episodeIndex),...(position!==undefined?{position:String(position)}:{})}});

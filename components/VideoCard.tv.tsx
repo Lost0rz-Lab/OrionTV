@@ -114,13 +114,10 @@ const VideoCard = forwardRef<View, VideoCardProps>(
     }, [scale]);
 
     useEffect(() => {
-      Animated.timing(fadeAnim, {
-        toValue: 1,
-        duration: 400,
-        delay: Math.random() * 200, // 随机延迟创造交错效果
-        useNativeDriver: true,
-      }).start();
-    }, [fadeAnim]);
+      // Do not delay every poster by a random entrance animation on tvOS.
+      fadeAnim.setValue(1);
+      return ()=>{fadeAnim.stopAnimation();scale.stopAnimation();};
+    }, [fadeAnim,scale]);
 
     const handleLongPress = () => {
       // Only allow long press for items with progress (play records)

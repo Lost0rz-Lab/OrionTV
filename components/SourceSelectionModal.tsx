@@ -19,7 +19,7 @@ export const SourceSelectionModal: React.FC = () => {
 
   const onSelectSource = (index: number) => {
     logger.debug("onSelectSource", index, searchResults[index].source, detail?.source);
-    if (searchResults[index].source !== detail?.source) {
+    if (searchResults[index].source !== detail?.source||String(searchResults[index].id)!==String(detail?.id)) {
       const newDetail = searchResults[index];
       if(!newDetail.episodes[currentEpisodeIndex])return;
       if(!api.isLibreTV)void legacy.setDetail(newDetail);
@@ -46,6 +46,7 @@ export const SourceSelectionModal: React.FC = () => {
       <View style={styles.modalContainer}>
         <View style={styles.modalContent}>
           <Text style={styles.modalTitle}>选择播放源</Text>
+          {api.isLibreTV&&!!detail&&detail.episodes.length>1&&<Text style={styles.modalTitle}>切换后按集数播放，请核对剧集内容</Text>}
           <FlatList
             data={searchResults}
             numColumns={2}
