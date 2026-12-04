@@ -335,3 +335,18 @@ test("catalog negotiates stable paging only at start or with a pinned provider",
  expect(urls[2].searchParams.get("provider")).toBe("legacy");
  expect(urls[2].searchParams.get("pagination")).toBe("2");
 });
+
+test("native JSON abort reaches native request token",async()=>{
+ const previous=NativeModules.OrionSessionCookies;
+ const cancelJSON=jest.fn();
+ const requestJSONCancelable=jest.fn((..._args:string[])=>new Promise(()=>{}));
+ NativeModules.OrionSessionCookies={requestJSON:jest.fn(),requestJSONCancelable,cancelJSON};
+ try{
+  const client=new API("https://tv.example.org/orion");
+  const c=new AbortController();
+  const result=client.getDoubanData("movie","热门",16,0,c.signal);
+  c.abort();
+  await expect(result).rejects.toThrow("REQUEST_CANCELLED");
+  expect(cancelJSON).toHaveBeenCalledWith(requestJSONCancelable.mock.calls[0]?.[5]);
+ }finally{NativeModules.OrionSessionCookies=previous;}
+});

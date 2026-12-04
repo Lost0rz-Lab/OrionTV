@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {api} from "../api";
-import {PlayRecordManager} from "../storage";
+import {PlayRecordManager,PlayerSettingsManager} from "../storage";
 import {storageConfig} from "../storageConfig";
 jest.mock("@react-native-async-storage/async-storage",()=>({
  __esModule:true,default:{getItem:jest.fn(),setItem:jest.fn(),removeItem:jest.fn()}
@@ -52,4 +52,21 @@ test("non-local storage deletion requires successful acknowledgement",async()=>{
  expect(spy).toHaveBeenCalledWith("a+1");
  await expect(PlayRecordManager.clearHistory()).rejects.toThrow("HISTORY_CLEAR_FAILED");
  expect(AsyncStorage.removeItem).not.toHaveBeenCalled();
+});
+
+test("concurrent history writes preserve both records and playback rate",async()=>{
+ const record={title:"new",source_name:"a",cover:"",index:1,total_episodes:1,play_time:10,total_time:100,year:"2024"};
+ await Promise.all([PlayRecordManager.save("a","1",record),PlayRecordManager.save("a","3",record)]);
+ const records=await PlayRecordManager.getHistory();
+ expect(Object.keys(records).sort()).toEqual(["a+1","a+2","a+3"]);
+ expect((await PlayerSettingsManager.get("a","1"))?.playbackRate).toBe(1.5);
+});
+test("queued local writes retain the captured storage scope",async()=>{
+ const before=history();
+ const record={title:"new",source_name:"a",cover:"",index:1,total_episodes:1,play_time:10,total_time:100,year:"2024"};
+ const pending=PlayRecordManager.save("a","3",record);
+ storageConfig.setScope("other");
+ await pending;
+ expect(JSON.parse(disk.get(before)!)["a+3"].title).toBe("new");
+ expect(disk.has(history())).toBe(false);
 });

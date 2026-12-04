@@ -48,6 +48,23 @@ export interface LoginCredentials {
 
 // --- Helper ---
 const generateKey = (source: string, id: string) => `${source}+${id}`;
+// Serialize read-modify-write per captured storage key; failures never poison the queue.
+const writeQueues=new Map<string,Promise<unknown>>();
+function serialWrite<T>(key:string,fn:()=>Promise<T>):Promise<T>{
+ const previous=writeQueues.get(key)||Promise.resolve();
+ const next=previous.catch(()=>{}).then(fn);writeQueues.set(key,next);
+ void next.finally(()=>{if(writeQueues.get(key)===next)writeQueues.delete(key);}).catch(()=>{});
+ return next;
+}
+async function readMap<T>(key:string):Promise<Record<string,T>>{
+ const raw=await AsyncStorage.getItem(key),data=raw===null?{}:JSON.parse(raw);
+ if(!data||typeof data!=="object"||Array.isArray(data))throw Error("INVALID_STORAGE_MAP");
+ return data;
+}
+const mutateMap=<T>(key:string,mutate:(data:Record<string,T>)=>void)=>serialWrite(key,async()=>{
+ const data=await readMap<T>(key);mutate(data);await AsyncStorage.setItem(key,JSON.stringify(data));
+});
+const clearMap=(key:string)=>serialWrite(key,()=>AsyncStorage.removeItem(key));
 
 // --- PlayerSettingsManager (Uses AsyncStorage) ---
 export class PlayerSettingsManager {
@@ -75,27 +92,17 @@ export class PlayerSettingsManager {
   }
 
   static async save(source: string, id: string, settings: PlayerSettings): Promise<void> {
-    const allSettings = await this.getAll();
-    const key = generateKey(source, id);
-    // Only save if there are actual values to save
-    if (settings.introEndTime !== undefined || settings.outroStartTime !== undefined || settings.playbackRate !== undefined) {
-      allSettings[key] = { ...allSettings[key], ...settings };
-    } else {
-      // If all are undefined, remove the key
-      delete allSettings[key];
-    }
-    await AsyncStorage.setItem(storageConfig.scopedKey(STORAGE_KEYS.PLAYER_SETTINGS), JSON.stringify(allSettings));
+    const storageKey=storageConfig.scopedKey(STORAGE_KEYS.PLAYER_SETTINGS),key=generateKey(source,id);
+    await mutateMap<PlayerSettings>(storageKey,data=>{
+      const updated={...data[key],...settings};
+      for(const field of ["introEndTime","outroStartTime","playbackRate"] as const)if(updated[field]===undefined)delete updated[field];
+      if(Object.keys(updated).length)data[key]=updated;else delete data[key];
+    });
   }
-
-  static async remove(source: string, id: string): Promise<void> {
-    const allSettings = await this.getAll();
-    delete allSettings[generateKey(source, id)];
-    await AsyncStorage.setItem(storageConfig.scopedKey(STORAGE_KEYS.PLAYER_SETTINGS), JSON.stringify(allSettings));
+  static async remove(source:string,id:string):Promise<void>{
+    await mutateMap<PlayerSettings>(storageConfig.scopedKey(STORAGE_KEYS.PLAYER_SETTINGS),data=>{delete data[generateKey(source,id)];});
   }
-
-  static async clearAll(): Promise<void> {
-    await AsyncStorage.removeItem(storageConfig.scopedKey(STORAGE_KEYS.PLAYER_SETTINGS));
-  }
+  static async clearAll():Promise<void>{await clearMap(storageConfig.scopedKey(STORAGE_KEYS.PLAYER_SETTINGS));}
 }
 
 // --- FavoriteManager (Dynamic: API or LocalStorage) ---
@@ -215,20 +222,18 @@ export class PlayRecordManager {
   }
 
   static async save(source: string, id: string, record: Omit<PlayRecord, "save_time">): Promise<void> {
-    const key = generateKey(source, id);
-    const { introEndTime, outroStartTime, ...apiRecord } = record;
-
-    // Player settings are always saved locally
-    await PlayerSettingsManager.save(source, id, { introEndTime, outroStartTime });
-
-    if (this.getStorageType() === "localstorage") {
-      const allRecords = await this.getAll();
-      const fullRecord = { ...apiRecord, save_time: Date.now() };
-      allRecords[key] = { ...allRecords[key], ...fullRecord };
-      await AsyncStorage.setItem(storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS), JSON.stringify(allRecords));
-    } else {
-      await api.savePlayRecord(key, apiRecord);
-    }
+    const key=generateKey(source,id),storageType=this.getStorageType(),scope=storageConfig.scope,base=api.baseURL;
+    const localKey=storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS);
+    const {introEndTime,outroStartTime,...apiRecord}=record;
+    const settingsWrite=PlayerSettingsManager.save(source,id,{introEndTime,outroStartTime});
+    const write=storageType==="localstorage"?mutateMap<PlayRecord>(localKey,data=>{
+      data[key]={...data[key],...apiRecord,save_time:Date.now()};
+    }):serialWrite("remote:"+JSON.stringify([base,scope,storageType]),async()=>{
+      if(api.baseURL!==base||storageConfig.scope!==scope||this.getStorageType()!==storageType)throw Error("STALE_STORAGE_SCOPE");
+      const receipt=await api.savePlayRecord(key,apiRecord);
+      if(receipt?.success!==true)throw Error("PLAY_RECORD_SAVE_FAILED");
+    });
+    await Promise.all([settingsWrite,write]);
   }
 
   static async get(source: string, id: string): Promise<PlayRecord | null> {
@@ -260,47 +265,33 @@ export class PlayRecordManager {
     const key=generateKey(source,id);
     if(this.getStorageType()==="localstorage"){
       const localKey=storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS);
-      const raw=await AsyncStorage.getItem(localKey);
-      const records=raw===null?{}:JSON.parse(raw);
-      if(!records||typeof records!=="object"||Array.isArray(records))throw Error("INVALID_HISTORY");
-      delete records[key];
-      await AsyncStorage.setItem(localKey,JSON.stringify(records));
+      await mutateMap<PlayRecord>(localKey,records=>{delete records[key];});
     }else{
-      const receipt=await api.deletePlayRecord(key);
-      if(receipt?.success!==true)throw Error("HISTORY_DELETE_FAILED");
+      const base=api.baseURL,scope=storageConfig.scope,type=this.getStorageType();
+      await serialWrite("remote:"+JSON.stringify([base,scope,type]),async()=>{
+        if(api.baseURL!==base||storageConfig.scope!==scope||this.getStorageType()!==type)throw Error("STALE_STORAGE_SCOPE");
+        const receipt=await api.deletePlayRecord(key);if(receipt?.success!==true)throw Error("HISTORY_DELETE_FAILED");
+      });
     }
   }
 
   static async clearHistory(): Promise<void> {
     if(this.getStorageType()==="localstorage"){
-      await AsyncStorage.removeItem(storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS));
+      await clearMap(storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS));
     }else{
-      const receipt=await api.deletePlayRecord();
-      if(receipt?.success!==true)throw Error("HISTORY_CLEAR_FAILED");
+      const base=api.baseURL,scope=storageConfig.scope,type=this.getStorageType();
+      await serialWrite("remote:"+JSON.stringify([base,scope,type]),async()=>{
+        if(api.baseURL!==base||storageConfig.scope!==scope||this.getStorageType()!==type)throw Error("STALE_STORAGE_SCOPE");
+        const receipt=await api.deletePlayRecord();if(receipt?.success!==true)throw Error("HISTORY_CLEAR_FAILED");
+      });
     }
   }
 
-  static async remove(source: string, id: string): Promise<void> {
-    const key = generateKey(source, id);
-    await PlayerSettingsManager.remove(source, id); // Always remove local settings
-
-    if (this.getStorageType() === "localstorage") {
-      const allRecords = await this.getAll();
-      delete allRecords[key];
-      await AsyncStorage.setItem(storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS), JSON.stringify(allRecords));
-    } else {
-      await api.deletePlayRecord(key);
-    }
+  static async remove(source:string,id:string):Promise<void>{
+    await Promise.all([PlayerSettingsManager.remove(source,id),this.removeHistory(source,id)]);
   }
-
-  static async clearAll(): Promise<void> {
-    await PlayerSettingsManager.clearAll(); // Always clear local settings
-
-    if (this.getStorageType() === "localstorage") {
-      await AsyncStorage.removeItem(storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS));
-    } else {
-      await api.deletePlayRecord();
-    }
+  static async clearAll():Promise<void>{
+    await Promise.all([PlayerSettingsManager.clearAll(),this.clearHistory()]);
   }
 }
 
