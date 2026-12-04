@@ -12,6 +12,7 @@ import { useRemoteControlStore } from "@/stores/remoteControlStore";
 import { RemoteControlModal } from "@/components/RemoteControlModal";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useRouter,useLocalSearchParams } from "expo-router";
+import {useIsFocused} from "@react-navigation/native";
 import { Colors } from "@/constants/Colors";
 import CustomScrollView from "@/components/CustomScrollView";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
@@ -26,6 +27,7 @@ const logger = Logger.withTag('SearchScreen');
 
 export default function SearchScreen() {
   const {initialQuery}=useLocalSearchParams<{initialQuery?:string}>();
+  const focused=useIsFocused();
   const [keyword, setKeyword] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [submittedQuery,setSubmittedQuery]=useState("");
@@ -34,6 +36,7 @@ export default function SearchScreen() {
   const textInputRef = useRef<TextInput>(null);
   const searchController = useRef<AbortController | null>(null);
   useEffect(() => () => searchController.current?.abort(), []);
+  useEffect(()=>{if(!focused){searchController.current?.abort();setLoading(false);}},[focused]);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const { showModal: showRemoteModal, lastMessage, targetPage, clearMessage } = useRemoteControlStore();
   const { remoteInputEnabled } = useSettingsStore();
@@ -64,7 +67,7 @@ export default function SearchScreen() {
   // }, []);
 
   const handleSearch = async (searchText?: string) => {
-    const term = typeof searchText === "string" ? searchText : keyword;
+    const term = (typeof searchText === "string" ? searchText : keyword).trim();
     if (!term.trim()) {
       Keyboard.dismiss();
       return;

@@ -12,6 +12,7 @@ export type SearchResultWithResolution = SearchResult & { resolution?: string | 
 
 interface DetailState {
   q: string | null;
+  sessionScope: string;
   searchResults: SearchResultWithResolution[];
   sources: { source: string; source_name: string; resolution: string | null | undefined }[];
   detail: SearchResultWithResolution | null;
@@ -33,6 +34,7 @@ interface DetailState {
 
 const useDetailStore = create<DetailState>((set, get) => ({
   q: null,
+  sessionScope:"",
   searchResults: [],
   sources: [],
   detail: null,
@@ -57,6 +59,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
 
     set({
       q,
+      sessionScope:api.sessionScopeKey,
       loading: true,
       searchResults: [],
       detail: null,
@@ -70,8 +73,8 @@ const useDetailStore = create<DetailState>((set, get) => ({
     });
 
     const { videoSource } = useSettingsStore.getState();
-    const base = api.baseURL;
-    const current = () => !signal.aborted && get().controller === newController && api.baseURL === base;
+    const base = api.baseURL,session=api.sessionScopeKey;
+    const current = () => !signal.aborted && get().controller === newController && api.baseURL === base&&api.sessionScopeKey===session;
     // LibreTV search already exposes progressive results. Never await the
     // full multi-source/pagination crawl before rendering a playable detail.
     if (api.isLibreTV) {
@@ -132,14 +135,16 @@ const useDetailStore = create<DetailState>((set, get) => ({
         // Bound detail discovery as a whole. Partial confirmed sources survive.
         const discovery = (async () => {
           if (exactRequested) {
-            const exact = await api.getVideoDetail(preferredSource!, id!, signal);
+            const cached=api.readSearchSnapshot(q)?.find(x=>x.source===preferredSource&&String(x.id)===String(id)&&matches(x)&&playable(x));
+            const exact = cached||await api.getVideoDetail(preferredSource!, id!, signal);
             if (!current()) return;
             if (String(exact.id) !== String(id) || exact.source !== preferredSource || exact.title!==q || (identity&&!matchesCatalogIdentity(exact,identity))) throw new Error("DETAIL_ID_MISMATCH");
             selected = {...exact, episodes:exact.episodes || [], year:exact.year || ""} as SearchResult;
             publish([selected]);
             if(sourceOnly){if(!playable(selected))set({error:"该候选暂无可播放片源"});return;}
           }
-          const result = await api.searchVideos(q, signal, publish);
+          const snapshot=api.readSearchSnapshot(q);
+          const result = snapshot?{results:snapshot,partial:false}:await api.searchVideos(q, signal, publish);
           if (!current()) return;
           if (!selected) {
             selected = result.results.filter(matches).find(playable);

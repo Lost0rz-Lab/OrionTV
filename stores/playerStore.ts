@@ -72,7 +72,7 @@ interface PlayerState {
   handleVideoError: (errorType: 'ssl' | 'network' | 'other', failedUrl: string) => Promise<void>;
 }
 
-const scopeKey=()=>JSON.stringify([api.baseURL,storageConfig.scope,storageConfig.getStorageType()]);
+const scopeKey=()=>JSON.stringify([api.sessionScopeKey,storageConfig.scope,storageConfig.getStorageType()]);
 let playbackController:AbortController|null=null;
 let recordTimer:ReturnType<typeof setTimeout>|undefined;
 const snapshot=(item:SearchResultWithResolution):SearchResultWithResolution=>({...item,episodes:[...item.episodes],directEpisodes:item.directEpisodes?[...item.directEpisodes]:undefined});
@@ -103,22 +103,26 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   loadVideo: async ({ source, id, episodeIndex, position, title }) => {
     get()._savePlayRecord({}, {immediate:true});
     playbackController?.abort();
+    if(recordTimer!==undefined)clearTimeout(recordTimer);recordTimer=undefined;
+    if(get()._seekTimeout)clearTimeout(get()._seekTimeout);
     const controller=new AbortController();playbackController=controller;
     const generation=get().playbackGeneration+1,scope=scopeKey();
     const current=()=>!controller.signal.aborted&&get().playbackGeneration===generation&&scopeKey()===scope;
     const previous=get();
-    set({playbackGeneration:generation,playbackScope:scope,playbackError:null,playbackDetail:null,playbackSources:[],episodes:[],status:null,isLoading:true});
+    set({playbackGeneration:generation,playbackScope:scope,playbackError:null,playbackDetail:null,playbackSources:[],episodes:[],status:null,isLoading:true,_isRecordSaveThrottled:false,_seekTimeout:undefined,isSeeking:false,progressPosition:0,seekPosition:0});
     if(api.isLibreTV){
       try{
         const store=useDetailStore.getState();
-        const candidates=[...(previous.playbackScope===scope?previous.playbackSources:[]),...(store.detail?[store.detail]:[]),...store.searchResults];
+        const candidates=[...(previous.playbackScope===scope?previous.playbackSources:[]),...(store.sessionScope===api.sessionScopeKey?(store.detail?[store.detail,...store.searchResults]:store.searchResults):[])];
         let selected=candidates.find(x=>exactPlaybackIdentity(x,source,id,title)&&x.episodes.length>0);
         if(!selected){const data=await api.getVideoDetail(source,id,controller.signal);if(!current())return;
           if(!exactPlaybackIdentity(data,source,id,title))throw Error("影片身份不一致");
           selected={...data,year:data.year||"",episodes:data.episodes||[]};
         }
         if(!Number.isInteger(episodeIndex)||episodeIndex<0||!selected.episodes[episodeIndex])throw Error("当前剧集不可用");
-        const detail=snapshot(selected),sources=[detail,...candidates.filter(x=>x.source!==detail.source&&sameSourceWork(x,detail)&&x.episodes.length>0).map(snapshot)];
+        const detail=snapshot(selected),compatible=candidates.filter(x=>sameSourceWork(x,detail)&&x.episodes.length>0);
+        const bySource=new Map<string,Set<string>>();for(const x of [detail,...compatible]){const ids=bySource.get(x.source)||new Set<string>();ids.add(String(x.id));bySource.set(x.source,ids);}
+        const sources=[detail,...(Array.from(bySource.values()).some(ids=>ids.size>1)?[]:compatible.filter(x=>x.source!==detail.source).map(snapshot))];
         const unique=Array.from(new Map(sources.map(x=>[x.source+":"+x.id,x])).values());
         const [record,settings]=await Promise.all([PlayRecordManager.get(source,id).catch(()=>null),PlayerSettingsManager.get(source,id).catch(()=>null)]);
         if(!current())return;

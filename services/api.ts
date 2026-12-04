@@ -121,6 +121,13 @@ export class API {
   private notifiedEpoch = -1;
   private get nativeTransport() { return this.isLibreTV ? NativeModules.OrionSessionCookies : undefined; }
   private authEpoch = 0;
+  public get sessionScopeKey(){return JSON.stringify([this.baseURL,this.authEpoch]);}
+  private searchSnapshots=new Map<string,{at:number;results:SearchResult[]}>();
+  public readSearchSnapshot(query:string):SearchResult[]|undefined{
+    const key=JSON.stringify([this.sessionScopeKey,query.trim()]),hit=this.searchSnapshots.get(key);
+    if(!hit||Date.now()-hit.at>=45000){this.searchSnapshots.delete(key);return;}
+    return hit.results.map(x=>({...x,episodes:[...x.episodes],directEpisodes:x.directEpisodes?[...x.directEpisodes]:undefined}));
+  }
   private readonly libreTVUserAgent = "OrionTV/1.3.14";
   public get isLibreTV(): boolean {
     try { return new URL(this.baseURL).pathname.replace(/\/$/, "") === "/orion"; }
@@ -547,7 +554,7 @@ export class API {
     onProgress?: (items: SearchResult[]) => void): Promise<{ results: SearchResult[]; partial?: boolean }> {
     const url = `/api/search?q=${encodeURIComponent(query)}`;
     if (!this.isLibreTV) return (await this._fetch(url, { signal })).json();
-    const base = this.baseURL;
+    const base = this.baseURL,session=this.sessionScopeKey;
     const results = new Map<string, SearchResult>();
     const cursors = new Set<string>();
     const pending: { source: string; page: number }[] = [];
@@ -555,7 +562,7 @@ export class API {
     let cursor: string | null = "0", partial = false;
     const assertActive = () => {
       if (signal?.aborted) throw new Error("SEARCH_CANCELLED");
-      if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
+      if (base !== this.baseURL||session!==this.sessionScopeKey) throw new Error("SERVER_CHANGED");
     };
     const append = (items: SearchResult[]) => {
       assertActive();
@@ -617,7 +624,10 @@ export class API {
         }
       }
     }
-    return { results: Array.from(results.values()), partial };
+    assertActive();
+    const found=Array.from(results.values());
+    if(!partial&&found.length<=1000){const key=JSON.stringify([session,query.trim()]);this.searchSnapshots.delete(key);this.searchSnapshots.set(key,{at:Date.now(),results:found.map(x=>({...x,episodes:[...x.episodes],directEpisodes:x.directEpisodes?[...x.directEpisodes]:undefined}))});while(this.searchSnapshots.size>6)this.searchSnapshots.delete(this.searchSnapshots.keys().next().value!);}
+    return { results:found, partial };
   }
 
   async searchVideo(query: string, resourceId: string, signal?: AbortSignal): Promise<{ results: SearchResult[] }> {
