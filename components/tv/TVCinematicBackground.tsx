@@ -32,7 +32,7 @@ export default function TVCinematicBackground({backdrop,poster,onPosterError,pal
  const {art,source,fail}=useArt(backdrop,poster);
  return <View pointerEvents="none" style={StyleSheet.absoluteFillObject}>
   {source&&<Image source={source} resizeMode="cover" blurRadius={36} style={[styles.fill,{opacity:.64}]} onError={art?fail:onPosterError}/>}
-  {source&&<PaletteImage key={art||JSON.stringify(Image.resolveAssetSource(poster as ImageSourcePropType)?.uri||"")} source={source} cover={!!art} onError={art?fail:onPosterError} onPalette={onPalette}/> }
+  {source&&<PaletteImage key={art||Image.resolveAssetSource(source)?.uri||"poster"} source={source} cover={!!art} onError={art?fail:onPosterError} onPalette={onPalette}/> }
   <LinearGradient colors={[palette.veil,"rgba(9,12,19,.52)","rgba(9,12,19,.06)","rgba(9,12,19,0)"]} locations={[0,.34,.73,1]} start={{x:0,y:0}} end={{x:1,y:0}} style={StyleSheet.absoluteFillObject}/>
   <LinearGradient colors={["rgba(9,12,19,0)","rgba(9,12,19,0)","rgba(9,12,19,.35)"]} locations={[0,.63,1]} style={StyleSheet.absoluteFillObject}/>
  </View>;

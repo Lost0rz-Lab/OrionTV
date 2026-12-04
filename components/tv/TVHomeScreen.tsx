@@ -81,7 +81,8 @@ export default function TVHomeScreen(){
   const heroImage=hero?api.getImageSource(hero.poster.replace("/s_ratio_poster/public/","/m_ratio_poster/public/")):undefined;
   const [largeFailed,setLargeFailed]=useState("");
   const art=hero&&largeFailed===heroKey?api.getImageSource(hero.poster):heroImage;
-  const {palette,onPalette}=useTVPalette(JSON.stringify([heroKey,artwork?.backdrop,art?.uri]));
+  const displayArt=artwork?.poster&&largeFailed!==heroKey?{uri:artwork.poster}:art;
+  const {palette,onPalette}=useTVPalette(JSON.stringify([heroKey,artwork?.backdrop,displayArt?.uri]));
   const shelves=[...definitions].sort((a,b)=>(a.key==="tv-hot"?-1:b.key==="tv-hot"?1:0));
   const showHero=!!hero;
   const showRecords=records.length>0;
@@ -114,7 +115,7 @@ export default function TVHomeScreen(){
     </View>
   );
   return <View style={styles.screen}>
-    {showHero&&<TVPageAmbient palette={palette} backdrop={artwork?.backdrop} poster={art} onPosterError={()=>setLargeFailed(heroKey)}/>}
+    {showHero&&<TVPageAmbient palette={palette} backdrop={artwork?.backdrop} poster={displayArt} onPosterError={()=>setLargeFailed(heroKey)}/>}
     <TVFocusScope rows={focusRows}>
       <TVTopNav nav={nav} signedIn={signedIn}/>
       {!config.isConfigured||!config.isValid?(
@@ -127,7 +128,7 @@ export default function TVHomeScreen(){
             contentContainerStyle={styles.contentPadding}>
             {showHero&&hero&&(
               <View style={[styles.hero,{height:Math.max(480,height*.76)}]}>
-                <TVCinematicBackground palette={palette} onPalette={onPalette} backdrop={artwork?.backdrop} poster={art} onPosterError={()=>setLargeFailed(heroKey)}/>
+                <TVCinematicBackground palette={palette} onPalette={onPalette} backdrop={artwork?.backdrop} poster={displayArt} onPosterError={()=>setLargeFailed(heroKey)}/>
                 <TVFocusRow style={styles.heroTop}>
                   <TVFocusCell row="hero-top" index={0}><StyledButton {...heroFocus} text={(category?.title||"热门电影")+" ▾"} onPress={cycleCategory}/></TVFocusCell>
                   <TVFocusCell row="hero-top" index={1}><StyledButton {...heroFocus} text="换一批" onPress={()=>{if(category){if((heroBatch+1)*10<pool.length){setHeroBatch(b=>b+1);setHeroIndex(0);if(rows[category.key]?.more)more(category);}else if(rows[category.key]?.more){more(category);}else{setHeroBatch(0);setHeroIndex(0);refreshShelf(category);}}}}/></TVFocusCell>

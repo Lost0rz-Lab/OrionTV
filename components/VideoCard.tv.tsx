@@ -155,6 +155,8 @@ const VideoCard = forwardRef<View, VideoCardProps>(
 
     // 是否是继续观看的视频
     const isContinueWatching = progress !== undefined && progress > 0 && progress < 1;
+    // Without verified landscape artwork use the same portrait card as the catalog.
+    // Never present a blurred portrait as a real episode still.
 
     return (
       <Animated.View style={[styles.wrapper, animatedStyle, { opacity: fadeAnim }]}>
@@ -166,7 +168,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           onFocus={handleFocus}
           onBlur={handleBlur}
           style={({ pressed }) => [
-            styles.pressable, isContinueWatching&&styles.resumePressable,
+            styles.pressable,
             {
               zIndex: pressed ? 999 : 1, // 确保按下时有最高优先级
             },
@@ -174,8 +176,8 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           // activeOpacity={1}
           delayLongPress={1000}
         >
-          <View style={[styles.card,isContinueWatching&&styles.resumeCard]}>
-            {isContinueWatching?<><Image source={api.getImageSource(poster)} blurRadius={16} resizeMode="cover" style={[styles.poster,StyleSheet.absoluteFillObject,{opacity:.35}]}/><Image source={api.getImageSource(poster)} resizeMode="contain" style={styles.poster}/></>:<Image source={api.getImageSource(poster)} style={styles.poster} />}
+          <View style={styles.card}>
+            <Image source={api.getImageSource(poster)} resizeMode="contain" style={styles.poster}/>
             {isFocused && (
               <View style={styles.overlay}>
                 {isContinueWatching && (
@@ -211,7 +213,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
               </View>
             )}
           </View>
-          <View style={[styles.infoContainer,isContinueWatching&&styles.resumeInfo]}>
+          <View style={styles.infoContainer}>
             <ThemedText numberOfLines={1}>{title}</ThemedText>
             {isContinueWatching && (
               <View style={styles.infoRow}>
@@ -235,9 +237,6 @@ const CARD_WIDTH = 160;
 const CARD_HEIGHT = 240;
 
 const styles = StyleSheet.create({
-  resumePressable:{width:284,height:210},
-  resumeCard:{width:264,height:148},
-  resumeInfo:{width:264},
   wrapper: {
     marginHorizontal: 8,
   },

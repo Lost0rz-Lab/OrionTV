@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useRef,useState} from "react";
 import {ActivityIndicator,FlatList,StyleSheet,Text,View,useWindowDimensions} from "react-native";
-import {useLocalSearchParams} from "expo-router";
+import {useLocalSearchParams,useRouter} from "expo-router";
+import {useIsFocused} from "@react-navigation/native";
 import TVTopNav,{useTVNav} from "./TVTopNav";
 import {api,DoubanItem} from "@/services/api";
 import {catalogContinuation} from "@/utils/tvCatalogPolicy";
@@ -15,12 +16,11 @@ const PAGE=24;
 type CatalogState={key:string;items:DoubanItem[];next:number;more:boolean;limited?:boolean;loading:boolean;error:boolean};
 const initial=(key:string):CatalogState=>({key,items:[],next:0,more:true,loading:false,error:false});
 export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
-  const params=useLocalSearchParams<{tag?:string}>(),{width}=useWindowDimensions();
+  const router=useRouter(),focused=useIsFocused(),params=useLocalSearchParams<{tag?:string}>(),{width}=useWindowDimensions();
   const signedIn=useAuthStore(s=>s.isLoggedIn),base=useSettingsStore(s=>s.apiBaseUrl);
   const categories=useSettingsStore(s=>s.serverConfig?.Categories?.[type]);
   const tags=categories?.length?categories:["热门"];
-  const [selected,setSelected]=useState(typeof params.tag==="string"?params.tag:"热门");
-  useEffect(()=>{if(typeof params.tag==="string")setSelected(params.tag);},[params.tag]);
+  const selected=typeof params.tag==="string"?params.tag:"热门";
   const tag=tags.includes(selected)?selected:tags[0];
   const anime=type==="tv"&&tag==="日本动画";
   const nav=useTVNav(type==="movie"?"movie":anime?"anime":"tv",signedIn);
@@ -31,7 +31,7 @@ export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
   const list=useRef<FlatList<DoubanItem[]>>(null);
   const current=state.key===key?state:initial(key);
   const load=useCallback(async(next:number,gen:number)=>{
-    if(!signedIn||live.current!==key||generation.current!==gen||busy.current===key)return;
+    if(!focused||!signedIn||live.current!==key||generation.current!==gen||busy.current===key)return;
     busy.current=key;
     const controller=new AbortController();request.current=controller;
     setState(prev=>({... (prev.key===key?prev:initial(key)),loading:true,error:false}));
@@ -49,12 +49,13 @@ export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
       });
     }catch{if(!controller.signal.aborted&&live.current===key&&generation.current===gen)setState(prev=>prev.key===key?{...prev,loading:false,error:true}:prev);}
     finally{if(generation.current===gen&&busy.current===key)busy.current=null;}
-  },[key,signedIn,type,tag]);
+  },[key,signedIn,type,tag,focused]);
   useEffect(()=>{
+    if(!focused)return;
     const gen=++generation.current;busy.current=null;setState(initial(key));
     list.current?.scrollToOffset({offset:0,animated:false});void load(0,gen);
     return ()=>{if(generation.current===gen){generation.current++;request.current?.abort();request.current=null;busy.current=null;}};
-  },[key,load]);
+  },[key,load,focused]);
   const columns=Math.max(2,Math.floor((width-96)/196));
   const rows=Array.from({length:Math.ceil(current.items.length/columns)},(_,i)=>current.items.slice(i*columns,(i+1)*columns));
   const focusRows=[{key:"nav",count:nav.count},{key:"tags",count:tags.length},...rows.map((r,i)=>({key:"grid"+i,count:r.length})),{key:"more",count:!current.loading&&(current.more||current.error)?1:0}];
@@ -62,7 +63,7 @@ export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
   return <View style={styles.screen}><TVFocusScope rows={focusRows}>
     <TVTopNav nav={nav} signedIn={signedIn}/>
     <Text style={styles.title}>{type==="movie"?"电影":anime?"动画":"电视剧"}</Text>
-    <FlatList horizontal data={tags} keyExtractor={t=>t} showsHorizontalScrollIndicator={false} style={{flexGrow:0}} contentContainerStyle={styles.tags} renderItem={({item,index})=><TVFocusCell row="tags" index={index}><StyledButton text={item} onPress={()=>setSelected(item)} isSelected={item===tag} style={styles.pill}/></TVFocusCell>}/>
+    <FlatList horizontal data={tags} keyExtractor={t=>t} showsHorizontalScrollIndicator={false} style={{flexGrow:0}} contentContainerStyle={styles.tags} renderItem={({item,index})=><TVFocusCell row="tags" index={index}><StyledButton text={item} onPress={()=>router.setParams({tag:item})} isSelected={item===tag} style={styles.pill}/></TVFocusCell>}/>
     {!signedIn?<Text style={styles.message}>请先登录</Text>:<FlatList ref={list} data={rows} keyExtractor={(_,i)=>String(i)} showsVerticalScrollIndicator={false}
       contentContainerStyle={styles.grid} removeClippedSubviews={false} initialNumToRender={4} windowSize={7} onEndReached={next} onEndReachedThreshold={.6}
       renderItem={({item:row,index:r})=><TVFocusRow style={styles.row}>{row.map((item,i)=><TVFocusCell key={item.id||JSON.stringify([item.title,item.year])} row={"grid"+r} index={i}><VideoCard api={api} source="douban" id={item.id||item.title} title={item.title} poster={item.poster} year={item.year} rate={item.rate} mediaType={type} doubanId={item.id}/></TVFocusCell>)}</TVFocusRow>}

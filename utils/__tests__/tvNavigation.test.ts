@@ -72,3 +72,10 @@ test("collapsed source row precedes the compact episode grid",()=>{
  expect(verticalTarget(rows,{row:"source-controls",index:0},1)).toEqual({row:"episode0",index:0});
  expect(verticalTarget(rows,{row:"episode0",index:8},1)).toEqual({row:"episode1",index:0});
 });
+
+// Resume/favorite routes use explicit record data, not fabricated progress on favorites.
+test("favorite row can navigate back to the shared nav from a short row",()=>{
+ const rows=[{key:"nav",count:8},{key:"favorites0",count:9},{key:"favorites1",count:1}];
+ expect(verticalTarget(rows,{row:"favorites0",index:8},-1)).toEqual({row:"nav",index:0});
+ expect(verticalTarget(rows,{row:"favorites0",index:8},1)).toEqual({row:"favorites1",index:0});
+});
