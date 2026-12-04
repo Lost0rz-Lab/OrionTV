@@ -2,10 +2,10 @@ import React from "react";
 import {Pressable,StyleSheet,Text,View,ViewStyle,StyleProp} from "react-native";
 import {useTVFocusTarget} from "./TVFocusScope";
 
-export default function TVCinematicButton({label,onPress,primary=false,selected=false,preferred=false,disabled=false,style,children}:{label:string;onPress:()=>void;primary?:boolean;selected?:boolean;preferred?:boolean;disabled?:boolean;style?:StyleProp<ViewStyle>;children?:React.ReactNode}){
+export default function TVCinematicButton({label,onPress,primary=false,selected=false,preferred=false,disabled=false,style,children,onFocus}:{label:string;onPress:()=>void;primary?:boolean;selected?:boolean;preferred?:boolean;disabled?:boolean;style?:StyleProp<ViewStyle>;children?:React.ReactNode;onFocus?:()=>void}){
  const target=useTVFocusTarget();
  return <Pressable {...target} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} hasTVPreferredFocus={preferred&&!disabled}
-   onPress={onPress} style={({focused})=>[s.button,primary&&s.primary,selected&&s.selected,style,focused&&(children?s.cardFocused:s.focused),disabled&&s.disabled]}>
+   onPress={onPress} onFocus={onFocus} style={({focused})=>[s.button,primary&&s.primary,selected&&s.selected,style,focused&&(children?s.cardFocused:s.focused),disabled&&s.disabled]}>
    {({focused})=>children||<Text numberOfLines={1} style={[s.text,(focused||primary)&&s.dark]}>{label}</Text>}
  </Pressable>;
 }

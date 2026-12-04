@@ -5,6 +5,8 @@ import { RefObject } from "react";
 import { PlayRecord, PlayRecordManager, PlayerSettingsManager } from "@/services/storage";
 import useDetailStore, { episodesSelectorBySource } from "./detailStore";
 import {directEpisode} from "@/services/directBenchmark";
+import {api} from "@/services/api";
+import {exactPlaybackIdentity} from "@/utils/tvSourcePolicy";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('PlayerStore');
@@ -105,7 +107,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       isLoading: true,
     });
 
-    const needsDetailInit = !detail || !episodes || episodes.length === 0 || detail.title !== title;
+    const needsDetailInit = !detail || !episodes || episodes.length === 0 || detail.title !== title || (api.isLibreTV&&!exactPlaybackIdentity(detail,source,id,title));
     logger.info(`[PERF] Detail check - needsInit: ${needsDetailInit}, hasDetail: ${!!detail}, episodesCount: ${episodes?.length || 0}`);
 
     if (needsDetailInit) {
@@ -178,6 +180,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       }
     }
 
+    if(api.isLibreTV&&(!exactPlaybackIdentity(detail,source,id,title)||!episodes[episodeIndex])){set({isLoading:false,episodes:[]});return;}
     // 最终验证：确保我们有有效的detail和episodes数据
     if (!detail) {
       logger.error(`[ERROR] Final check failed: detail is null`);
@@ -206,7 +209,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       logger.info(`[PERF] PlayerSettingsManager.get took ${(storageEnd - storagePlayRecordEnd).toFixed(2)}ms`);
       logger.info(`[PERF] Total storage operations took ${(storageEnd - storageStart).toFixed(2)}ms`);
       
-      const initialPositionFromRecord = playRecord?.play_time ? playRecord.play_time * 1000 : 0;
+      const initialPositionFromRecord = playRecord?.index===episodeIndex+1&&playRecord.play_time ? playRecord.play_time * 1000 : 0;
       const savedPlaybackRate = playerSettings?.playbackRate || 1.0;
       
       const episodesMappingStart = performance.now();
@@ -221,7 +224,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       set({
         isLoading: false,
         currentEpisodeIndex: episodeIndex,
-        initialPosition: position || initialPositionFromRecord,
+        initialPosition: position ?? initialPositionFromRecord,
         playbackRate: savedPlaybackRate,
         episodes: mappedEpisodes,
         introEndTime: playRecord?.introEndTime || playerSettings?.introEndTime,

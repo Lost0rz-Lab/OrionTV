@@ -15,6 +15,7 @@ import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 
 import TVCinematicDetail from "@/components/tv/TVCinematicDetail";
 import { validCatalogIdentity } from "@/utils/tvMediaIdentity";
+import type {SearchResultWithResolution} from "@/stores/detailStore";
 
 export default function DetailScreen() {
   const { q, source, id, doubanId, mediaType, year, catalogPoster } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string }>();
@@ -57,9 +58,11 @@ export default function DetailScreen() {
   // Do not render or play another route's stale detail from the shared store.
   const ready=request?.key===routeKey&&request.controller===controller;
   const detail=Platform.isTV&&!ready?null:storedDetail;
-  const handlePlay=(episodeIndex:number,position?:number)=>{
-    if(!detail||episodeIndex<0||episodeIndex>=detail.episodes.length)return;
-    router.push({pathname:"/play",params:{title:detail.title,source:detail.source,id:String(detail.id),
+  const handlePlay=(episodeIndex:number,position?:number,chosen?:SearchResultWithResolution)=>{
+    const target=chosen||detail;
+    if(!target||episodeIndex<0||episodeIndex>=target.episodes.length)return;
+    if(chosen&&detail&&(chosen.source!==detail.source||String(chosen.id)!==String(detail.id)))void setDetail(chosen).catch(()=>{});
+    router.push({pathname:"/play",params:{title:target.title,source:target.source,id:String(target.id),
       episodeIndex:String(episodeIndex),...(position!==undefined?{position:String(position)}:{})}});
   };
   if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}

@@ -1,4 +1,5 @@
-import {useEffect,useState,useMemo} from "react";
+import {useEffect,useState} from "react";
+import {freshSample} from "@/utils/tvSourcePolicy";
 import {SearchResult} from "@/services/api";
 import {benchmarkDirect,directBenchmarkAvailable,sourceSampleKey,DirectSample,directEpisode} from "@/services/directBenchmark";
 import {storageConfig} from "@/services/storageConfig";
@@ -7,31 +8,34 @@ export function useDirectSamples(results:SearchResult[],index:number,enabled:boo
   const scope=storageConfig.scope;
   const signature=results.map(item=>sourceSampleKey(item,index)).join("|");
   const [state,setState]=useState<{scope:string;samples:Record<string,DirectSample>}>({scope:"",samples:{}});
+  const [revision,setRevision]=useState(0);
+  useEffect(()=>{if(!enabled)return;const timer=setInterval(()=>setRevision(v=>v+1),60000);return()=>clearInterval(timer);},[enabled]);
   useEffect(()=>{
     if(!enabled||!directBenchmarkAvailable())return;
     let current=true;
-    const queue=[...results];
+    const queue=results.filter(item=>!!directEpisode(item,index));
     const worker=async()=>{
       while(current&&queue.length){
         const item=queue.shift()!;
         const key=sourceSampleKey(item,index);
         const sample=await benchmarkDirect(item,index);
         if(current&&scope===storageConfig.scope)setState(prev=>({
-          scope,samples:{...(prev.scope===scope?prev.samples:{}),[key]:sample}
+          scope,samples:{...Object.fromEntries(Object.entries(prev.scope===scope?prev.samples:{}).filter(([k,v])=>k!==key&&freshSample(v)).slice(-249)),[key]:sample}
         }));
       }
     };
     void Promise.all([worker(),worker()]);
     return()=>{current=false;};
-  },[signature,scope,index,enabled]);
-  return state.scope===scope?state.samples:{};
+  },[signature,scope,index,enabled,revision]);
+  return enabled&&state.scope===scope?Object.fromEntries(Object.entries(state.samples).filter(([,v])=>freshSample(v))):{};
 }
 export function rankDirect<T extends SearchResult>(items:T[],samples:Record<string,DirectSample>,index:number):T[]{
   const score=(item:T)=>{
-    const sample=samples[sourceSampleKey(item,index)];
-    if(sample?.status==="ok")return [0,-(sample.speedMBps||0),sample.responseMs||Number.MAX_SAFE_INTEGER];
-    if(!sample&&directEpisode(item,index))return [1,0,0];
-    return [2,0,0];
+    const raw=samples[sourceSampleKey(item,index)],sample=freshSample(raw)?raw:undefined;
+    if(sample?.status==="ok"&&Number.isFinite(sample.speedMBps)&&sample.speedMBps!>0)return [0,-sample.speedMBps!,sample.responseMs??Number.MAX_SAFE_INTEGER];
+    if(sample?.status==="ok")return [1,0,sample.responseMs??Number.MAX_SAFE_INTEGER];
+    if(!sample&&directEpisode(item,index))return [2,0,0];
+    return [3,0,0];
   };
   return [...items].sort((a,b)=>{const x=score(a),y=score(b);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2];});
 }

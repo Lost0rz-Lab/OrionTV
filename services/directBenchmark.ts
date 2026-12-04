@@ -2,11 +2,11 @@ import {NativeModules,Platform} from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {storageConfig} from "@/services/storageConfig";
 import {api,SearchResult} from "@/services/api";
+import {freshSample} from "@/utils/tvSourcePolicy";
 
 export type DirectSample={status:"ok"|"failed"|"unavailable";responseMs?:number;speedMBps?:number;resolution?:string;at:number};
 type NativeSample={bytes:number;elapsedMs:number;responseMs:number;url:string;text?:string};
 const native=()=>NativeModules.OrionDirectProbe;
-const ttl=10*60*1000;
 export const directBenchmarkAvailable=()=>Platform.isTV&&!!native()?.sample&&api.isLibreTV;
 
 export function safeDirectURL(raw?:string|null):string|undefined{
@@ -50,8 +50,7 @@ export function parsePlaylist(text:string,base:string):{url:string;resolution?:s
 }
 const hash=(value:string)=>{let h=2166136261;for(let i=0;i<value.length;i++)h=Math.imul(h^value.charCodeAt(i),16777619);return(h>>>0).toString(16);};
 export const sourceSampleKey=(item:SearchResult,index=0)=>item.source+":"+item.id+":"+index+":"+hash(directEpisode(item,index)||"");
-type Cached=Record<string,DirectSample>;
-let cacheWrite:Promise<unknown>=Promise.resolve();
+const cleaned=new Set<string>();
 const memory=new Map<string,DirectSample>();
 let active=0;
 const waiting:(()=>void)[]=[];
@@ -64,16 +63,13 @@ const inflight=new Map<string,Promise<DirectSample>>();
 export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSignal):Promise<DirectSample>{
   const direct=directEpisode(item,index),id=sourceSampleKey(item,index),table=storageConfig.scopedKey("orion_direct_speed_table_v1"),key=table+":"+id;
   if(!direct||!directBenchmarkAvailable())return {status:"unavailable",at:Date.now()};
+  if(!cleaned.has(table)){cleaned.add(table);if(cleaned.size>32)cleaned.delete(cleaned.values().next().value!);void AsyncStorage.removeItem(table).catch(()=>{cleaned.delete(table);});}
+  for(const [k,v] of memory)if(!freshSample(v))memory.delete(k);
   const cached=memory.get(key);
-  if(cached&&Date.now()-cached.at<ttl)return cached;
+  if(cached)return cached;
   const existing=inflight.get(key);if(existing)return existing;
   const run=withSlot(async()=>{
     if(signal?.aborted)return {status:"unavailable",at:Date.now()} as DirectSample;
-    try{
-      const raw=await AsyncStorage.getItem(table);
-      const parsed=raw?(JSON.parse(raw) as Cached)[id]:null;
-      if(parsed?.status==="ok"&&Date.now()-parsed.at<ttl&&Date.now()>=parsed.at){memory.set(key,parsed);return parsed;}
-    }catch{}
     let result:DirectSample;
     try{
       let url=direct,resolution:string|undefined,manifestMs=0;
@@ -97,13 +93,7 @@ export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSig
     }catch{result={status:"failed",at:Date.now()};}
     if(!signal?.aborted){
       memory.set(key,result);if(memory.size>250)memory.delete(memory.keys().next().value!);
-      // Persist only one bounded table per storage scope (no signed URLs).
-      if(result.status==="ok")cacheWrite=cacheWrite.catch(()=>{}).then(async()=>{
-        const raw=await AsyncStorage.getItem(table);const entries:Cached=raw?JSON.parse(raw):{};
-        entries[id]=result;
-        const bounded=Object.fromEntries(Object.entries(entries).filter(([,s])=>Date.now()-s.at<ttl).sort((a,b)=>b[1].at-a[1].at).slice(0,250));
-        await AsyncStorage.setItem(table,JSON.stringify(bounded));
-      }).catch(()=>{});
+
     }
     return result;
   });

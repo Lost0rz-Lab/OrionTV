@@ -4,6 +4,7 @@ import {useIsFocused} from "@react-navigation/native";
 import {api,DoubanDetail} from "@/services/api";
 import {PlayRecordManager} from "@/services/storage";
 import {resumeForSource} from "@/utils/tvResume";
+import {chooseMeasuredSource} from "@/utils/tvSourcePolicy";
 import {useSettingsStore} from "@/stores/settingsStore";
 import {storageConfig} from "@/services/storageConfig";
 import {useTVArtwork} from "@/hooks/useTVArtwork";
@@ -15,7 +16,7 @@ import {TVFocusScope,TVFocusRow,TVFocusCell} from "./TVFocusScope";
 import TVCinematicBackground from "./TVCinematicBackground";
 import TVCinematicButton from "./TVCinematicButton";
 
-type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogPoster?:string;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void};
+type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogPoster?:string;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void};
 const chunk=<T,>(items:T[],n:number)=>Array.from({length:Math.ceil(items.length/n)},(_,i)=>items.slice(i*n,(i+1)*n));
 const idOf=(x:SearchResultWithResolution)=>x.source+":"+x.id;
 export default function TVCinematicDetail({detail,results,identity,catalogPoster,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack}:Props){
@@ -60,8 +61,22 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  },[focused,resumeKey,detail?.episodes.length]);
  const resume=resumeState?.key===resumeKey?resumeState.value:null;
  const [ranked,setRanked]=useState(false);
- const samples=useDirectSamples(results,0,focused&&api.isLibreTV);
- const ordered=ranked?rankDirect(results,samples,0):results;
+ const [manual,setManual]=useState(false);
+ const [episodeTarget,setEpisodeTarget]=useState<number|null>(null);
+ const defaultIndex=resume?.index||0;
+ const [probeIndex,setProbeIndex]=useState(defaultIndex);
+ const targetIndex=episodeTarget??defaultIndex;
+ useEffect(()=>{if(!focused)return;const t=setTimeout(()=>setProbeIndex(targetIndex),350);return()=>clearTimeout(t);},[targetIndex,focused]);
+ useEffect(()=>{setEpisodeTarget(null);},[selectedKey]);
+ const samples=useDirectSamples(results,probeIndex,focused&&api.isLibreTV);
+ const recommendation=api.isLibreTV?chooseMeasuredSource(detail||undefined,results,probeIndex,(item,i)=>samples[sourceSampleKey(item,i)]):undefined;
+ const start=(index:number,position?:number)=>{
+   if(!detail)return;
+   // Never silently cross-source a resume or series episode with unverified alignment.
+   const canAuto=!manual&&position===undefined&&type==="movie"&&detail.episodes.length===1&&probeIndex===index;
+   onPlay(index,position,canAuto?recommendation||detail:detail);
+ };
+ const ordered=ranked?rankDirect(results,samples,probeIndex):results;
  const sourceCols=Math.max(2,Math.min(5,Math.floor((width-96)/245)));
  const episodeCols=Math.max(2,Math.min(6,Math.floor((width-96)/220)));
  const episodeWidth=Math.floor((width-96-(episodeCols-1)*10)/episodeCols);
@@ -69,12 +84,12 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const series=type==="tv"||Boolean(detail&&detail.episodes.length>1);
  const playable=Boolean(detail?.episodes.length);
  const actions:{label:string;fn:()=>void;primary?:boolean}[]=[{label:"‹ 返回",fn:onBack},
-   ...(playable?[{label:resume?(series?"▶ 继续第"+(resume.index+1)+"集":"▶ 继续观看"):(series?"▶ 播放第1集":"▶ 播放"),fn:()=>onPlay(resume?.index||0,resume?.position),primary:true}]:[]),
+   ...(playable?[{label:resume?(series?"▶ 继续第"+(resume.index+1)+"集":"▶ 继续观看"):(series?"▶ 播放第1集":"▶ 播放"),fn:()=>start(defaultIndex,resume?.position),primary:true}]:[]),
    ...(detail?[{label:favorite?"♥ 已收藏":"♡ 收藏",fn:onFavorite}]:[]),
    ...(results.length?[{label:expanded?"收起片源":"切换片源 · "+results.length,fn:()=>setExpanded(v=>!v)}]:[]),
    ...(!loadingMore&&(partial||discoveryError)?[{label:"重新搜索片源",fn:onRetry}]:[])];
  const rows=[{key:"actions",count:actions.length},...(series?episodes.map((r,i)=>({key:"episode"+i,count:r.length})):[]),{key:"source-controls",count:results.length?(expanded?2:1):0},...(expanded?sources.map((r,i)=>({key:"source"+i,count:r.length})):[])];
- const sample=(item:SearchResultWithResolution)=>!api.isLibreTV?"":!directEpisode(item,0)?"无 HTTPS 直连":!directBenchmarkAvailable()?"本机测速不可用":sampleLabel(samples[sourceSampleKey(item,0)]);
+ const sample=(item:SearchResultWithResolution)=>!api.isLibreTV?"":!directEpisode(item,probeIndex)?"无 HTTPS 直连":!directBenchmarkAvailable()?"本机测速不可用":sampleLabel(samples[sourceSampleKey(item,probeIndex)]);
  return <View style={s.screen}><TVFocusScope rows={rows}>
   <ScrollView showsVerticalScrollIndicator={false} removeClippedSubviews={false} contentContainerStyle={{paddingBottom:64}}>
    <View style={[s.hero,{minHeight:Math.max(400,height*.7)}]}>
@@ -90,7 +105,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
    <View style={s.body}>
     {series&&detail&&<><Text style={s.heading}>选集 · {detail.episodes.length}</Text>
       {episodes.map((row,r)=><TVFocusRow key={r} style={s.row}>{row.map((_,i)=>{const index=r*episodeCols+i,active=resume?.index===index;return <TVFocusCell key={i} row={"episode"+r} index={i}>
-        <TVCinematicButton style={{width:episodeWidth,paddingHorizontal:0,paddingVertical:0,borderRadius:12,overflow:"hidden",alignItems:"stretch"}} label={"第 "+(index+1)+" 集"} selected={active} onPress={()=>onPlay(index,active?resume?.position:undefined)}>
+        <TVCinematicButton style={{width:episodeWidth,paddingHorizontal:0,paddingVertical:0,borderRadius:12,overflow:"hidden",alignItems:"stretch"}} label={"第 "+(index+1)+" 集"} selected={active} onFocus={()=>setEpisodeTarget(index)} onPress={()=>start(index,active?resume?.position:undefined)}>
           <View style={[s.episodeArt,{height:Math.round(episodeWidth*9/16)}]}>
             {artwork?.backdrop&&<Image source={{uri:artwork.backdrop}} resizeMode="cover" style={[StyleSheet.absoluteFillObject,{width:"100%",height:"100%",opacity:.25}]}/>}
             <Text style={s.episodeNumber}>{String(index+1).padStart(2,"0")}</Text>
@@ -104,13 +119,13 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
       {!!meta.directors?.length&&<Text style={s.secondary}>导演：{meta.directors.join(" / ")}</Text>}
       {!!meta.actors?.length&&<Text style={s.secondary}>主演：{meta.actors.join(" / ")}</Text>}</View>}
     <View style={s.sectionHeader}><Text style={s.heading}>播放来源 · {results.length}</Text>{loadingMore&&<ActivityIndicator color="#ddd"/>}</View>
-    {api.isLibreTV&&<Text style={s.secondary}>Apple TV 本机 · 首集直连测速</Text>}
+    {api.isLibreTV&&<><Text style={s.secondary}>Apple TV 本机 · 第 {probeIndex+1} 集直连测速{manual?" · 已锁定手动来源":""}</Text>{recommendation&&<Text style={s.secondary}>推荐：{recommendation.source_name} · {sample(recommendation)}{manual||series?" · 供手动切换":""}</Text>}</>}
     {results.length>0&&<TVFocusRow style={s.row}>
       <TVFocusCell row="source-controls" index={0}><TVCinematicButton label={expanded?"收起全部来源":"查看全部来源"} onPress={()=>setExpanded(v=>!v)}/></TVFocusCell>
       {expanded&&<TVFocusCell row="source-controls" index={1}><TVCinematicButton label={ranked?"恢复原始顺序":"按直连速度排序"} onPress={()=>setRanked(v=>!v)}/></TVFocusCell>}
     </TVFocusRow>}
-    {expanded&&sources.map((row,r)=><TVFocusRow key={r} style={s.row}>{row.map((item,i)=><TVFocusCell key={idOf(item)} row={"source"+r} index={i}><TVCinematicButton label={item.source_name} selected={selectedKey===idOf(item)} style={{width:232,alignItems:"flex-start",borderRadius:14}} onPress={()=>onSelect(item)}>
-      <Text style={s.sourceTitle} numberOfLines={1}>{selectedKey===idOf(item)?"✓ ":""}{item.source_name}</Text>
+    {expanded&&sources.map((row,r)=><TVFocusRow key={r} style={s.row}>{row.map((item,i)=><TVFocusCell key={idOf(item)} row={"source"+r} index={i}><TVCinematicButton label={item.source_name} selected={selectedKey===idOf(item)} style={{width:232,alignItems:"flex-start",borderRadius:14}} onPress={()=>{setManual(true);onSelect(item);}}>
+      <Text style={s.sourceTitle} numberOfLines={1}>{selectedKey===idOf(item)?"✓ ":""}{item.source_name}{recommendation&&idOf(recommendation)===idOf(item)?" · 推荐":""}</Text>
       <Text style={s.secondary}>{item.episodes.length} 集</Text><Text style={s.secondary} numberOfLines={2}>{sample(item)}</Text>
     </TVCinematicButton></TVFocusCell>)}</TVFocusRow>)}
    </View>
