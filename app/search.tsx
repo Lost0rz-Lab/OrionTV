@@ -23,7 +23,7 @@ import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 import { DeviceUtils } from "@/utils/DeviceUtils";
 import {groupSearchWorks,SearchWork} from "@/utils/tvSearchWorks";
 import {createSelectionHandoff} from "@/services/tvSelectionHandoff";
-import {readCatalogRelink,confirmCatalogRelink,resetCatalogRelink} from "@/services/tvCatalogAssociation";
+import {readCatalogRelink,confirmCatalogRelink,resetCatalogRelink,readCatalogAssociation} from "@/services/tvCatalogAssociation";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('SearchScreen');
@@ -139,10 +139,12 @@ export default function SearchScreen() {
   const works=useMemo(()=>grouped?groupSearchWorks(results,submittedQuery):[],[grouped,results,submittedQuery]);
   const selecting=grouped&&!!relink;
   const chooseRelink=()=>{
-    if(!relinkToken||!relinkCandidate||!results.some(x=>x.source===relinkCandidate.source&&String(x.id)===String(relinkCandidate.id)&&x.title===relinkCandidate.title))return;
-    if(confirmCatalogRelink(relinkToken,relinkCandidate))router.back();else setError("关联请求已失效，请返回影片详情重新操作");
+    if(!relinkToken||!relinkCandidate)return;
+    const selected=results.find(x=>x.source===relinkCandidate.source&&String(x.id)===String(relinkCandidate.id)&&x.title===relinkCandidate.title);
+    if(!selected?.episodes?.length){setRelinkCandidate(null);setError("该候选已不可用，请重新选择");return;}
+    if(confirmCatalogRelink(relinkToken,selected))router.back();else setError("关联请求已失效，请返回影片详情重新操作");
   };
-  const renderRelink=({item}:{item:SearchResult;index:number})=><VideoCard id={String(item.id)} source={item.source} title={item.title} poster={item.poster} year={item.year||"年份未知"} sourceName={item.source_name} workSummary={(item.type_name||"类型未知")+" · "+(item.episodes?.length?"可播放":"暂无片源")} onWorkSelect={()=>setRelinkCandidate(item)} api={api}/>;
+  const renderRelink=({item}:{item:SearchResult;index:number})=><VideoCard id={String(item.id)} source={item.source} title={item.title} poster={item.poster} year={item.year||"年份未知"} sourceName={item.source_name} workSummary={(relinkCandidate?.source===item.source&&String(relinkCandidate.id)===String(item.id)?"✓ 待确认 · ":"")+(item.type_name||"类型未知")+" · "+(item.episodes?.length?"可播放":"暂无片源")} onWorkSelect={()=>setRelinkCandidate(item)} api={api}/>;
   const renderWork=({item:work}:{item:SearchWork;index:number})=>(
     <VideoCard id={String(work.item.id)} source={work.item.source} title={work.item.title}
       poster={work.item.poster} year={work.item.year||"年份未知"} mediaType={work.identity?.type}
@@ -194,7 +196,7 @@ export default function SearchScreen() {
         {relinkCandidate&&<ThemedText>待确认：{relinkCandidate.title} · {relinkCandidate.year||"年份未知"} · {relinkCandidate.type_name||"类型未知"} · {relinkCandidate.source_name}</ThemedText>}
         <View style={{flexDirection:"row",gap:20}}>
           {relinkCandidate&&<StyledButton text="确认关联" disabled={!relinkCandidate.episodes?.length} onPress={chooseRelink}/>}
-          <StyledButton text="恢复自动匹配" onPress={()=>{if(relinkToken&&resetCatalogRelink(relinkToken))router.back();}}/>
+          {readCatalogAssociation(relink)&&<StyledButton text="恢复自动匹配" onPress={()=>{if(relinkToken&&resetCatalogRelink(relinkToken))router.back();}}/>}
           <StyledButton text="取消" onPress={()=>router.back()}/>
         </View>
       </View>}
@@ -221,6 +223,10 @@ export default function SearchScreen() {
     </>
   );
 
+  if(relinkToken&&!relink)return <ThemedView style={[commonStyles.safeContainer,commonStyles.center]}>
+    <ThemedText>重新关联请求已失效，请返回详情重新操作。</ThemedText>
+    <StyledButton text="返回" hasTVPreferredFocus onPress={()=>router.back()}/>
+  </ThemedView>;
   const content = (
     <ThemedView style={[commonStyles.container, dynamicStyles.container]}>
       {renderSearchContent()}

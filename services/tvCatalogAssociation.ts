@@ -25,7 +25,7 @@ export function readCatalogRelink(token?:string):CatalogOrigin|undefined{
 }
 export function confirmCatalogRelink(token:string,item:SearchResult):boolean{
  const origin=readCatalogRelink(token);
- if(!origin||!item.source||item.source==="douban"||!String(item.id).trim()||!item.title.trim()||!item.episodes?.length)return false;
+ if(!origin||!item.source||item.source==="douban"||item.id==null||!String(item.id).trim()||!item.title.trim()||!item.episodes?.length)return false;
  const identity=sourceWorkIdentity(item);
  const k=key(origin);associations.delete(k);associations.set(k,{source:item.source,id:String(item.id),title:item.title,year:identity?.year,type:identity?.type});
  while(associations.size>64)associations.delete(associations.keys().next().value!);

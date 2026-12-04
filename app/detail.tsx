@@ -75,7 +75,7 @@ export default function DetailScreen() {
   const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
   const startDiscovery=(forceRefresh=false)=>{
     if(!q||invalidCatalog||Platform.isTV&&(!focused||!signedIn))return;
-    void init(discoveryTitle,discoverySource,discoveryId,identity,!!association||workSelection==="1"&&!identity,forceRefresh,association?undefined:candidateToken);
+    void init(discoveryTitle,discoverySource,discoveryId,identity,!!association||workSelection==="1"&&!identity,forceRefresh||!!association,association?undefined:candidateToken);
     const current=useDetailStore.getState().controller;
     owned.current=current;
     setRequest({key:routeKey,controller:current});
@@ -112,7 +112,7 @@ export default function DetailScreen() {
     poster={typeof catalogPoster==="string"?catalogPoster:undefined} recovering={recovering}
     onSearch={searchCandidates} onBack={()=>router.back()}/>;
   if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
-    identity={identity} catalogRoute={catalogRoute} initialSourcePinned={!!association||!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={!association&&typeof catalogPoster==="string"?catalogPoster:undefined} associationLabel={association?"已手动关联 · "+association.title:undefined}
+    identity={identity} catalogRoute={catalogRoute} initialSourcePinned={!!association||!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={!association&&typeof catalogPoster==="string"?catalogPoster:undefined} associationLabel={association?"已手动关联 · "+association.title:undefined} searchLabel={origin?"重新搜索关联":"重新选择影片"}
     discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
     partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
     onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={()=>startDiscovery(true)} onSearch={searchCandidates}/>;

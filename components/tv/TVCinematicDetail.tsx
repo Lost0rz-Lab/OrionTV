@@ -20,10 +20,10 @@ import {useTVBackdrop} from "@/hooks/useTVBackdrop";
 import {heroMinHeight} from "@/utils/tvPresentationPolicy";
 import TVCinematicButton from "./TVCinematicButton";
 
-type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogRoute?:boolean;catalogPoster?:string;associationLabel?:string;initialSourcePinned?:boolean;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution,explicit?:boolean)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void;onSearch?:()=>void};
+type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogRoute?:boolean;catalogPoster?:string;associationLabel?:string;searchLabel?:string;initialSourcePinned?:boolean;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution,explicit?:boolean)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void;onSearch?:()=>void};
 const chunk=<T,>(items:T[],n:number)=>Array.from({length:Math.ceil(items.length/n)},(_,i)=>items.slice(i*n,(i+1)*n));
 const idOf=(x:SearchResultWithResolution)=>x.source+":"+x.id;
-export default function TVCinematicDetail({detail,results,identity,catalogRoute,catalogPoster,associationLabel,initialSourcePinned,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack,onSearch}:Props){
+export default function TVCinematicDetail({detail,results,identity,catalogRoute,catalogPoster,associationLabel,searchLabel,initialSourcePinned,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack,onSearch}:Props){
  const {width,height}=useWindowDimensions(),focused=useIsFocused();
  const base=useSettingsStore(s=>s.apiBaseUrl),scope=storageConfig.scope;
  const valid=identity&&(!detail||matchesCatalogIdentity(detail,identity))?identity:undefined;
@@ -36,7 +36,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogRoute,
  if(fallback.current.key!==workKey)fallback.current={key:workKey,poster:poster||detail?.poster,desc:detail?.desc};
  if(!fallback.current.poster&&detail?.poster)fallback.current.poster=detail.poster;
  if(!fallback.current.desc&&detail?.desc)fallback.current.desc=detail.desc;
- const artwork=useTVArtwork({type:type||"movie",title,year,active:focused&&!!type});
+ const artwork=useTVArtwork({type:type||"movie",title,year,active:focused&&!!type&&!associationLabel});
  const meta=useTVDoubanDetail(valid?.doubanId,valid?.type||"movie",title,year,focused)?.data;
  const [failedLogo,setFailedLogo]=useState("");
  const logo=artwork?.logo&&failedLogo!==artwork.logo?artwork.logo:undefined;
@@ -85,7 +85,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogRoute,
    ...(catalogNeedsChoice&&detail&&!explicitlySelected?[{label:"选择当前影片片源",fn:()=>setExpanded(true)}]:[]),
    ...(detail?[{label:favorite?"♥ 已收藏":"♡ 收藏",fn:onFavorite}]:[]),
    ...(!loadingMore&&(partial||discoveryError)?[{label:"重新搜索片源",fn:onRetry}]:[]),
-   ...(onSearch?[{label:"重新搜索关联",fn:onSearch}]:[])];
+   ...(onSearch?[{label:searchLabel||"重新搜索关联",fn:onSearch}]:[])];
  const rows=[{key:"actions",count:actions.length},{key:"source-controls",count:results.length?(expanded&&api.isLibreTV?2:1):0},...(expanded?sources.map((r,i)=>({key:"source"+i,count:r.length})):[]),...(series&&playable?episodes.map((r,i)=>({key:"episode"+i,count:r.length})):[])];
  const sample=(item:SearchResultWithResolution)=>!api.isLibreTV?"":!directEpisode(item,probeIndex)?"无 HTTPS 直连":!directBenchmarkAvailable()?"本机测速不可用":sampleLabel(samples[sourceSampleKey(item,probeIndex)]);
  const [failedPoster,setFailedPoster]=useState("");
