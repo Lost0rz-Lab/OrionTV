@@ -19,8 +19,9 @@ function PaletteImage({source,cover,onError,onReady,onPalette}:{source:ImageSour
 }
 function useArt(backdrop?:string,poster?:ImageSourcePropType){
  const [failed,setFailed]=useState("");
+ const live=useRef(backdrop);live.current=backdrop;
  const art=backdrop&&failed!==backdrop?backdrop:undefined;
- return {art,source:art?{uri:art}:poster,fail:()=>{if(art)setFailed(art);}};
+ return {art,source:art?{uri:art}:poster,fail:()=>{if(art&&live.current===art)setFailed(art);}};
 }
 // Image-derived ambient light across the page; no fixed palette or stretched foreground poster.
 export function TVPageAmbient({backdrop,poster,onPosterError,palette=neutralPalette}:Art){

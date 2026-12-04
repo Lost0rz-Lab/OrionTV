@@ -3,6 +3,8 @@ import { View, Text, Image, StyleSheet, Pressable, TouchableOpacity, Alert, Anim
 import { useRouter } from "expo-router";
 import { Star, Play } from "lucide-react-native";
 import { PlayRecordManager } from "@/services/storage";
+import {storageConfig} from "@/services/storageConfig";
+import useAuthStore from "@/stores/authStore";
 import { API } from "@/services/api";
 import { ThemedText } from "@/components/ThemedText";
 import { Colors } from "@/constants/Colors";
@@ -121,6 +123,8 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       if (progress === undefined) return;
 
       longPressTriggered.current = true;
+      const base=api.baseURL,scope=storageConfig.scope,storageType=storageConfig.getStorageType();
+      const current=()=>useAuthStore.getState().isLoggedIn&&api.baseURL===base&&storageConfig.scope===scope&&storageConfig.getStorageType()===storageType;
 
       // Show confirmation dialog to delete play record
       Alert.alert("删除观看记录", `确定要删除"${title}"的观看记录吗？`, [
@@ -134,7 +138,9 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           onPress: async () => {
             try {
               // Delete from local storage
+              if(!current())throw Error("HISTORY_SCOPE_CHANGED");
               await PlayRecordManager.removeHistory(source, id);
+              if(!current())return;
 
               // Call the onRecordDeleted callback
               if (onRecordDeleted) {
@@ -163,6 +169,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
         <Pressable
           {...focusTarget}
           android_ripple={Platform.isTV || deviceType !== 'tv' ? { color: 'transparent' } : { color: Colors.dark.link }}
+          onPressIn={()=>{longPressTriggered.current=false;}}
           onPress={handlePress}
           onLongPress={handleLongPress}
           onFocus={handleFocus}

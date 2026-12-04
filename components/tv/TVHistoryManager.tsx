@@ -1,5 +1,5 @@
 import React,{useCallback,useEffect,useRef,useState} from "react";
-import {ActivityIndicator,FlatList,Image,StyleSheet,Text,View} from "react-native";
+import {ActivityIndicator,BackHandler,FlatList,Image,StyleSheet,Text,View} from "react-native";
 import {api} from "@/services/api";
 import {PlayRecord,PlayRecordManager} from "@/services/storage";
 import {storageConfig} from "@/services/storageConfig";
@@ -40,17 +40,18 @@ export default function TVHistoryManager({onClose}:{onClose:()=>void}){
    }catch{if(alive.current&&current())setError("删除失败，请重试");}
    finally{mutation.current=false;if(alive.current&&current())setBusy(false);}
  };
+ useEffect(()=>{const sub=BackHandler.addEventListener("hardwareBackPress",()=>{if(mutation.current)return true;if(pending){setPending(null);setError("");}else onClose();return true;});return()=>sub.remove();},[pending,onClose]);
  const controls=pending?2:loading||busy?1:error?2:entries.length?2:1;
  const rows=[{key:"controls",count:controls},...(!pending&&!loading&&!busy&&!error?entries.map(e=>({key:e.key,count:1})):[])];
  return <View style={s.screen}><TVFocusScope rows={rows}>
    <Text style={s.title}>观看历史管理</Text>
-   {pending?<><Text style={s.message}>{pending.kind==="all"?"清空当前账号或本机的全部观看记录？":"删除《"+pending.entry.record.title+"》的观看记录？"} 续播进度将被移除，收藏和播放器偏好保留。</Text>
+   {pending?<><Text style={s.message}>{pending.kind==="all"?"清空当前存储范围内的全部观看记录？":"删除《"+pending.entry.record.title+"》的观看记录？"} 续播进度将被移除，收藏和播放器偏好保留。</Text>
      {!!error&&<Text style={s.message}>{error}</Text>}
      <TVFocusRow style={s.row}><TVFocusCell row="controls" index={0}><StyledButton text="取消" onPress={()=>{if(!mutation.current){setPending(null);setError("");}}} hasTVPreferredFocus/></TVFocusCell><TVFocusCell row="controls" index={1}><StyledButton text={busy?"正在删除…":"确认删除"} onPress={()=>void confirm()}/></TVFocusCell></TVFocusRow>
    </>:<>
     <TVFocusRow style={s.row}><TVFocusCell row="controls" index={0}><StyledButton text="完成" onPress={()=>{if(!mutation.current)onClose();}} hasTVPreferredFocus/></TVFocusCell>
      {!loading&&!busy&&(error||entries.length>0)&&<TVFocusCell row="controls" index={1}><StyledButton text={error?"重新加载":"清空全部历史"} onPress={()=>error?void reload():setPending({kind:"all"})}/></TVFocusCell>}</TVFocusRow>
-    {loading?<ActivityIndicator color="#fff"/>:error?<Text style={s.message}>{error}</Text>:<FlatList data={entries} keyExtractor={e=>e.key} removeClippedSubviews={false} contentContainerStyle={{paddingBottom:32}} ListEmptyComponent={<Text style={s.message}>暂无观看历史</Text>} renderItem={({item})=><TVFocusRow style={s.entry}>
+    {loading?<ActivityIndicator color="#fff"/>:error?<Text style={s.message}>{error}</Text>:<FlatList style={{flex:1}} data={entries} keyExtractor={e=>e.key} removeClippedSubviews={false} contentContainerStyle={{paddingBottom:32}} ListEmptyComponent={<Text style={s.message}>暂无观看历史</Text>} renderItem={({item})=><TVFocusRow style={s.entry}>
       <Image source={api.getImageSource(item.record.cover||"")} resizeMode="contain" style={s.poster}/>
       <View style={{flex:1}}><Text style={s.name} numberOfLines={1}>{item.record.title}</Text><Text style={s.message} numberOfLines={1}>{[item.record.source_name,item.record.year,item.record.total_episodes>1?"第 "+item.record.index+" 集":""].filter(Boolean).join(" · ")}</Text></View>
       <TVFocusCell row={item.key} index={0}><StyledButton text="删除" onPress={()=>setPending({kind:"one",entry:item})}/></TVFocusCell>

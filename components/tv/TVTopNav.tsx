@@ -1,5 +1,5 @@
 import React from "react";
-import {StyleSheet,Text,View} from "react-native";
+import {StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useRouter} from "expo-router";
 import useAuthStore from "@/stores/authStore";
 import {TVChannel} from "@/utils/tvChannels";
@@ -25,7 +25,8 @@ export function useTVNav(current:TVNavPage,signedIn:boolean){
  return {left,right,count:left.length+right.length};
 }
 export default function TVTopNav({nav,signedIn}:{nav:ReturnType<typeof useTVNav>;signedIn:boolean}){
- const render=(n:typeof nav.left[number],i:number)=><TVFocusCell key={n.label} row="nav" index={i}><StyledButton text={n.label} onPress={n.selected?()=>{}:n.action} isSelected={n.selected} hasTVPreferredFocus={i===0&&!signedIn} textStyle={s.text} style={s.button}/></TVFocusCell>;
- return <TVFocusRow style={s.nav}><Text style={s.brand}>OrionTV</Text><View style={s.group}>{nav.left.map(render)}</View><View style={{flex:1}}/><View style={s.group}>{nav.right.map((n,i)=>render(n,nav.left.length+i))}</View></TVFocusRow>;
+ const {width}=useWindowDimensions(),compact=width<1500;
+ const render=(n:typeof nav.left[number],i:number)=><TVFocusCell key={n.label} row="nav" index={i}><StyledButton text={n.label} onPress={n.selected?()=>{}:n.action} isSelected={n.selected} hasTVPreferredFocus={i===0&&!signedIn} textStyle={[s.text,compact&&{fontSize:16}]} style={[s.button,compact&&{minWidth:0,paddingHorizontal:0}]}/></TVFocusCell>;
+ return <TVFocusRow style={[s.nav,compact&&{paddingHorizontal:24,gap:8}]}><Text style={[s.brand,compact&&{fontSize:24}]}>OrionTV</Text><View style={s.group}>{nav.left.map(render)}</View><View style={{flex:1}}/><View style={s.group}>{nav.right.map((n,i)=>render(n,nav.left.length+i))}</View></TVFocusRow>;
 }
 const s=StyleSheet.create({nav:{flexDirection:"row",alignItems:"center",paddingHorizontal:36,paddingVertical:10,gap:12},brand:{fontSize:30,fontWeight:"800",color:"#fff"},group:{flexDirection:"row",alignItems:"center",gap:6},button:{minWidth:62,paddingHorizontal:12},text:{fontSize:18,fontWeight:"600"}});

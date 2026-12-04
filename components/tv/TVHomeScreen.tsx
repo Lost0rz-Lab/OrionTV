@@ -28,6 +28,10 @@ export default function TVHomeScreen(){
   const router=useRouter(),{width,height}=useWindowDimensions();
   const {definitions,rows,records,more,refreshShelf,refreshRecords,signedIn}=useTVHomeCatalog();
   const screenFocused=useIsFocused();
+  const historyScope=JSON.stringify([api.baseURL,storageConfig.scope,storageConfig.getStorageType(),signedIn]);
+  const [manageScope,setManageScope]=useState("");
+  useEffect(()=>{setManageScope(previous=>previous===historyScope?previous:"");},[historyScope]);
+  const managing=signedIn&&manageScope===historyScope;
   const metadataSupported=useSettingsStore(s=>s.serverConfig?.Capabilities?.doubanDetail===true);
   const config=useApiConfig();
   
@@ -51,9 +55,9 @@ export default function TVHomeScreen(){
   const heroes=pool.slice(heroBatch*10,heroBatch*10+10);
   const hero=heroes[heroIndex%Math.max(1,heroes.length)];
   const heroKey=hero?storageConfig.scope+"|"+hero.mediaType+"|"+hero.id:"";
-  const meta=useTVDoubanDetail(hero?.doubanId,hero?.mediaType||"movie",hero?.title||"",hero?.year||"",signedIn&&screenFocused);
+  const meta=useTVDoubanDetail(hero?.doubanId,hero?.mediaType||"movie",hero?.title||"",hero?.year||"",signedIn&&screenFocused&&!managing);
   const detail=meta?.data;
-  const artwork=useTVArtwork({type:hero?.mediaType||"movie",title:hero?.title||"",year:detail?.year||hero?.year||"",active:signedIn&&screenFocused&&!!hero});
+  const artwork=useTVArtwork({type:hero?.mediaType||"movie",title:hero?.title||"",year:detail?.year||hero?.year||"",active:signedIn&&screenFocused&&!managing&&!!hero});
   const [failedLogo,setFailedLogo]=useState("");
   const logo=artwork?.logo&&failedLogo!==artwork.logo?artwork.logo:undefined;
   useEffect(()=>{
@@ -62,10 +66,10 @@ export default function TVHomeScreen(){
     return ()=>{current=false;};
   },[heroKey,signedIn,screenFocused]);
   useEffect(()=>{
-    if(!screenFocused||heroPaused||heroes.length<2)return;
+    if(!screenFocused||managing||heroPaused||heroes.length<2)return;
     const timer=setInterval(()=>setHeroIndex(i=>(i+1)%heroes.length),7500);
     return ()=>clearInterval(timer);
-  },[screenFocused,heroPaused,heroes.length,heroCategory]);
+  },[screenFocused,managing,heroPaused,heroes.length,heroCategory]);
   const move=(delta:number)=>setHeroIndex(i=>(i+delta+heroes.length)%Math.max(1,heroes.length));
   const cycleCategory=()=>{
     if(!definitions.length)return;
@@ -94,8 +98,6 @@ export default function TVHomeScreen(){
   const shelves=[...definitions].sort((a,b)=>(a.key==="tv-hot"?-1:b.key==="tv-hot"?1:0));
   const showHero=!!hero;
   const showRecords=records.length>0;
-  const historyScope=JSON.stringify([api.baseURL,storageConfig.scope,signedIn]);
-  const [manageScope,setManageScope]=useState("");
   const nav=useTVNav("home",signedIn);
   const focusRows=[{key:"nav",count:nav.count},
     ...(showHero?[{key:"hero-top",count:2},{key:"hero-actions",count:2},{key:"hero",count:3}]:[]),
@@ -125,7 +127,7 @@ export default function TVHomeScreen(){
       </TVFocusRow>
     </View>
   );
-  if(signedIn&&manageScope===historyScope)return <TVHistoryManager key={historyScope} onClose={()=>{setManageScope("");void refreshRecords();}}/>;
+  if(managing)return <TVHistoryManager key={historyScope} onClose={()=>{setManageScope("");void refreshRecords();}}/>;
   return <View style={styles.screen}>
     {showHero&&<TVPageAmbient palette={palette} backdrop={backdrop.landscape?backdrop.backdrop:undefined} poster={displayArt} onPosterError={onPosterError}/>}
     <TVFocusScope rows={focusRows}>
