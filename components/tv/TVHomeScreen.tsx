@@ -6,6 +6,7 @@ import {useTVDoubanDetail} from "@/hooks/useTVDoubanDetail";
 import {api} from "@/services/api";
 import {useTVArtwork} from "@/hooks/useTVArtwork";
 import TVCinematicBackground,{TVPageAmbient} from "./TVCinematicBackground";
+import {useTVPalette} from "@/hooks/useTVPalette";
 import {FavoriteManager} from "@/services/storage";
 import {storageConfig} from "@/services/storageConfig";
 import {useIsFocused} from "@react-navigation/native";
@@ -80,6 +81,7 @@ export default function TVHomeScreen(){
   const heroImage=hero?api.getImageSource(hero.poster.replace("/s_ratio_poster/public/","/m_ratio_poster/public/")):undefined;
   const [largeFailed,setLargeFailed]=useState("");
   const art=hero&&largeFailed===heroKey?api.getImageSource(hero.poster):heroImage;
+  const {palette,onPalette}=useTVPalette(JSON.stringify([heroKey,artwork?.backdrop,art?.uri]));
   const shelves=[...definitions].sort((a,b)=>(a.key==="tv-hot"?-1:b.key==="tv-hot"?1:0));
   const showHero=!!hero;
   const showRecords=records.length>0;
@@ -112,7 +114,7 @@ export default function TVHomeScreen(){
     </View>
   );
   return <View style={styles.screen}>
-    {showHero&&<TVPageAmbient backdrop={artwork?.backdrop} poster={art} onPosterError={()=>setLargeFailed(heroKey)}/>}
+    {showHero&&<TVPageAmbient palette={palette} backdrop={artwork?.backdrop} poster={art} onPosterError={()=>setLargeFailed(heroKey)}/>}
     <TVFocusScope rows={focusRows}>
       <TVTopNav nav={nav} signedIn={signedIn}/>
       {!config.isConfigured||!config.isValid?(
@@ -125,13 +127,13 @@ export default function TVHomeScreen(){
             contentContainerStyle={styles.contentPadding}>
             {showHero&&hero&&(
               <View style={[styles.hero,{height:Math.max(480,height*.76)}]}>
-                <TVCinematicBackground backdrop={artwork?.backdrop} poster={art} onPosterError={()=>setLargeFailed(heroKey)}/>
+                <TVCinematicBackground palette={palette} onPalette={onPalette} backdrop={artwork?.backdrop} poster={art} onPosterError={()=>setLargeFailed(heroKey)}/>
                 <TVFocusRow style={styles.heroTop}>
                   <TVFocusCell row="hero-top" index={0}><StyledButton {...heroFocus} text={(category?.title||"热门电影")+" ▾"} onPress={cycleCategory}/></TVFocusCell>
                   <TVFocusCell row="hero-top" index={1}><StyledButton {...heroFocus} text="换一批" onPress={()=>{if(category){if((heroBatch+1)*10<pool.length){setHeroBatch(b=>b+1);setHeroIndex(0);if(rows[category.key]?.more)more(category);}else if(rows[category.key]?.more){more(category);}else{setHeroBatch(0);setHeroIndex(0);refreshShelf(category);}}}}/></TVFocusCell>
                 </TVFocusRow>
                 <View style={styles.heroText}>
-                  <Text style={styles.kicker}>豆瓣 · {category?.title||"精选推荐"}</Text>
+                  <Text style={[styles.kicker,{color:palette.accent}]}>豆瓣 · {category?.title||"精选推荐"}</Text>
                   {logo?<Image source={{uri:logo}} resizeMode="contain" style={{width:"95%",height:108,marginBottom:16}} onError={()=>setFailedLogo(logo)}/>:<Text numberOfLines={2} style={styles.heroTitle}>{detail?.title||hero.title}</Text>}
                   <Text numberOfLines={2} style={styles.heroMeta}>{[detail?.rating||hero.rate?"豆瓣 "+(detail?.rating||hero.rate)+" / 10":null,detail?.year||hero.year,
                     ...(detail?.genres||[]).slice(0,3),detail?.ratingCount?detail.ratingCount.toLocaleString()+" 人评价":null].filter(Boolean).join("  ·  ")||"热门推荐"}</Text>

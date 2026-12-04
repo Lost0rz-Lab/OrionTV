@@ -55,3 +55,20 @@ test("artwork contract rejects mismatched identity and external image origins",(
  expect(()=>decodeMediaArtwork(base,"tv","Example","2020")).toThrow("ARTWORK_IDENTITY_MISMATCH");
  expect(decodeMediaArtwork({status:"disabled"},"movie","Example","2020")).toEqual({status:"disabled"});
 });
+
+import {paletteFromPixels,neutralPalette} from "../tvArtworkPalette";
+test("artwork palette follows real warm and cool pixels and ignores transparent borders",()=>{
+ const red=paletteFromPixels([0,0,0,0,180,48,36,255,180,48,36,255,255,255,255,255]);
+ const blue=paletteFromPixels([36,100,180,255,36,100,180,255]);
+ expect(red.base).toBe("#52221d");
+ expect(blue.base).toBe("#1d3552");
+ expect(red.panel).not.toBe(blue.panel);
+ expect(paletteFromPixels([0,0,0,0,255,255,255,255])).toEqual(neutralPalette);
+ expect(paletteFromPixels([NaN,1,1,255])).toEqual(neutralPalette);
+});
+test("collapsed source row precedes the compact episode grid",()=>{
+ const rows=[{key:"actions",count:3},{key:"source-controls",count:1},{key:"episode0",count:10},{key:"episode1",count:2}];
+ expect(verticalTarget(rows,{row:"actions",index:2},1)).toEqual({row:"source-controls",index:0});
+ expect(verticalTarget(rows,{row:"source-controls",index:0},1)).toEqual({row:"episode0",index:0});
+ expect(verticalTarget(rows,{row:"episode0",index:8},1)).toEqual({row:"episode1",index:0});
+});
