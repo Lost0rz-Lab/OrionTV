@@ -4,7 +4,7 @@ import { getResolutionFromM3U8 } from "@/services/m3u8";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { FavoriteManager } from "@/services/storage";
 import Logger from "@/utils/Logger";
-import {CatalogIdentity, matchesCatalogIdentity} from "@/utils/tvMediaIdentity";
+import {CatalogIdentity, matchesCatalogIdentity, sameSourceWork} from "@/utils/tvMediaIdentity";
 
 const logger = Logger.withTag('DetailStore');
 
@@ -81,8 +81,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
       const enabled = (x: SearchResult) => videoSource.enabledAll || videoSource.sources[x.source];
       const playable = (x: SearchResult) => Array.isArray(x.episodes) && x.episodes.length > 0;
       const matches = (x: SearchResult) => x.title === q && enabled(x) && (!identity || matchesCatalogIdentity(x,identity));
-      const sameWork = (x: SearchResult, y: SearchResult) => x.title === y.title &&
-        !!y.year && x.year === y.year && !!y.type_name && x.type_name === y.type_name;
+      const sameWork = sameSourceWork;
       const publish = (items: SearchResult[]) => {
         if (!current()) return;
         const candidates = items.filter(matches);
@@ -123,7 +122,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
           if (exactRequested) {
             const exact = await api.getVideoDetail(preferredSource!, id!, signal);
             if (!current()) return;
-            if (String(exact.id) !== String(id) || exact.source !== preferredSource) throw new Error("DETAIL_ID_MISMATCH");
+            if (String(exact.id) !== String(id) || exact.source !== preferredSource || exact.title!==q || (identity&&!matchesCatalogIdentity(exact,identity))) throw new Error("DETAIL_ID_MISMATCH");
             selected = {...exact, episodes:exact.episodes || [], year:exact.year || ""} as SearchResult;
             publish([selected]);
           }
@@ -153,7 +152,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
         if (current() && !get().detail) set({error:"未找到可播放片源，请重试"});
       } catch (error) {
         if (current()) set({sourceSearchPartial:true,
-          error:get().detail ? null : "片源搜索失败，请检查网络后重试"});
+          error:get().detail ? null : error instanceof Error&&error.message==="DETAIL_ID_MISMATCH" ? "影片身份不一致，请返回重新选择" : "片源搜索失败，请检查网络后重试"});
       } finally {
         if (deadline !== undefined) clearTimeout(deadline);
         if (abortDiscovery) signal.removeEventListener("abort", abortDiscovery);

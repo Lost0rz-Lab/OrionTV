@@ -25,6 +25,8 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   mediaType?: "movie"|"tv";
   doubanId?: string;
   sourceName?: string;
+  searchWork?: boolean;
+  workSummary?: string;
   progress?: number; // 播放进度，0-1之间的小数
   playTime?: number; // 播放时间 in ms
   episodeIndex?: number; // 剧集索引
@@ -46,6 +48,8 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       mediaType,
       doubanId,
       sourceName,
+      searchWork,
+      workSummary,
       progress,
       episodeIndex,
       totalEpisodes,
@@ -85,7 +89,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       } else {
         router.push({
           pathname: "/detail",
-          params: { source, q: title, ...(source !== "douban" ? { id } : {doubanId:doubanId||"",mediaType:mediaType||"",year:year||"",catalogPoster:poster}) },
+          params: { source, q: title, ...(source !== "douban" ? { id, ...(searchWork?{workSelection:"1",mediaType:mediaType||"",year:year||"",catalogPoster:poster}:{}) } : {doubanId:doubanId||"",mediaType:mediaType||"",year:year||"",catalogPoster:poster}) },
         });
       }
     };
@@ -222,6 +226,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           </View>
           <View style={styles.infoContainer}>
             <ThemedText numberOfLines={1}>{title}</ThemedText>
+            {workSummary&&<ThemedText numberOfLines={2} style={styles.continueLabel}>{workSummary}</ThemedText>}
             {isContinueWatching && (
               <View style={styles.infoRow}>
                 <ThemedText style={styles.continueLabel}>

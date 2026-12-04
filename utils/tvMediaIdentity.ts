@@ -11,5 +11,14 @@ export function explicitMediaType(category?:string):"movie"|"tv"|undefined{
 }
 export function matchesCatalogIdentity(item:{title:string;year?:string;type_name?:string},identity:CatalogIdentity){
   const type=explicitMediaType(item.type_name);
-  return item.title===identity.title&&item.year===identity.year&&(!type||type===identity.type);
+  return item.title===identity.title&&item.year===identity.year&&type===identity.type;
+}
+
+// A missing year/type never becomes a wildcard. Keep such records separate.
+export function sourceWorkIdentity(item:{title:string;year?:string;type_name?:string}):CatalogIdentity|undefined{
+  return validCatalogIdentity(item.title,explicitMediaType(item.type_name),item.year,undefined);
+}
+export function sameSourceWork(a:{title:string;year?:string;type_name?:string},b:{title:string;year?:string;type_name?:string}){
+  const identity=sourceWorkIdentity(b);
+  return !!identity&&matchesCatalogIdentity(a,identity);
 }

@@ -9,6 +9,7 @@ import { TVFocusScope, TVFocusRow, TVFocusCell } from "@/components/tv/TVFocusSc
 interface CustomScrollViewProps {
   data: any[];
   renderItem: ({ item, index }: { item: any; index: number }) => React.ReactNode;
+  keyExtractor?: (item:any,index:number)=>string;
   numColumns?: number; // 如果不提供，将使用响应式默认值
   loading?: boolean;
   loadingMore?: boolean;
@@ -22,6 +23,7 @@ interface CustomScrollViewProps {
 const CustomScrollView: React.FC<CustomScrollViewProps> = ({
   data,
   renderItem,
+  keyExtractor,
   numColumns,
   loading = false,
   loadingMore = false,
@@ -193,7 +195,7 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
                     const itemStyle = isLastItemInPartialRow ? dynamicStyles.itemContainer : dynamicStyles.itemWithMargin;
 
                     const cardProps = {
-                      key: actualIndex,
+                      key: keyExtractor?keyExtractor(item,actualIndex):actualIndex,
                       style: isFullRow ? dynamicStyles.itemContainer : itemStyle,
                     };
 

@@ -1,5 +1,5 @@
 import Toast from "react-native-toast-message";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import { View, TextInput, StyleSheet, Alert, Keyboard, TouchableOpacity } from "react-native";
 import { ThemedView } from "@/components/ThemedView";
 import { ThemedText } from "@/components/ThemedText";
@@ -19,6 +19,7 @@ import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
 import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 import { DeviceUtils } from "@/utils/DeviceUtils";
+import {groupSearchWorks,SearchWork} from "@/utils/tvSearchWorks";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('SearchScreen');
@@ -26,6 +27,7 @@ const logger = Logger.withTag('SearchScreen');
 export default function SearchScreen() {
   const [keyword, setKeyword] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [submittedQuery,setSubmittedQuery]=useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const textInputRef = useRef<TextInput>(null);
@@ -71,6 +73,7 @@ export default function SearchScreen() {
     const controller = new AbortController();
     searchController.current = controller;
     setResults([]);
+    setSubmittedQuery(term.trim());
     setLoading(true);
     setError(null);
     try {
@@ -118,6 +121,14 @@ export default function SearchScreen() {
     />
   );
 
+  const grouped=deviceType==="tv"&&api.isLibreTV;
+  const works=useMemo(()=>grouped?groupSearchWorks(results,submittedQuery):[],[grouped,results,submittedQuery]);
+  const renderWork=({item:work}:{item:SearchWork;index:number})=>(
+    <VideoCard id={String(work.item.id)} source={work.item.source} title={work.item.title}
+      poster={work.item.poster} year={work.item.year||"年份未知"} mediaType={work.identity?.type}
+      searchWork workSummary={work.identity?(work.identity.type==="movie"?"电影":"剧集")+" · "+work.sourceCount+" 个来源":"待确认 · "+(work.item.type_name||work.item.source_name)} api={api}/>
+  );
+
   // 动态样式
   const dynamicStyles = createResponsiveStyles(deviceType, spacing);
 
@@ -157,6 +168,7 @@ export default function SearchScreen() {
         )}
       </View>
 
+      {grouped&&works.length>0&&<ThemedText>找到 {works.length} 部候选作品 · 请选择影片</ThemedText>}
       {loading && results.length > 0 && <ThemedText>正在继续搜索其他来源…</ThemedText>}
       {error && results.length > 0 && <ThemedText style={dynamicStyles.errorText}>{error}</ThemedText>}
       {loading && results.length === 0 ? (
@@ -167,8 +179,9 @@ export default function SearchScreen() {
         </View>
       ) : (
         <CustomScrollView
-          data={results}
-          renderItem={renderItem}
+          data={grouped?works:results}
+          renderItem={grouped?renderWork:renderItem}
+          keyExtractor={grouped?(item:SearchWork)=>item.key:undefined}
           loading={loading && results.length === 0}
           error={results.length ? null : error}
           emptyMessage="输入关键词开始搜索"

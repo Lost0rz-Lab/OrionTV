@@ -19,9 +19,10 @@ import { validCatalogIdentity } from "@/utils/tvMediaIdentity";
 import type {SearchResultWithResolution} from "@/stores/detailStore";
 
 export default function DetailScreen() {
-  const { q, source, id, doubanId, mediaType, year, catalogPoster } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string }>();
+  const { q, source, id, doubanId, mediaType, year, catalogPoster, workSelection } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string; workSelection?:string }>();
   const router = useRouter(),focused=useIsFocused();
-  const identity = Platform.isTV && source==="douban" ? validCatalogIdentity(q,mediaType,year,doubanId) : undefined;
+  const identity = Platform.isTV && (source==="douban"||workSelection==="1") ? validCatalogIdentity(q,mediaType,year,source==="douban"?doubanId:undefined) : undefined;
+  const invalidCatalog=Platform.isTV&&source==="douban"&&!identity;
 
   // 响应式布局配置
   const responsiveConfig = useResponsiveLayout();
@@ -42,11 +43,11 @@ export default function DetailScreen() {
     toggleFavorite,
   } = useDetailStore();
 
-  const routeKey=JSON.stringify([q,source,id,mediaType,year,doubanId]);
+  const routeKey=JSON.stringify([q,source,id,mediaType,year,doubanId,workSelection]);
   const owned=useRef<AbortController|null>(null);
   const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
   const startDiscovery=()=>{
-    if(!q)return;
+    if(!q||invalidCatalog)return;
     void init(q,source,id,identity);
     const current=useDetailStore.getState().controller;
     owned.current=current;
@@ -68,8 +69,12 @@ export default function DetailScreen() {
     router.push({pathname:"/play",params:{title:target.title,source:target.source,id:String(target.id),
       episodeIndex:String(episodeIndex),...(position!==undefined?{position:String(position)}:{})}});
   };
+  if(invalidCatalog)return <ThemedView style={[commonStyles.safeContainer,commonStyles.center]}>
+    <ThemedText type="subtitle">推荐影片身份信息不完整，无法安全匹配片源</ThemedText>
+    <StyledButton text="返回" onPress={()=>router.back()} hasTVPreferredFocus />
+  </ThemedView>;
   if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
-    identity={identity} initialSourcePinned={!!source&&source!=="douban"&&!!id} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
+    identity={identity} initialSourcePinned={!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
     discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
     partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
     onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={startDiscovery}/>;

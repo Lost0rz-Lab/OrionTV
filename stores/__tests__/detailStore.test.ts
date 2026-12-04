@@ -101,3 +101,18 @@ test("exact source detail renders before discovery and does not substitute a dif
   await work;
   expect(detail.getState().searchResults.map(x=>x.source)).toEqual(["a","b"]);
 });
+
+test("catalog only accepts explicit matching type/year and merges equivalent movie categories",async()=>{
+ const a=movie("a"),b={...movie("b"),type_name:"剧情片"},unknown={...movie("unknown"),type_name:undefined},series={...movie("series"),type_name:"国产剧"};
+ jest.spyOn(api,"searchVideos").mockResolvedValue({results:[unknown,series,a,b,movie("old","Test","1999")]});
+ await detail.getState().init("Test","douban",undefined,{title:"Test",year:"2024",type:"movie"});
+ expect(detail.getState().searchResults.map(x=>x.source)).toEqual(["a","b"]);
+});
+test("exact work selection rejects mismatched detail instead of falling back by title",async()=>{
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue(movie("a","Test","1999","42"));
+ const search=jest.spyOn(api,"searchVideos");
+ await detail.getState().init("Test","a","42",{title:"Test",year:"2024",type:"movie"});
+ expect(detail.getState().detail).toBeNull();
+ expect(detail.getState().error).toContain("身份不一致");
+ expect(search).not.toHaveBeenCalled();
+});
