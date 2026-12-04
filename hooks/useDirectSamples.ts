@@ -4,6 +4,7 @@ import {api,SearchResult} from "@/services/api";
 import {benchmarkDirect,directBenchmarkAvailable,sourceSampleKey,DirectSample,directEpisode,DirectBenchmarkSession,createDirectBenchmarkSession} from "@/services/directBenchmark";
 import {storageConfig} from "@/services/storageConfig";
 
+const EMPTY_SAMPLES:Record<string,DirectSample>={};
 type Scheduler={active:boolean;running:Map<string,AbortController>;pending:Map<string,SearchResult>;samples:Record<string,DirectSample>;pump:()=>void};
 export function useDirectSamples(results:SearchResult[],index:number,enabled:boolean,session?:DirectBenchmarkSession){
   const scope=JSON.stringify([api.sessionScopeKey,storageConfig.scope]);
@@ -44,7 +45,7 @@ export function useDirectSamples(results:SearchResult[],index:number,enabled:boo
     const timer=setTimeout(()=>s.pump(),300);
     return()=>clearTimeout(timer);
   },[signature,scope,index,enabled,revision,actual]);
-  return enabled&&state?.scope===scope&&state.session===actual&&state.index===index?Object.fromEntries(Object.entries(state.samples).filter(([,v])=>freshSample(v))):{};
+  return useMemo(()=>enabled&&state?.scope===scope&&state.session===actual&&state.index===index?Object.fromEntries(Object.entries(state.samples).filter(([,v])=>freshSample(v))):EMPTY_SAMPLES,[enabled,state,scope,actual,index,revision]);
 }
 export function rankDirect<T extends SearchResult>(items:T[],samples:Record<string,DirectSample>,index:number):T[]{
   const score=(item:T)=>{

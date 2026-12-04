@@ -605,31 +605,33 @@ export class API {
       cursor = typeof page.nextCursor === "string" ? page.nextCursor : null;
       if (cursors.size >= 84 && cursor) { partial = true; break; }
     } while (cursor !== null);
-    while (pending.length) {
-      assertActive();
-      const batch = pending.splice(0, 3);
-      const pages = await Promise.all(batch.map(async task => {
-        try {
-          const path = "/api/search/one?q=" + encodeURIComponent(query) +
-            "&resourceId=" + encodeURIComponent(task.source) + "&page=" + task.page;
-          const page = await (await this._fetch(path, { signal })).json();
-          return { task, page };
-        } catch (error) {
-          assertActive();
-          if (error instanceof Error && error.message === "UNAUTHORIZED") throw error;
-          return { task, page: null };
+    // Independent workers publish completed pages immediately and refill their own slots.
+    // Fatal failures stop the whole pagination phase, including already running requests.
+    const pageController=new AbortController();
+    const abortPages=()=>pageController.abort();
+    signal?.addEventListener("abort",abortPages,{once:true});if(signal?.aborted)abortPages();
+    const worker=async()=>{
+      try{
+        while(pending.length&&!pageController.signal.aborted){
+          assertActive();const task=pending.shift()!;
+          let page;
+          try{
+            const path="/api/search/one?q="+encodeURIComponent(query)+"&resourceId="+encodeURIComponent(task.source)+"&page="+task.page;
+            page=await (await this._fetch(path,{signal:pageController.signal})).json();
+            if(!Array.isArray(page.results))throw Error("INVALID_SEARCH_RESPONSE");
+          }catch(error){
+            assertActive();if(pageController.signal.aborted)return;
+            if(error instanceof Error&&error.message==="UNAUTHORIZED")throw error;
+            partial=true;continue;
+          }
+          if(pageController.signal.aborted)return;
+          append(page.results as SearchResult[]);partial||=Boolean(page.truncated);
+          if(page.nextPage!=null){if(page.nextPage<=task.page)partial=true;else enqueue(task.source,page.nextPage);}
         }
-      }));
-      for (const { task, page } of pages) {
-        if (!page) { partial = true; continue; }
-        append(page.results as SearchResult[]);
-        partial ||= Boolean(page.truncated);
-        if (page.nextPage != null) {
-          if (page.nextPage <= task.page) partial = true;
-          else enqueue(task.source, page.nextPage);
-        }
-      }
-    }
+      }catch(error){abortPages();throw error;}
+    };
+    try{await Promise.all([worker(),worker(),worker()]);}
+    finally{abortPages();signal?.removeEventListener("abort",abortPages);}
     assertActive();
     const found=Array.from(results.values());
     if(generation===this.searchGeneration&&!partial&&found.length<=1000&&found.every(x=>Array.isArray(x.episodes))){this.searchSnapshots.set(snapshotKey,{at:Date.now(),results:found.map(x=>({...x,episodes:[...x.episodes],directEpisodes:x.directEpisodes?[...x.directEpisodes]:undefined}))});while(this.searchSnapshots.size>6)this.searchSnapshots.delete(this.searchSnapshots.keys().next().value!);}

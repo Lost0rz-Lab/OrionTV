@@ -11,10 +11,10 @@ import Logger from '@/utils/Logger';
 const logger = Logger.withTag('SourceSelectionModal');
 
 export const SourceSelectionModal: React.FC = () => {
-  const { showSourceModal, setShowSourceModal, loadVideo, currentEpisodeIndex, status } = usePlayerStore();
-  const legacy=useDetailStore();
+  const showSourceModal=usePlayerStore(s=>s.showSourceModal),setShowSourceModal=usePlayerStore(s=>s.setShowSourceModal),loadVideo=usePlayerStore(s=>s.loadVideo),currentEpisodeIndex=usePlayerStore(s=>s.currentEpisodeIndex);
+  const legacyResults=useDetailStore(s=>api.isLibreTV?undefined:s.searchResults),legacyDetail=useDetailStore(s=>api.isLibreTV?null:s.detail);
   const playbackDetail=usePlayerStore(s=>s.playbackDetail),playbackSources=usePlayerStore(s=>s.playbackSources);
-  const searchResults=api.isLibreTV?playbackSources:legacy.searchResults,detail=api.isLibreTV?playbackDetail:legacy.detail;
+  const searchResults=api.isLibreTV?playbackSources:legacyResults||[],detail=api.isLibreTV?playbackDetail:legacyDetail;
   const samples=useDirectSamples(searchResults,Math.max(0,currentEpisodeIndex),showSourceModal);
 
   const onSelectSource = (index: number) => {
@@ -23,9 +23,10 @@ export const SourceSelectionModal: React.FC = () => {
     if (searchResults[index].source !== detail?.source||String(searchResults[index].id)!==String(detail?.id)) {
       const newDetail = searchResults[index];
       if(!newDetail.episodes[currentEpisodeIndex])return;
-      if(!api.isLibreTV)void legacy.setDetail(newDetail);
+      if(!api.isLibreTV)void useDetailStore.getState().setDetail(newDetail);
       
       // Reload the video with the new source, preserving current position
+      const status=usePlayerStore.getState().status;
       const currentPosition = api.isLibreTV?0:status?.isLoaded?status.positionMillis:undefined;
       loadVideo({
         source: newDetail.source,
@@ -42,6 +43,7 @@ export const SourceSelectionModal: React.FC = () => {
     setShowSourceModal(false);
   };
 
+  if(!showSourceModal)return null;
   return (
     <Modal visible={showSourceModal} transparent={true} animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalContainer}>

@@ -375,3 +375,27 @@ test("a newer incomplete search invalidates an earlier complete snapshot",async(
  await client.searchVideos("Test");
  expect(client.readSearchSnapshot("Test")).toBeUndefined();
 });
+
+test("fast source pages publish and refill while another page remains pending",async()=>{
+ const client=new API("https://tv.example.org/orion");
+ let releaseSlow!:()=>void,releaseFast!:()=>void;
+ const slow=new Promise<void>(resolve=>{releaseSlow=resolve;});
+ const fast=new Promise<void>(resolve=>{releaseFast=resolve;});
+ let sawFast!:()=>void;const published=new Promise<void>(resolve=>{sawFast=resolve;});
+ let sawRefill!:()=>void;const refill=new Promise<void>(resolve=>{sawRefill=resolve;});
+ const fetchMock=jest.fn(async(input:any)=>{
+  const url=new URL(String(input));
+  if(!url.pathname.endsWith("/one"))return response({results:[item("1","seed")],nextCursor:null,pendingPages:[{source:"slow",page:2},{source:"fast",page:2},{source:"other",page:2},{source:"refill",page:2}]});
+  const source=url.searchParams.get("resourceId")!;
+  if(source==="slow")await slow;if(source==="fast")await fast;
+  if(source==="refill")sawRefill();
+  return response({results:[item("2",source)],nextPage:null});
+ });
+ global.fetch=fetchMock as typeof fetch;
+ const work=client.searchVideos("Test",undefined,items=>{if(items.some(x=>x.source==="fast"))sawFast();});
+ releaseFast();
+ await published;await refill;
+ expect(fetchMock).toHaveBeenCalledTimes(5);
+ releaseSlow();
+ expect((await work).results).toHaveLength(5);
+});

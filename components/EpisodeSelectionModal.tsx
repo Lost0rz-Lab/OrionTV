@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState,useEffect } from "react";
 import { View, Text, StyleSheet, Modal, FlatList } from "react-native";
 import { StyledButton } from "./StyledButton";
 import usePlayerStore from "@/stores/playerStore";
@@ -6,10 +6,11 @@ import usePlayerStore from "@/stores/playerStore";
 interface EpisodeSelectionModalProps {}
 
 export const EpisodeSelectionModal: React.FC<EpisodeSelectionModalProps> = () => {
-  const { showEpisodeModal, episodes, currentEpisodeIndex, playEpisode, setShowEpisodeModal } = usePlayerStore();
+  const showEpisodeModal=usePlayerStore(s=>s.showEpisodeModal),episodes=usePlayerStore(s=>s.episodes),currentEpisodeIndex=usePlayerStore(s=>s.currentEpisodeIndex),playEpisode=usePlayerStore(s=>s.playEpisode),setShowEpisodeModal=usePlayerStore(s=>s.setShowEpisodeModal);
 
   const [episodeGroupSize] = useState(30);
-  const [selectedEpisodeGroup, setSelectedEpisodeGroup] = useState(Math.floor(currentEpisodeIndex / episodeGroupSize));
+  const [selectedEpisodeGroup, setSelectedEpisodeGroup] = useState(0);
+  useEffect(()=>{if(showEpisodeModal)setSelectedEpisodeGroup(Math.max(0,Math.floor(currentEpisodeIndex/episodeGroupSize)));},[showEpisodeModal,currentEpisodeIndex,episodeGroupSize]);
 
   const onSelectEpisode = (index: number) => {
     playEpisode(index);
@@ -20,6 +21,7 @@ export const EpisodeSelectionModal: React.FC<EpisodeSelectionModalProps> = () =>
     setShowEpisodeModal(false);
   };
 
+  if(!showEpisodeModal)return null;
   return (
     <Modal visible={showEpisodeModal} transparent={true} animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalContainer}>

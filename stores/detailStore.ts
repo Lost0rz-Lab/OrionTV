@@ -8,6 +8,9 @@ import Logger from "@/utils/Logger";
 import {CatalogIdentity, matchesCatalogIdentity, sameSourceWork} from "@/utils/tvMediaIdentity";
 
 const logger = Logger.withTag('DetailStore');
+let favoriteVersion=0;
+const favoritePending=new Map<string,number>();
+const favoriteKey=(source:string,id:string|number)=>JSON.stringify([api.sessionScopeKey,source,String(id)]);
 
 export type SearchResultWithResolution = SearchResult & { resolution?: string | null };
 
@@ -123,8 +126,10 @@ const useDetailStore = create<DetailState>((set, get) => ({
         const shown = get().detail;
         if (shown && favoriteIdentity !== shown.source + ":" + shown.id) {
           favoriteIdentity = shown.source + ":" + shown.id;
+          const key=favoriteKey(shown.source,shown.id),version=++favoriteVersion;
+          if(favoritePending.has(key))return;
           void FavoriteManager.isFavorited(shown.source, String(shown.id)).then(isFavorited => {
-            if (current() && get().detail?.source === shown.source && String(get().detail?.id) === String(shown.id))
+            if (version===favoriteVersion&&current() && get().detail?.source === shown.source && String(get().detail?.id) === String(shown.id))
               set({isFavorited});
           }).catch(() => {});
         }
@@ -440,9 +445,12 @@ const useDetailStore = create<DetailState>((set, get) => ({
     const {controller,detail:previous}=get(),base=api.baseURL;
     const same=previous?.source===source&&String(previous.id)===String(id);
     set({detail,...(!same?{isFavorited:false}:{})});
+    if(same)return;
+    const session=api.sessionScopeKey,key=favoriteKey(source,id),version=++favoriteVersion;
+    if(favoritePending.has(key))return;
     try{
       const isFavorited = await FavoriteManager.isFavorited(source, id.toString());
-      if(get().controller===controller&&api.baseURL===base&&get().detail?.source===source&&String(get().detail?.id)===String(id))set({isFavorited});
+      if(version===favoriteVersion&&session===api.sessionScopeKey&&get().controller===controller&&api.baseURL===base&&get().detail?.source===source&&String(get().detail?.id)===String(id))set({isFavorited});
     }catch(error){logger.warn("Favorite read failed after source selection",error);}
   },
 
@@ -452,8 +460,8 @@ const useDetailStore = create<DetailState>((set, get) => ({
 
   toggleFavorite: async () => {
     const { detail,controller } = get();
-    if (!detail) return;
-    const base=api.baseURL;
+    if (!detail||api.isLibreTV&&get().sessionScope!==api.sessionScopeKey) return;
+    const base=api.baseURL,session=api.sessionScopeKey;
 
     const { source, id, title, poster, source_name, episodes, year } = detail;
     const favoriteItem = {
@@ -466,8 +474,12 @@ const useDetailStore = create<DetailState>((set, get) => ({
       year: year || "",
     };
 
-    const newIsFavorited = await FavoriteManager.toggle(source, id.toString(), favoriteItem);
-    if(get().controller===controller&&api.baseURL===base&&get().detail?.source===source&&String(get().detail?.id)===String(id))set({isFavorited:newIsFavorited});
+    const key=favoriteKey(source,id),version=++favoriteVersion;
+    favoritePending.set(key,version);
+    try{
+      const newIsFavorited=await FavoriteManager.toggle(source,id.toString(),favoriteItem);
+      if(favoritePending.get(key)===version&&session===api.sessionScopeKey&&api.baseURL===base&&get().detail?.source===source&&String(get().detail?.id)===String(id))set({isFavorited:newIsFavorited});
+    }finally{if(favoritePending.get(key)===version)favoritePending.delete(key);}
   },
 
   markSourceAsFailed: (source: string, reason: string) => {
