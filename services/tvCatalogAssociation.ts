@@ -2,7 +2,7 @@ import {api,SearchResult} from "./api";
 import {storageConfig} from "./storageConfig";
 import {sourceWorkIdentity} from "@/utils/tvMediaIdentity";
 export type CatalogOrigin={id:string;title:string;type:"movie"|"tv"};
-export type CatalogAssociation={source:string;id:string;title:string;year?:string;type?:"movie"|"tv"};
+export type CatalogAssociation={revision:number;source:string;id:string;title:string;year?:string;type?:"movie"|"tv"};
 const associations=new Map<string,CatalogAssociation>();
 const requests=new Map<string,{scope:string;origin:CatalogOrigin;expires:number}>();
 let sequence=0,activeScope="";
@@ -27,7 +27,7 @@ export function confirmCatalogRelink(token:string,item:SearchResult):boolean{
  const origin=readCatalogRelink(token);
  if(!origin||!item.source||item.source==="douban"||item.id==null||!String(item.id).trim()||!item.title.trim()||!item.episodes?.length)return false;
  const identity=sourceWorkIdentity(item);
- const k=key(origin);associations.delete(k);associations.set(k,{source:item.source,id:String(item.id),title:item.title,year:identity?.year,type:identity?.type});
+ const k=key(origin);associations.delete(k);associations.set(k,{revision:++sequence,source:item.source,id:String(item.id),title:item.title,year:identity?.year,type:identity?.type});
  while(associations.size>64)associations.delete(associations.keys().next().value!);
  requests.delete(token);return true;
 }

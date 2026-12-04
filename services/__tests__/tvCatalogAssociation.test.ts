@@ -8,7 +8,7 @@ test("manual association is exact, isolated by catalog identity and can be corre
  const token=beginCatalogRelink(origin);
  expect(readCatalogAssociation(origin)).toBeUndefined();
  expect(confirmCatalogRelink(token,candidate)).toBe(true);
- expect(readCatalogAssociation(origin)).toEqual({source:"a",id:"42",title:"Test",year:"2024",type:"movie"});
+ expect(readCatalogAssociation(origin)).toEqual({revision:expect.any(Number),source:"a",id:"42",title:"Test",year:"2024",type:"movie"});
  expect(readCatalogAssociation({...origin,id:"999999"})).toBeUndefined();
  const correction=beginCatalogRelink(origin);
  expect(confirmCatalogRelink(correction,{...candidate,id:"43",source:"b"})).toBe(true);
@@ -23,4 +23,13 @@ test("unplayable selection and stale session cannot commit",()=>{
  api.setBaseUrl("https://two.example.org/orion");
  expect(confirmCatalogRelink(token,candidate)).toBe(false);
  expect(readCatalogAssociation(origin)).toBeUndefined();
+});
+
+test("confirming the same candidate again invalidates the previous detail route",()=>{
+ api.setBaseUrl("https://repeat.example.org/orion");
+ expect(confirmCatalogRelink(beginCatalogRelink(origin),candidate)).toBe(true);
+ const first=readCatalogAssociation(origin)!;
+ expect(confirmCatalogRelink(beginCatalogRelink(origin),candidate)).toBe(true);
+ const second=readCatalogAssociation(origin)!;
+ expect(second.id).toBe(first.id);expect(second.revision).toBeGreaterThan(first.revision);
 });

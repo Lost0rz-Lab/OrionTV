@@ -30,7 +30,7 @@ export default function DetailScreen() {
   const router = useRouter(),focused=useIsFocused();
   const base=useSettingsStore(s=>s.apiBaseUrl),signedIn=useAuthStore(s=>s.isLoggedIn);
   const originalCatalog=Platform.isTV&&source==="douban";
-  const origin=originalCatalog?catalogOrigin(doubanId,q,mediaType):undefined;
+  const origin=originalCatalog&&api.isLibreTV?catalogOrigin(doubanId,q,mediaType):undefined;
   const association=readCatalogAssociation(origin);
   const catalogRoute=originalCatalog&&!association;
   const discoveryTitle=association?.title||q,discoverySource=association?.source||source,discoveryId=association?.id||id;

@@ -44,7 +44,7 @@ export default function SearchScreen() {
   const searchController = useRef<AbortController | null>(null);
   useEffect(() => () => searchController.current?.abort(), []);
   useEffect(()=>{if(!focused){searchController.current?.abort();setLoading(false);}},[focused]);
-  useEffect(()=>{searchController.current?.abort();setResults([]);setLoading(false);setError(null);},[base,signedIn,sessionKey]);
+  useEffect(()=>{searchController.current?.abort();setResults([]);setRelinkCandidate(null);setLoading(false);setError(null);},[base,signedIn,sessionKey]);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const { showModal: showRemoteModal, lastMessage, targetPage, clearMessage } = useRemoteControlStore();
   const { remoteInputEnabled } = useSettingsStore();
