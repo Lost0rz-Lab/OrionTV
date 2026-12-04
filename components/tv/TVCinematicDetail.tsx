@@ -83,12 +83,12 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const sample=(item:SearchResultWithResolution)=>!api.isLibreTV?"":!directEpisode(item,probeIndex)?"无 HTTPS 直连":!directBenchmarkAvailable()?"本机测速不可用":sampleLabel(samples[sourceSampleKey(item,probeIndex)]);
  const [failedPoster,setFailedPoster]=useState("");
  const displayPoster=artwork?.poster&&artwork.poster!==failedPoster?{uri:artwork.poster}:fallback.current.poster?api.getImageSource(fallback.current.poster):undefined;
- const onPosterError=()=>{if(artwork?.poster)setFailedPoster(artwork.poster);};
+ const onPosterError=()=>{if(artwork?.poster&&displayPoster?.uri===artwork.poster)setFailedPoster(artwork.poster);};
  const {palette,onPalette}=useTVPalette(JSON.stringify([workKey,artwork?.backdrop,displayPoster?.uri]));
  return <View style={s.screen}><TVPageAmbient palette={palette} backdrop={artwork?.backdrop} poster={displayPoster} onPosterError={onPosterError}/><TVFocusScope rows={rows}>
   <ScrollView showsVerticalScrollIndicator={false} removeClippedSubviews={false} contentContainerStyle={{paddingBottom:64}}>
    <View style={[s.hero,{minHeight:Math.max(400,height*.58)}]}>
-    <TVCinematicBackground palette={palette} onPalette={onPalette} backdrop={artwork?.backdrop} poster={displayPoster} onPosterError={onPosterError}/>
+    <TVCinematicBackground palette={palette} onPalette={focused?onPalette:undefined} backdrop={artwork?.backdrop} poster={displayPoster} onPosterError={onPosterError}/>
     <View style={s.heroInfo}>
       {logo?<Image source={{uri:logo}} resizeMode="contain" style={s.logo} onError={()=>setFailedLogo(logo)}/>:<Text style={s.title} numberOfLines={2}>{title}</Text>}
       <Text style={s.meta}>{[meta?.rating?"豆瓣 "+meta.rating:null,year,artwork?.runtime?artwork.runtime+" 分钟":null,...(meta?.genres||[detail?.type_name]).filter(Boolean).slice(0,3),series&&detail?detail.episodes.length+" 集":null].filter(Boolean).join("  ·  ")}</Text>
@@ -120,7 +120,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
     {!!(meta?.directors?.length||meta?.actors?.length||artwork?.cast?.length)&&<View style={s.people}>
       <Text style={s.heading}>演职人员</Text>
       {!!meta?.directors?.length&&<Text style={s.secondary}>导演：{meta.directors.join(" / ")}</Text>}
-      {artwork?.cast?.length?<View style={{flexDirection:"row",flexWrap:"wrap",gap:14}}>
+      {artwork?.cast?.some(person=>person.portrait)?<View style={{flexDirection:"row",flexWrap:"wrap",gap:14}}>
         {artwork.cast.map((person,i)=><View key={i} style={{width:112,alignItems:"center",gap:5}}>
           <View style={{width:104,height:138,borderRadius:10,backgroundColor:"#262a34",overflow:"hidden",justifyContent:"center",alignItems:"center"}}>
             <Text style={s.secondary}>演员</Text>
@@ -129,7 +129,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
           <Text style={{color:"#fff",fontSize:16}} numberOfLines={2}>{person.name}</Text>
           {!!person.character&&<Text style={{color:"#aaa",fontSize:14}} numberOfLines={2}>{person.character}</Text>}
         </View>)}
-      </View>:!!meta?.actors?.length&&<Text style={s.secondary}>主演：{meta.actors.join(" / ")}</Text>}
+      </View>:<Text style={s.secondary}>主演：{(artwork?.cast?.length?artwork.cast.map(person=>person.name):meta?.actors||[]).join(" / ")}</Text>}
     </View>}
     {artwork&&<Text style={{color:"#a0a0a0",fontSize:14,marginVertical:12}}>影视图片及补充资料：TMDB</Text>}
 

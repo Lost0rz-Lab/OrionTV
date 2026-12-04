@@ -79,3 +79,18 @@ test("favorite row can navigate back to the shared nav from a short row",()=>{
  expect(verticalTarget(rows,{row:"favorites0",index:8},-1)).toEqual({row:"nav",index:0});
  expect(verticalTarget(rows,{row:"favorites0",index:8},1)).toEqual({row:"favorites1",index:0});
 });
+
+import {catalogOnFocus,posterChoice} from "../tvPresentationPolicy";
+test("catalog keeps loaded pages on detail return and resumes only interrupted work",()=>{
+ const loaded={key:"movie",next:48,more:true,loading:false,error:false,items:[1,2]};
+ expect(catalogOnFocus(loaded,"movie")).toEqual({reset:false,loadAt:null});
+ expect(catalogOnFocus({...loaded,loading:true},"movie")).toEqual({reset:false,loadAt:48});
+ expect(catalogOnFocus(loaded,"tv")).toEqual({reset:true,loadAt:0});
+ expect(catalogOnFocus({...loaded,items:[],next:0,more:false},"movie")).toEqual({reset:false,loadAt:null});
+});
+test("artwork fallback does not conflate independent poster failures",()=>{
+ expect(posterChoice("tmdb","large","original",false,false)).toBe("tmdb");
+ expect(posterChoice("tmdb","large","original",true,false)).toBe("large");
+ expect(posterChoice("tmdb","large","original",true,true)).toBe("original");
+ expect(posterChoice(undefined,"large","original",false,true)).toBe("original");
+});

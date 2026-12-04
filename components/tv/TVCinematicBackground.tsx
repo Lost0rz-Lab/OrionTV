@@ -7,13 +7,15 @@ type Art={backdrop?:string;poster?:ImageSourcePropType;onPosterError?:()=>void;p
 function PaletteImage({source,cover,onError,onPalette}:{source:ImageSourcePropType;cover:boolean;onError?:()=>void;onPalette?:Art["onPalette"]}){
  const ref=useRef<React.ElementRef<typeof Image>>(null),timer=useRef<ReturnType<typeof setTimeout>|null>(null),alive=useRef(true);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;if(timer.current!==null)clearTimeout(timer.current);};},[]);
- const loaded=()=>{if(!onPalette||!Platform.isTV||!NativeModules.OrionArtworkPalette?.sampleImage)return;
+ const sampled=useRef(false);
+ const loaded=()=>{if(sampled.current||!onPalette||!Platform.isTV||!NativeModules.OrionArtworkPalette?.sampleImage)return;
   if(timer.current!==null)clearTimeout(timer.current);
-  timer.current=setTimeout(()=>{const tag=findNodeHandle(ref.current);if(!tag)return;
+  timer.current=setTimeout(()=>{const tag=findNodeHandle(ref.current);if(!tag||!alive.current)return;
+   sampled.current=true;
    void Promise.resolve(NativeModules.OrionArtworkPalette.sampleImage(tag)).then(pixels=>{if(alive.current)onPalette(paletteFromPixels(pixels));}).catch(()=>{});
   },120);
  };
- return <Image ref={ref} source={source} resizeMode={cover?"cover":"contain"} style={cover?styles.fill:styles.poster} onLoad={loaded} onError={onError}/>;
+ return <Image ref={ref} source={source} resizeMode={cover?"cover":"contain"} style={cover?styles.fill:styles.poster} onLoad={loaded} onError={()=>{if(timer.current!==null)clearTimeout(timer.current);alive.current=false;onError?.();}}/>;
 }
 function useArt(backdrop?:string,poster?:ImageSourcePropType){
  const [failed,setFailed]=useState("");

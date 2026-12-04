@@ -5,6 +5,7 @@ import {useIsFocused} from "@react-navigation/native";
 import TVTopNav,{useTVNav} from "./TVTopNav";
 import {api,DoubanItem} from "@/services/api";
 import {catalogContinuation} from "@/utils/tvCatalogPolicy";
+import {catalogOnFocus} from "@/utils/tvPresentationPolicy";
 import {storageConfig} from "@/services/storageConfig";
 import useAuthStore from "@/stores/authStore";
 import {useSettingsStore} from "@/stores/settingsStore";
@@ -26,6 +27,7 @@ export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
   const nav=useTVNav(type==="movie"?"movie":anime?"anime":"tv",signedIn);
   const key=JSON.stringify([base,storageConfig.scope,signedIn,type,tag]);
   const [state,setState]=useState<CatalogState>(()=>initial(key));
+  const latest=useRef(state);latest.current=state;
   const live=useRef(key),busy=useRef<string|null>(null),generation=useRef(0),request=useRef<AbortController|null>(null);
   live.current=key;
   const list=useRef<FlatList<DoubanItem[]>>(null);
@@ -52,8 +54,10 @@ export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
   },[key,signedIn,type,tag,focused]);
   useEffect(()=>{
     if(!focused)return;
-    const gen=++generation.current;busy.current=null;setState(initial(key));
-    list.current?.scrollToOffset({offset:0,animated:false});void load(0,gen);
+    const gen=++generation.current;busy.current=null;
+    const plan=catalogOnFocus(latest.current,key);
+    if(plan.reset){setState(initial(key));list.current?.scrollToOffset({offset:0,animated:false});}
+    if(plan.loadAt!==null)void load(plan.loadAt,gen);
     return ()=>{if(generation.current===gen){generation.current++;request.current?.abort();request.current=null;busy.current=null;}};
   },[key,load,focused]);
   const columns=Math.max(2,Math.floor((width-96)/196));

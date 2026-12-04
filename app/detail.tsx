@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Image, ScrollView, ActivityIndicator, Platform } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import {useIsFocused} from "@react-navigation/native";
 import { ThemedView } from "@/components/ThemedView";
 import { ThemedText } from "@/components/ThemedText";
 import { StyledButton } from "@/components/StyledButton";
@@ -19,7 +20,7 @@ import type {SearchResultWithResolution} from "@/stores/detailStore";
 
 export default function DetailScreen() {
   const { q, source, id, doubanId, mediaType, year, catalogPoster } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string }>();
-  const router = useRouter();
+  const router = useRouter(),focused=useIsFocused();
   const identity = Platform.isTV && source==="douban" ? validCatalogIdentity(q,mediaType,year,doubanId) : undefined;
 
   // 响应式布局配置
@@ -55,6 +56,8 @@ export default function DetailScreen() {
     startDiscovery();
     return ()=>{owned.current?.abort();owned.current=null;};
   },[init,routeKey]);
+  // A nested detail may replace the shared store while this screen stays mounted.
+  useEffect(()=>{if(Platform.isTV&&focused&&q&&owned.current!==useDetailStore.getState().controller)startDiscovery();},[focused,routeKey]);
   // Do not render or play another route's stale detail from the shared store.
   const ready=request?.key===routeKey&&request.controller===controller;
   const detail=Platform.isTV&&!ready?null:storedDetail;

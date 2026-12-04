@@ -7,6 +7,7 @@ import {api} from "@/services/api";
 import {useTVArtwork} from "@/hooks/useTVArtwork";
 import TVCinematicBackground,{TVPageAmbient} from "./TVCinematicBackground";
 import {useTVPalette} from "@/hooks/useTVPalette";
+import {posterChoice} from "@/utils/tvPresentationPolicy";
 import {FavoriteManager} from "@/services/storage";
 import {storageConfig} from "@/services/storageConfig";
 import {useIsFocused} from "@react-navigation/native";
@@ -80,8 +81,11 @@ export default function TVHomeScreen(){
   const activeHero=useRef(heroKey);activeHero.current=heroKey;
   const heroImage=hero?api.getImageSource(hero.poster.replace("/s_ratio_poster/public/","/m_ratio_poster/public/")):undefined;
   const [largeFailed,setLargeFailed]=useState("");
-  const art=hero&&largeFailed===heroKey?api.getImageSource(hero.poster):heroImage;
-  const displayArt=artwork?.poster&&largeFailed!==heroKey?{uri:artwork.poster}:art;
+  const [tmdbFailed,setTmdbFailed]=useState("");
+  const tmdbPoster=artwork?.poster?{uri:artwork.poster}:undefined;
+  const original=hero?api.getImageSource(hero.poster):undefined;
+  const displayArt=posterChoice(tmdbPoster,heroImage,original,tmdbFailed===tmdbPoster?.uri,largeFailed===heroKey);
+  const onPosterError=()=>{if(activeHero.current!==heroKey)return;if(tmdbPoster&&displayArt?.uri===tmdbPoster.uri)setTmdbFailed(tmdbPoster.uri);else if(heroImage&&displayArt?.uri===heroImage.uri)setLargeFailed(heroKey);};
   const {palette,onPalette}=useTVPalette(JSON.stringify([heroKey,artwork?.backdrop,displayArt?.uri]));
   const shelves=[...definitions].sort((a,b)=>(a.key==="tv-hot"?-1:b.key==="tv-hot"?1:0));
   const showHero=!!hero;
@@ -115,7 +119,7 @@ export default function TVHomeScreen(){
     </View>
   );
   return <View style={styles.screen}>
-    {showHero&&<TVPageAmbient palette={palette} backdrop={artwork?.backdrop} poster={displayArt} onPosterError={()=>setLargeFailed(heroKey)}/>}
+    {showHero&&<TVPageAmbient palette={palette} backdrop={artwork?.backdrop} poster={displayArt} onPosterError={onPosterError}/>}
     <TVFocusScope rows={focusRows}>
       <TVTopNav nav={nav} signedIn={signedIn}/>
       {!config.isConfigured||!config.isValid?(
@@ -128,7 +132,7 @@ export default function TVHomeScreen(){
             contentContainerStyle={styles.contentPadding}>
             {showHero&&hero&&(
               <View style={[styles.hero,{height:Math.max(480,height*.76)}]}>
-                <TVCinematicBackground palette={palette} onPalette={onPalette} backdrop={artwork?.backdrop} poster={displayArt} onPosterError={()=>setLargeFailed(heroKey)}/>
+                <TVCinematicBackground palette={palette} onPalette={screenFocused?onPalette:undefined} backdrop={artwork?.backdrop} poster={displayArt} onPosterError={onPosterError}/>
                 <TVFocusRow style={styles.heroTop}>
                   <TVFocusCell row="hero-top" index={0}><StyledButton {...heroFocus} text={(category?.title||"热门电影")+" ▾"} onPress={cycleCategory}/></TVFocusCell>
                   <TVFocusCell row="hero-top" index={1}><StyledButton {...heroFocus} text="换一批" onPress={()=>{if(category){if((heroBatch+1)*10<pool.length){setHeroBatch(b=>b+1);setHeroIndex(0);if(rows[category.key]?.more)more(category);}else if(rows[category.key]?.more){more(category);}else{setHeroBatch(0);setHeroIndex(0);refreshShelf(category);}}}}/></TVFocusCell>
