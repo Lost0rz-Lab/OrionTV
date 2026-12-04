@@ -23,6 +23,9 @@ export interface DoubanResponse {
   list: DoubanItem[];
   hasMore?: boolean;
   nextStart?: number;
+  pagination?: number;
+  provider?: "mobile"|"legacy";
+  endReason?: "empty"|"limit";
 }
 
 export interface VideoDetail {
@@ -523,9 +526,11 @@ export class API {
     tag: string,
     pageSize: number = 16,
     pageStart: number = 0,
-    signal?:AbortSignal
+    signal?:AbortSignal,
+    paging?:{provider?:"mobile"|"legacy"}
   ): Promise<DoubanResponse> {
-    const url = `/api/douban?type=${type}&tag=${encodeURIComponent(tag)}&pageSize=${pageSize}&pageStart=${pageStart}`;
+    const stable=this.isLibreTV&&paging?"&pagination=2"+(paging.provider?"&provider="+paging.provider:""):"";
+    const url = `/api/douban?type=${type}&tag=${encodeURIComponent(tag)}&pageSize=${pageSize}&pageStart=${pageStart}`+stable;
     const response = await this._fetch(url,{signal});
     return response.json();
   }

@@ -5,7 +5,7 @@ import {channelForFeed,channelFeed,channelAvailable} from "@/utils/tvChannels";
 import {useIsFocused} from "@react-navigation/native";
 import TVTopNav,{useTVNav} from "./TVTopNav";
 import {api,DoubanItem} from "@/services/api";
-import {catalogContinuation} from "@/utils/tvCatalogPolicy";
+import {appendCatalogPage,CATALOG_INITIAL,nearCatalogEnd,CatalogProgress} from "@/utils/tvCatalogPaging";
 import {catalogOnFocus} from "@/utils/tvPresentationPolicy";
 import {storageConfig} from "@/services/storageConfig";
 import useAuthStore from "@/stores/authStore";
@@ -15,8 +15,8 @@ import VideoCard from "@/components/VideoCard.tv";
 import {TVFocusCell,TVFocusRow,TVFocusScope} from "./TVFocusScope";
 
 const PAGE=24;
-type CatalogState={key:string;items:DoubanItem[];next:number;more:boolean;limited?:boolean;loading:boolean;error:boolean};
-const initial=(key:string):CatalogState=>({key,items:[],next:0,more:true,loading:false,error:false});
+type CatalogState=CatalogProgress<DoubanItem>&{key:string;loading:boolean;error:boolean};
+const initial=(key:string):CatalogState=>({key,items:[],next:0,more:true,noGrowth:0,loading:false,error:false});
 export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
   const focused=useIsFocused(),params=useLocalSearchParams<{tag?:string}>(),{width}=useWindowDimensions();
   const signedIn=useAuthStore(s=>s.isLoggedIn),base=useSettingsStore(s=>s.apiBaseUrl);
@@ -28,26 +28,27 @@ export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
   const [state,setState]=useState<CatalogState>(()=>initial(key));
   const latest=useRef(state);latest.current=state;
   const live=useRef(key),busy=useRef<string|null>(null),generation=useRef(0),request=useRef<AbortController|null>(null);
+  const completed=useRef<string>("");
   live.current=key;
   const list=useRef<FlatList<DoubanItem[]>>(null);
   const current=state.key===key?state:initial(key);
   const load=useCallback(async(next:number,gen:number)=>{
     if(!focused||!signedIn||!available||live.current!==key||generation.current!==gen||busy.current===key)return;
+    const requestKey=gen+":"+next;
+    if(completed.current===requestKey)return;
+    const previous=latest.current.key===key?latest.current:initial(key);
+    if(previous.next!==next||!previous.more)return;
     busy.current=key;
     const controller=new AbortController();request.current=controller;
     setState(prev=>({... (prev.key===key?prev:initial(key)),loading:true,error:false}));
     try{
-      const result=await api.getDoubanData(type,tag,PAGE,next,controller.signal);
+      const result=await api.getDoubanData(type,tag,PAGE,next,controller.signal,{provider:previous.provider});
       if(controller.signal.aborted||live.current!==key||generation.current!==gen)return;
-      if(!Array.isArray(result.list))throw Error("INVALID_CATALOG");
-      const cursor=result.nextStart??next+result.list.length;
-      if(!Number.isSafeInteger(cursor)||cursor<next)throw Error("INVALID_CATALOG_CURSOR");
-      setState(prev=>{
-        if(prev.key!==key)return prev;
-        const items=Array.from(new Map([...(next===0?[]:prev.items),...result.list].map(item=>[item.id||JSON.stringify([item.title,item.year]),item])).values());
-        const continuation=catalogContinuation(next,cursor,result.list.length,result.hasMore??result.list.length===PAGE,api.isLibreTV);
-        return {key,items,next:cursor,...continuation,loading:false,error:false};
-      });
+      const progress=appendCatalogPage(previous,next,result,api.isLibreTV,PAGE);
+      completed.current=requestKey;
+      const updated={key,...progress,loading:false,error:false};
+      latest.current=updated;
+      setState(prev=>prev.key===key?updated:prev);
     }catch{if(!controller.signal.aborted&&live.current===key&&generation.current===gen)setState(prev=>prev.key===key?{...prev,loading:false,error:true}:prev);}
     finally{if(generation.current===gen&&busy.current===key)busy.current=null;}
   },[key,signedIn,type,tag,focused,available]);
@@ -59,18 +60,21 @@ export default function TVCatalogScreen({type}:{type:"movie"|"tv"}){
     if(plan.loadAt!==null)void load(plan.loadAt,gen);
     return ()=>{if(generation.current===gen){generation.current++;request.current?.abort();request.current=null;busy.current=null;}};
   },[key,load,focused,available]);
+  // Fill a two-page working set even when a short page does not scroll.
+  useEffect(()=>{if(focused&&signedIn&&available&&state.key===key&&state.more&&!state.loading&&!state.error&&state.items.length<CATALOG_INITIAL)void load(state.next,generation.current);},[focused,signedIn,available,state,key,load]);
   const columns=Math.max(2,Math.floor((width-96)/196));
   const rows=Array.from({length:Math.ceil(current.items.length/columns)},(_,i)=>current.items.slice(i*columns,(i+1)*columns));
   const focusRows=[{key:"nav",count:nav.count},...rows.map((r,i)=>({key:"grid"+i,count:r.length})),{key:"more",count:available&&signedIn&&!current.loading&&(current.more||current.error)?1:0}];
-  const next=()=>{if(current.more&&!current.loading&&!current.error)void load(current.next,generation.current);};
+  const next=()=>{const row=latest.current;if(row.key===key&&row.more&&!row.loading&&!row.error)void load(row.next,generation.current);};
+  const endText=current.endReason==="limit"?"已到服务分页上限，可通过搜索查找其他影视":current.endReason==="duplicate"?"数据源连续返回重复内容，已停止追加":current.endReason==="empty"?"数据源暂无更多推荐":"当前推荐列表已结束";
   return <View style={styles.screen}><TVFocusScope rows={focusRows}>
     <TVTopNav nav={nav} signedIn={signedIn}/>
     <Text style={styles.title}>{feed.label}</Text>
     {!signedIn?<Text style={styles.message}>请先登录</Text>:!available?<Text style={styles.message}>当前服务尚未提供此频道</Text>:<FlatList ref={list} data={rows} keyExtractor={(_,i)=>String(i)} showsVerticalScrollIndicator={false}
       contentContainerStyle={styles.grid} removeClippedSubviews={false} initialNumToRender={4} windowSize={7} onEndReached={next} onEndReachedThreshold={.6}
-      renderItem={({item:row,index:r})=><TVFocusRow style={styles.row}>{row.map((item,i)=><TVFocusCell key={item.id||JSON.stringify([item.title,item.year])} row={"grid"+r} index={i}><VideoCard api={api} source="douban" id={item.id||item.title} title={item.title} poster={item.poster} year={item.year} rate={item.rate} mediaType={type} doubanId={item.id}/></TVFocusCell>)}</TVFocusRow>}
+      renderItem={({item:row,index:r})=><TVFocusRow style={styles.row}>{row.map((item,i)=><TVFocusCell key={item.id||JSON.stringify([item.title,item.year])} row={"grid"+r} index={i}><VideoCard api={api} source="douban" id={item.id||item.title} title={item.title} poster={item.poster} year={item.year} rate={item.rate} mediaType={type} doubanId={item.id} onFocus={()=>{if(nearCatalogEnd(r,rows.length))next();}}/></TVFocusCell>)}</TVFocusRow>}
       ListEmptyComponent={!current.loading&&!current.error?<Text style={styles.message}>暂无影视</Text>:null}
-      ListFooterComponent={<View style={styles.footer}>{current.loading?<ActivityIndicator color="#fff"/>:current.error||current.more?<TVFocusCell row="more" index={0}><StyledButton text={current.error?"加载失败 · 重试":"加载更多"} onPress={()=>void load(current.next,generation.current)}/></TVFocusCell>:<Text style={styles.message}>{current.limited?"已到当前服务的推荐分页上限，可通过搜索查找其他影视":"已显示全部可用结果"}</Text>}</View>}/>}
+      ListFooterComponent={<View style={styles.footer}><Text style={styles.message}>已加载 {current.items.length} 部{current.loading?" · 正在加载":""}</Text>{current.loading?<ActivityIndicator color="#fff"/>:current.error||current.more?<TVFocusCell row="more" index={0}><StyledButton text={current.error?"加载失败 · 重试":"加载更多"} onPress={()=>void load(current.next,generation.current)}/></TVFocusCell>:<Text style={styles.message}>{endText}</Text>}</View>}/>}
   </TVFocusScope></View>;
 }
 const styles=StyleSheet.create({

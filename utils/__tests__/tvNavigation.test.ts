@@ -110,3 +110,26 @@ test("portrait-only hero is smaller than a loaded landscape hero",()=>{
  expect(heroMinHeight(1080,true)).toBe(756);
  expect(heroMinHeight(1080,false,true)).toBeLessThan(heroMinHeight(1080,true,true));
 });
+
+import {appendCatalogPage,nearCatalogEnd,CatalogProgress} from "../tvCatalogPaging";
+test("catalog continues short legacy pages and stops on explicit empty page",()=>{
+ const blank:CatalogProgress<{id:string;title:string}>={items:[],next:0,more:true,noGrowth:0};
+ const page=appendCatalogPage(blank,0,{list:[{id:"1",title:"one"}],nextStart:1,hasMore:false},true);
+ expect(page.more).toBe(true);expect(page.next).toBe(1);
+ expect(appendCatalogPage(page,1,{list:[],nextStart:25,hasMore:false},true).endReason).toBe("empty");
+});
+test("catalog pins provider, rejects stalled cursors, bounds duplicate pages",()=>{
+ const blank:CatalogProgress<{id:string;title:string}>={items:[],next:0,more:true,noGrowth:0};
+ const item={id:"1",title:"one"};
+ const a=appendCatalogPage(blank,0,{list:[item],nextStart:1,pagination:2,provider:"mobile",hasMore:true},true);
+ expect(()=>appendCatalogPage(a,1,{list:[item],nextStart:2,pagination:2,provider:"legacy"},true)).toThrow("CATALOG_PROVIDER_CHANGED");
+ expect(()=>appendCatalogPage(a,1,{list:[item],nextStart:1,pagination:2,provider:"mobile"},true)).toThrow("INVALID_CATALOG_CURSOR");
+ const b=appendCatalogPage(a,1,{list:[item],nextStart:2,pagination:2,provider:"mobile",hasMore:true},true);
+ const c=appendCatalogPage(b,2,{list:[item],nextStart:3,pagination:2,provider:"mobile",hasMore:true},true);
+ expect(c.items).toEqual([item]);expect(c.endReason).toBe("duplicate");
+ expect(appendCatalogPage(a,480,{list:[{id:"2",title:"two"}],nextStart:481,pagination:2,provider:"mobile",hasMore:false,endReason:"limit"},true).endReason).toBe("limit");
+});
+test("prefetch begins in the final two rows",()=>{
+ expect(nearCatalogEnd(2,5)).toBe(false);expect(nearCatalogEnd(3,5)).toBe(true);
+ expect(nearCatalogEnd(0,0)).toBe(false);
+});
