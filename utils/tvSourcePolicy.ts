@@ -10,3 +10,8 @@ export function chooseMeasuredSource<T extends Candidate>(selected:T|undefined,i
  .sort((a,b)=>b.sample!.speedMBps!-a.sample!.speedMBps!||(a.sample!.responseMs??Infinity)-(b.sample!.responseMs??Infinity))[0]?.item;
 }
 export function exactPlaybackIdentity(x:{source:string;id:string|number;title:string}|null|undefined,source:string,id:string,title:string){return !!x&&x.source===source&&String(x.id)===String(id)&&x.title===title;}
+
+// Read episodes only from the exact selected record, never the first record sharing its source.
+export function exactPlaybackEpisodes(x:{source:string;id:string|number;title:string;episodes:string[]}|null|undefined,source:string,id:string,title:string):string[]{
+ return x&&exactPlaybackIdentity(x,source,id,title)&&Array.isArray(x.episodes)?x.episodes:[];
+}

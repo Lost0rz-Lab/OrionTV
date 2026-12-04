@@ -1,4 +1,4 @@
-import {chooseMeasuredSource,exactPlaybackIdentity,freshSample} from "../utils/tvSourcePolicy";
+import {chooseMeasuredSource,exactPlaybackIdentity,exactPlaybackEpisodes,freshSample} from "../utils/tvSourcePolicy";
 const a={source:"a",id:"1",title:"作品",year:"2026",type_name:"国产剧",episodes:["a1","a2"]};
 const b={...a,source:"b",id:"2",episodes:["b1","b2"]},now=1000000;
 test("measured recommendation requires matching work, episode and fresh throughput",()=>{
@@ -15,4 +15,12 @@ test("same title is insufficient for cached playback",()=>{
  expect(exactPlaybackIdentity(a,"a","1","作品")).toBe(true);
  expect(exactPlaybackIdentity(a,"b","1","作品")).toBe(false);
  expect(exactPlaybackIdentity(a,"a","2","作品")).toBe(false);
+});
+
+test("same-source different-id episodes are never used for exact playback",()=>{
+ const other={...a,id:"9",episodes:["other1","other2"]};
+ expect(exactPlaybackEpisodes(a,"a","1","作品")).toBe(a.episodes);
+ expect(exactPlaybackEpisodes(other,"a","1","作品")).toEqual([]);
+ expect(exactPlaybackEpisodes(a,"a","1","其他")).toEqual([]);
+ expect(exactPlaybackEpisodes(null,"a","1","作品")).toEqual([]);
 });

@@ -6,7 +6,7 @@ import { PlayRecord, PlayRecordManager, PlayerSettingsManager } from "@/services
 import useDetailStore, { episodesSelectorBySource } from "./detailStore";
 import {directEpisode} from "@/services/directBenchmark";
 import {api} from "@/services/api";
-import {exactPlaybackIdentity} from "@/utils/tvSourcePolicy";
+import {exactPlaybackIdentity,exactPlaybackEpisodes} from "@/utils/tvSourcePolicy";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('PlayerStore');
@@ -95,7 +95,9 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     let episodes: string[] = [];
     
     // 如果有detail，使用detail的source获取episodes；否则使用传入的source
-    if (detail && detail.source) {
+    if (api.isLibreTV) {
+      episodes = exactPlaybackEpisodes(detail,source,id,title);
+    } else if (detail && detail.source) {
       logger.info(`[INFO] Using existing detail source "${detail.source}" to get episodes`);
       episodes = episodesSelectorBySource(detail.source)(useDetailStore.getState());
     } else {
@@ -141,7 +143,8 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       
       // 使用DetailStore找到的实际source来获取episodes，而不是原始的preferredSource
       logger.info(`[INFO] Using actual source "${detail.source}" instead of preferred source "${source}"`);  
-      episodes = episodesSelectorBySource(detail.source)(useDetailStore.getState());
+      episodes = api.isLibreTV?exactPlaybackEpisodes(detail,source,id,title):episodesSelectorBySource(detail.source)(useDetailStore.getState());
+      if(api.isLibreTV&&!episodes.length){set({isLoading:false,episodes:[]});return;}
       
       if (!episodes || episodes.length === 0) {
         logger.error(`[ERROR] No episodes found for "${title}" from source "${detail.source}" (${detail.source_name})`);
@@ -180,7 +183,10 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       }
     }
 
-    if(api.isLibreTV&&(!exactPlaybackIdentity(detail,source,id,title)||!episodes[episodeIndex])){set({isLoading:false,episodes:[]});return;}
+    if(api.isLibreTV){
+      episodes=exactPlaybackEpisodes(detail,source,id,title);
+      if(!Number.isInteger(episodeIndex)||episodeIndex<0||!episodes[episodeIndex]){set({isLoading:false,episodes:[]});return;}
+    }
     // 最终验证：确保我们有有效的detail和episodes数据
     if (!detail) {
       logger.error(`[ERROR] Final check failed: detail is null`);

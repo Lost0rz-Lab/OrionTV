@@ -416,10 +416,14 @@ const useDetailStore = create<DetailState>((set, get) => ({
   },
 
   setDetail: async (detail) => {
-    set({ detail });
     const { source, id } = detail;
-    const isFavorited = await FavoriteManager.isFavorited(source, id.toString());
-    if (get().detail?.source === source && String(get().detail?.id) === String(id)) set({ isFavorited });
+    const {controller,detail:previous}=get(),base=api.baseURL;
+    const same=previous?.source===source&&String(previous.id)===String(id);
+    set({detail,...(!same?{isFavorited:false}:{})});
+    try{
+      const isFavorited = await FavoriteManager.isFavorited(source, id.toString());
+      if(get().controller===controller&&api.baseURL===base&&get().detail?.source===source&&String(get().detail?.id)===String(id))set({isFavorited});
+    }catch(error){logger.warn("Favorite read failed after source selection",error);}
   },
 
   abort: () => {
@@ -427,8 +431,9 @@ const useDetailStore = create<DetailState>((set, get) => ({
   },
 
   toggleFavorite: async () => {
-    const { detail } = get();
+    const { detail,controller } = get();
     if (!detail) return;
+    const base=api.baseURL;
 
     const { source, id, title, poster, source_name, episodes, year } = detail;
     const favoriteItem = {
@@ -442,7 +447,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
     };
 
     const newIsFavorited = await FavoriteManager.toggle(source, id.toString(), favoriteItem);
-    set({ isFavorited: newIsFavorited });
+    if(get().controller===controller&&api.baseURL===base&&get().detail?.source===source&&String(get().detail?.id)===String(id))set({isFavorited:newIsFavorited});
   },
 
   markSourceAsFailed: (source: string, reason: string) => {
