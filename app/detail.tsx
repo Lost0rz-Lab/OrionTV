@@ -15,14 +15,29 @@ import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 
 import TVCinematicDetail from "@/components/tv/TVCinematicDetail";
-import { validCatalogIdentity } from "@/utils/tvMediaIdentity";
+import { validCatalogIdentity,recoverCatalogIdentity } from "@/utils/tvMediaIdentity";
 import type {SearchResultWithResolution} from "@/stores/detailStore";
 
 export default function DetailScreen() {
   const { q, source, id, doubanId, mediaType, year, catalogPoster, workSelection } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string; workSelection?:string }>();
   const router = useRouter(),focused=useIsFocused();
-  const identity = Platform.isTV && (source==="douban"||workSelection==="1") ? validCatalogIdentity(q,mediaType,year,source==="douban"?doubanId:undefined) : undefined;
-  const invalidCatalog=Platform.isTV&&source==="douban"&&!identity;
+  const catalogRoute=Platform.isTV&&source==="douban";
+  const initialIdentity = Platform.isTV && (catalogRoute||workSelection==="1") ? validCatalogIdentity(q,mediaType,year,catalogRoute?doubanId:undefined) : undefined;
+  const identityKey=JSON.stringify([api.baseURL,q,mediaType,year,doubanId]);
+  const canRecover=catalogRoute&&!initialIdentity&&typeof q==="string"&&!!q.trim()&&(mediaType==="movie"||mediaType==="tv")&&typeof doubanId==="string"&&/^\d{4,15}$/.test(doubanId);
+  const [recovery,setRecovery]=useState<{key:string;identity?:ReturnType<typeof recoverCatalogIdentity>}|null>(null);
+  useEffect(()=>{
+    if(!canRecover)return;
+    const controller=new AbortController();let current=true;
+    const finish=(identity?:ReturnType<typeof recoverCatalogIdentity>)=>{if(current){current=false;clearTimeout(timer);setRecovery({key:identityKey,identity});}};
+    const timer=setTimeout(()=>{controller.abort();finish();},10000);
+    void api.getDoubanDetail(doubanId!,mediaType as "movie"|"tv","auto",controller.signal).then(data=>finish(recoverCatalogIdentity(q,mediaType,doubanId,data))).catch(()=>finish());
+    return ()=>{current=false;clearTimeout(timer);controller.abort();};
+  },[identityKey,canRecover]);
+  const identity=initialIdentity||(canRecover&&recovery?.key===identityKey?recovery.identity:undefined);
+  const recovering=canRecover&&recovery?.key!==identityKey;
+  const invalidCatalog=catalogRoute&&!identity;
+  const searchCandidates=()=>{if(typeof q==="string"&&q.trim())router.push({pathname:"/search",params:{initialQuery:q}});};
 
   // 响应式布局配置
   const responsiveConfig = useResponsiveLayout();
@@ -43,7 +58,7 @@ export default function DetailScreen() {
     toggleFavorite,
   } = useDetailStore();
 
-  const routeKey=JSON.stringify([q,source,id,mediaType,year,doubanId,workSelection]);
+  const routeKey=JSON.stringify([q,source,id,mediaType,year,doubanId,workSelection,identity?.year]);
   const owned=useRef<AbortController|null>(null);
   const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
   const startDiscovery=()=>{
@@ -70,14 +85,17 @@ export default function DetailScreen() {
       episodeIndex:String(episodeIndex),...(position!==undefined?{position:String(position)}:{})}});
   };
   if(invalidCatalog)return <ThemedView style={[commonStyles.safeContainer,commonStyles.center]}>
-    <ThemedText type="subtitle">推荐影片身份信息不完整，无法安全匹配片源</ThemedText>
-    <StyledButton text="返回" onPress={()=>router.back()} hasTVPreferredFocus />
+    <ThemedText type="subtitle">{q}</ThemedText>
+    {recovering&&<ActivityIndicator size="large"/>}
+    <ThemedText>{recovering?"正在补齐推荐影片年份…":"推荐影片年份暂不可确认，请选择实际影片"}</ThemedText>
+    <StyledButton text="搜索并选择影片" onPress={searchCandidates} hasTVPreferredFocus />
+    <StyledButton text="返回" onPress={()=>router.back()} />
   </ThemedView>;
   if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
     identity={identity} initialSourcePinned={!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
     discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
     partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
-    onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={startDiscovery}/>;
+    onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={startDiscovery} onSearch={catalogRoute?searchCandidates:undefined}/>;
 
   if (loading && !detail) {
     return <VideoLoadingAnimation showProgressBar={false} />;
