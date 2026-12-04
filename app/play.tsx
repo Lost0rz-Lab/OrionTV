@@ -160,7 +160,7 @@ export default function PlayScreen() {
 
   useEffect(()=>{
     const state=usePlayerStore.getState();
-    if(api.isLibreTV&&(!signedIn||(state.playbackScope&&!state.isPlaybackCurrent()&&state.playbackDetail))){
+    if((state.playbackScope&&!state.isPlaybackScopeCurrent())||(api.isLibreTV&&!signedIn)){
       void videoRef.current?.unloadAsync().catch(()=>{});reset();router.back();
     }
   },[base,signedIn,sessionKey,reset,router]);
@@ -229,7 +229,7 @@ export default function PlayScreen() {
         disabled={deviceType !== "tv" && showControls} // 移动端和平板端在显示控制条时禁用触摸
       >
         {/* 条件渲染Video组件：只有在有有效URL时才渲染 */}
-        {playbackError ? <View style={dynamicStyles.loadingContainer}><StyledButton text={playbackError+" · 返回"} onPress={()=>router.back()} />{detail&&usePlayerStore.getState().playbackSources.length>1&&<StyledButton text="选择其他片源" onPress={()=>usePlayerStore.getState().setShowSourceModal(true)} />}<StyledButton text="重试" onPress={()=>{if(source&&id&&title){const state=usePlayerStore.getState(),target=state.playbackDetail;void loadVideo({source:target?.source||source,id:String(target?.id||id),title:target?.title||title,episodeIndex:target?state.currentEpisodeIndex:episodeIndex,position:target?undefined:position,fromPlayback:!!target,playbackToken});}}} /></View> : currentEpisode?.url ? (
+        {playbackError ? <View style={dynamicStyles.loadingContainer}><StyledButton text={playbackError+" · 返回"} onPress={()=>router.back()} />{detail&&usePlayerStore.getState().playbackSources.length>1&&<StyledButton text="选择其他片源" onPress={()=>usePlayerStore.getState().setShowSourceModal(true)} />}<StyledButton text="重试" onPress={()=>{const state=usePlayerStore.getState();if(api.isLibreTV){if(state.playbackTarget)void state.retryPlayback();else router.back();}else if(source&&id&&title)void loadVideo({source,id,title,episodeIndex,position});}} /></View> : currentEpisode?.url ? (
           <Video key={JSON.stringify([playbackGeneration,currentEpisodeIndex,currentEpisode.url])} ref={videoRef} style={dynamicStyles.videoPlayer} {...videoProps} />
         ) : (
           <LoadingContainer style={dynamicStyles.loadingContainer} currentEpisode={currentEpisode} />

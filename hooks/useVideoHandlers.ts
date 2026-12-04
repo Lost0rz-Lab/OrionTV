@@ -1,5 +1,6 @@
-import { useCallback, RefObject, useMemo } from 'react';
+import { useCallback, RefObject, useMemo,useRef } from 'react';
 import { Video, ResizeMode } from 'expo-av';
+import {AppState} from 'react-native';
 import Toast from 'react-native-toast-message';
 import usePlayerStore from '@/stores/playerStore';
 import { api } from '@/services/api';
@@ -28,8 +29,11 @@ export const useVideoHandlers = ({
   
   const generation=usePlayerStore(s=>s.playbackGeneration),episodeIndex=usePlayerStore(s=>s.currentEpisodeIndex);
   const active=useCallback(()=>{const s=usePlayerStore.getState();return s.isPlaybackCurrent()&&s.playbackGeneration===generation&&s.currentEpisodeIndex===episodeIndex&&s.episodes[episodeIndex]?.url===currentEpisode?.url;},[generation,episodeIndex,currentEpisode?.url]);
+  const initialized=useRef<{generation:number;video:Video;ready:boolean}|null>(null);
   const onLoad = useCallback(async () => {
-    if(!active())return;const video=videoRef.current;
+    if(!active())return;const video=videoRef.current;if(!video)return;
+    if(initialized.current?.generation===generation&&initialized.current.video===video)return;
+    const attempt={generation,video,ready:false};initialized.current=attempt;
     console.info(`[PERF] Video onLoad - video ready to play`);
     
     try {
@@ -43,8 +47,9 @@ export const useVideoHandlers = ({
       
       // 2. 显式调用播放以确保自动播放
       console.info(`[AUTOPLAY] Attempting to start playback after onLoad`);
-      await video?.playAsync();
+      if(AppState.currentState==="active"||AppState.currentState==null)await video.playAsync();
       if(!active()||videoRef.current!==video)return;
+      attempt.ready=true;
       console.info(`[AUTOPLAY] Auto-play successful after onLoad`);
       
       usePlayerStore.setState({ isLoading: false });
@@ -111,14 +116,15 @@ export const useVideoHandlers = ({
     posterSource: api.getImageSource(detail?.poster ?? ""),
     resizeMode: ResizeMode.CONTAIN,
     rate: playbackRate,
-    onPlaybackStatusUpdate: (status:any)=>{if(active())handlePlaybackStatusUpdate(status);},
+    onPlaybackStatusUpdate: (status:any)=>{if(active()&&initialized.current?.generation===generation&&initialized.current.video===videoRef.current&&initialized.current.ready)handlePlaybackStatusUpdate(status);},
     onLoad,
     onLoadStart,
     onError,
     useNativeControls: deviceType !== 'tv',
-    shouldPlay: true,
+    shouldPlay: false,
   }), [
     currentEpisode?.url,
+    generation,videoRef,
     detail?.poster,
     playbackRate,
     handlePlaybackStatusUpdate,

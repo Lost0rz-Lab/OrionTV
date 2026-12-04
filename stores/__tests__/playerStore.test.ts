@@ -72,3 +72,24 @@ test("final record survives a subsequent unloaded status",async()=>{
  player.getState().reset();
  expect(PlayRecordManager.save).toHaveBeenLastCalledWith("a","1",expect.objectContaining({play_time:51}));
 });
+
+test("retry refreshes exact target after the original handoff expires",async()=>{
+ const selected=movie("1","selected");
+ jest.useFakeTimers().setSystemTime(1000);
+ try{
+  await player.getState().loadVideo({source:"a",id:"1",title:"selected",episodeIndex:0,position:0,playbackToken:createSelectionHandoff("play",selected)});
+  player.getState().failPlayback(player.getState().playbackGeneration,"timeout");
+  jest.advanceTimersByTime(60000);
+  (api.getVideoDetail as jest.Mock).mockResolvedValueOnce({...selected,episodes:["https://cdn.example.org/refreshed.mp4"]});
+  await player.getState().retryPlayback();
+  expect(api.getVideoDetail).toHaveBeenCalledWith("a","1",expect.anything());
+  expect(player.getState().episodes[0].url).toContain("refreshed.mp4");
+  expect(player.getState().playbackError).toBeNull();
+ }finally{jest.useRealTimers();}
+});
+test("invalid handoff cannot authorize retry",async()=>{
+ await player.getState().loadVideo({source:"a",id:"1",title:"selected",episodeIndex:0,playbackToken:"invalid"});
+ expect(player.getState().playbackTarget).toBeNull();
+ await player.getState().retryPlayback();
+ expect(api.getVideoDetail).not.toHaveBeenCalled();
+});
