@@ -66,7 +66,7 @@ export default function DetailScreen() {
       episodeIndex:String(episodeIndex),...(position!==undefined?{position:String(position)}:{})}});
   };
   if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
-    identity={identity} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
+    identity={identity} initialSourcePinned={!!source&&source!=="douban"&&!!id} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
     discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
     partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
     onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={startDiscovery}/>;

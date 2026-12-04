@@ -10,7 +10,7 @@ export function useTVTransientMetadata<T>(scope:string,key:string,active:boolean
  const [revision,bump]=useState(0);
  useEffect(()=>{cache.current.clear();misses.current.clear();setState(null);},[scope]);
  useEffect(()=>{
-   if(!active||!key)return;
+   if(!active||!key){cache.current.clear();misses.current.clear();setState(null);return;}
    let current=true;let timer:ReturnType<typeof setTimeout>|undefined;
    const c=new AbortController();
    const publish=(entry:Entry<T>)=>{

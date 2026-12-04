@@ -17,10 +17,10 @@ import {TVFocusScope,TVFocusRow,TVFocusCell} from "./TVFocusScope";
 import TVCinematicBackground from "./TVCinematicBackground";
 import TVCinematicButton from "./TVCinematicButton";
 
-type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogPoster?:string;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void};
+type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogPoster?:string;initialSourcePinned?:boolean;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void};
 const chunk=<T,>(items:T[],n:number)=>Array.from({length:Math.ceil(items.length/n)},(_,i)=>items.slice(i*n,(i+1)*n));
 const idOf=(x:SearchResultWithResolution)=>x.source+":"+x.id;
-export default function TVCinematicDetail({detail,results,identity,catalogPoster,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack}:Props){
+export default function TVCinematicDetail({detail,results,identity,catalogPoster,initialSourcePinned,discoveryError,loadingMore,partial,favorite,onSelect,onPlay,onFavorite,onRetry,onBack}:Props){
  const {width,height}=useWindowDimensions(),focused=useIsFocused();
  const base=useSettingsStore(s=>s.apiBaseUrl),scope=storageConfig.scope;
  const valid=identity&&(!detail||matchesCatalogIdentity(detail,identity))?identity:undefined;
@@ -52,7 +52,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const resume=resumeState?.key===resumeKey?resumeState.value:null;
  const [rankOrder,setRankOrder]=useState<string[]>([]);
  const ranked=rankOrder.length>0;
- const [manual,setManual]=useState(false);
+ const [manual,setManual]=useState(Boolean(initialSourcePinned));
  const [episodeTarget,setEpisodeTarget]=useState<number|null>(null);
  const defaultIndex=resume?.index||0;
  const [probeIndex,setProbeIndex]=useState(defaultIndex);

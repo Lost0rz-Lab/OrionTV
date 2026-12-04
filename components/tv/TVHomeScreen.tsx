@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from "react";
-import {ActivityIndicator,Image,Modal,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
+import {ActivityIndicator,Image,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useRouter} from "expo-router";
 import {useTVDoubanDetail} from "@/hooks/useTVDoubanDetail";
 
@@ -29,7 +29,6 @@ export default function TVHomeScreen(){
   const [heroCategory,setHeroCategory]=useState("movie-hot");
   const [heroIndex,setHeroIndex]=useState(0);
   const [heroPaused,setHeroPaused]=useState(false);
-  const [metadataOpen,setMetadataOpen]=useState(false);
   const [heroBatch,setHeroBatch]=useState(0);
   const [fixtureProbePassed,setFixtureProbePassed]=useState(false);
   useEffect(()=>{
@@ -58,10 +57,10 @@ export default function TVHomeScreen(){
     return ()=>{current=false;};
   },[heroKey,signedIn,screenFocused]);
   useEffect(()=>{
-    if(!screenFocused||heroPaused||metadataOpen||heroes.length<2)return;
+    if(!screenFocused||heroPaused||heroes.length<2)return;
     const timer=setInterval(()=>setHeroIndex(i=>(i+1)%heroes.length),7500);
     return ()=>clearInterval(timer);
-  },[screenFocused,heroPaused,metadataOpen,heroes.length,heroCategory]);
+  },[screenFocused,heroPaused,heroes.length,heroCategory]);
   const move=(delta:number)=>setHeroIndex(i=>(i+delta+heroes.length)%Math.max(1,heroes.length));
   const cycleCategory=()=>{
     if(!definitions.length)return;
@@ -91,7 +90,7 @@ export default function TVHomeScreen(){
     {label:"设置",action:()=>router.push("/settings")},
     ...(signedIn?[{label:"退出登录",action:()=>void logout()}]:[])];
   const focusRows=[{key:"nav",count:nav.length},
-    ...(showHero?[{key:"hero-top",count:2},{key:"hero-actions",count:3},{key:"hero",count:3}]:[]),
+    ...(showHero?[{key:"hero-top",count:2},{key:"hero-actions",count:2},{key:"hero",count:3}]:[]),
     ...(showRecords?[{key:"resume",count:records.length}]:[]),
     ...shelves.map(s=>({key:s.key,count:(rows[s.key]?.items.length||0)+
       (rows[s.key]&&(!rows[s.key].loading||rows[s.key].items.length>0)&&(rows[s.key].more||rows[s.key].error)?1:0)}))];
@@ -155,9 +154,8 @@ export default function TVHomeScreen(){
                     detail?.actors?.length?"主演："+detail.actors.slice(0,5).join(" / "):null].filter(Boolean).join("   ")}</Text>}
                   <Text numberOfLines={4} style={styles.description}>{detail?.synopsis||artwork?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.error?"豆瓣详情暂不可用，可直接搜索播放":"正在读取剧情简介…")}</Text>
                   <TVFocusRow style={styles.heroChoices}>
-                    <TVFocusCell row="hero-actions" index={0}><StyledButton {...heroFocus} text="▶ 搜索并播放" onPress={()=>open(hero)} textStyle={styles.navText}/></TVFocusCell>
-                    <TVFocusCell row="hero-actions" index={1}><StyledButton {...heroFocus} text="查看详情" onPress={()=>setMetadataOpen(true)} textStyle={styles.navText}/></TVFocusCell>
-                    <TVFocusCell row="hero-actions" index={2}><StyledButton {...heroFocus} text={favorited?"★ 已收藏":"☆ 收藏"} onPress={()=>void favoriteHero()} textStyle={styles.navText}/></TVFocusCell>
+                    <TVFocusCell row="hero-actions" index={0}><StyledButton {...heroFocus} text="查看详情与播放" onPress={()=>open(hero)} textStyle={styles.navText}/></TVFocusCell>
+                    <TVFocusCell row="hero-actions" index={1}><StyledButton {...heroFocus} text={favorited?"★ 已收藏":"☆ 收藏"} onPress={()=>void favoriteHero()} textStyle={styles.navText}/></TVFocusCell>
                   </TVFocusRow>
                 </View>
                 <TVFocusRow style={styles.heroFooter}>
@@ -189,28 +187,6 @@ export default function TVHomeScreen(){
         </View>
       )}
     </TVFocusScope>
-    {hero&&<Modal visible={metadataOpen} animationType="fade" transparent onRequestClose={()=>setMetadataOpen(false)}>
-      <View style={styles.detailBackdrop}>
-        <View style={styles.detailPanel}>
-          <Image source={api.getImageSource(hero.poster)} resizeMode="contain" style={styles.detailPoster}/>
-          <View style={styles.detailBody}>
-            <Text style={styles.kicker}>豆瓣影片资料</Text>
-            <Text style={styles.heroTitle} numberOfLines={2}>{detail?.title||hero.title}</Text>
-            <Text style={styles.heroMeta}>{[detail?.rating||hero.rate?"豆瓣 "+(detail?.rating||hero.rate)+" / 10":null,detail?.year||hero.year,...(detail?.genres||[]),detail?.ratingCount?detail.ratingCount.toLocaleString()+" 人评价":null].filter(Boolean).join(" · ")}</Text>
-            {!!detail?.directors?.length&&<Text style={styles.people}>导演：{detail.directors.join(" / ")}</Text>}
-            {!!detail?.actors?.length&&<Text style={styles.people}>主演：{detail.actors.join(" / ")}</Text>}
-            <ScrollView style={styles.detailPlot}>
-              <Text style={styles.description}>{detail?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.error?"暂时无法读取详情":"正在读取剧情简介…")}</Text>
-            </ScrollView>
-            <View style={styles.heroChoices}>
-              <StyledButton text="▶ 搜索并播放" hasTVPreferredFocus onPress={()=>{setMetadataOpen(false);open(hero);}}/>
-              <StyledButton text={favorited?"★ 已收藏":"☆ 收藏"} onPress={()=>void favoriteHero()}/>
-              <StyledButton text="返回" onPress={()=>setMetadataOpen(false)}/>
-            </View>
-          </View>
-        </View>
-      </View>
-    </Modal>}
   </View>;
 }
 const styles=StyleSheet.create({

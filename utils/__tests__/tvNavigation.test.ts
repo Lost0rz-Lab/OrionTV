@@ -36,3 +36,13 @@ import "../../__tests__/transientMetadataCache.test";
 import "../../__tests__/tvMediaIdentity.test";
 import "../../__tests__/tvResume.test";
 import "../../__tests__/tvSourcePolicy.test";
+
+import {catalogContinuation} from "../tvCatalogPolicy";
+test("catalog stops before requesting an unsupported LibreTV page and reports the limit",()=>{
+ expect(catalogContinuation(456,480,24,true,true)).toEqual({more:true,limited:false});
+ expect(catalogContinuation(480,504,24,true,true)).toEqual({more:false,limited:true});
+ expect(catalogContinuation(480,504,24,true,false)).toEqual({more:true,limited:false});
+ expect(catalogContinuation(0,0,24,true,true)).toEqual({more:false,limited:false});
+ expect(catalogContinuation(0,24,0,true,true)).toEqual({more:false,limited:false});
+ expect(catalogContinuation(0,24,24,false,true)).toEqual({more:false,limited:false});
+});
