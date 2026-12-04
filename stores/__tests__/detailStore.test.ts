@@ -13,7 +13,7 @@ jest.mock("../../services/storage", () => ({
 jest.mock("../../utils/Logger", () => ({
   __esModule:true,default:{withTag:()=>({info:jest.fn(),warn:jest.fn(),error:jest.fn()})}
 }));
-const movie = (source: string, title = "Test", year = "2024", id = source): SearchResult => ({
+const movie = (source: string, title = "Test", year = "2024", id = source): SearchResult & {id: string} => ({
   id,source,title,year,type_name:"电影",source_name:source,poster:"",
   episodes:["https://tv.example.org/orion/api/play?source="+source]
 });
@@ -119,14 +119,14 @@ test("exact work selection rejects mismatched detail instead of falling back by 
 
 test("unconfirmed search candidate stays source-pinned even when exact detail adds metadata",async()=>{
  const a=movie("a","Test","2024","42");
- jest.spyOn(api,"getVideoDetail").mockResolvedValue(a as any);
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue(a);
  const search=jest.spyOn(api,"searchVideos");
  await detail.getState().init("Test","a","42",undefined,true);
  expect(detail.getState().searchResults.map(x=>x.id)).toEqual(["42"]);
  expect(search).not.toHaveBeenCalled();
 });
 test("unplayable exact result cannot report a successful detail",async()=>{
- jest.spyOn(api,"getVideoDetail").mockResolvedValue({...movie("a","Test","2024","42"),episodes:[]} as any);
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue({...movie("a","Test","2024","42"),episodes:[]});
  jest.spyOn(api,"searchVideos").mockResolvedValue({results:[]});
  await detail.getState().init("Test","a","42");
  expect(detail.getState().error).toContain("未找到可播放片源");
@@ -144,7 +144,7 @@ test("late same-source collision invalidates catalog aggregation instead of choo
 });
 test("exact selected ID survives late collision without cross-source aggregation",async()=>{
  const a=movie("a","Test","2024","1");
- jest.spyOn(api,"getVideoDetail").mockResolvedValue(a as any);
+ jest.spyOn(api,"getVideoDetail").mockResolvedValue(a);
  jest.spyOn(api,"searchVideos").mockResolvedValue({results:[a,movie("a","Test","2024","2"),movie("b")]});
  await detail.getState().init("Test","a","1",{title:"Test",year:"2024",type:"movie"});
  expect(detail.getState().searchResults.map(x=>x.id)).toEqual(["1"]);
