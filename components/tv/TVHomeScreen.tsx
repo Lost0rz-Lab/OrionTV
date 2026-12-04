@@ -110,12 +110,12 @@ export default function TVHomeScreen(){
     ...(showRecords?[{key:"resume",count:records.length}]:[]),
     ...shelves.map(s=>({key:s.key,count:(rows[s.key]?.items.length||0)+
       (rows[s.key]&&(!rows[s.key].loading||rows[s.key].items.length>0)&&(rows[s.key].more||rows[s.key].error)?1:0)}))];
-  const open=(item:RowItem)=>router.push({pathname:"/detail",params:{q:item.title,source:item.source,...(item.source!=="douban"?{id:item.id}:{})}});
+  const open=(item:RowItem)=>router.push({pathname:"/detail",params:{q:item.title,source:item.source,...(item.source!=="douban"?{id:item.id}:{doubanId:item.doubanId||"",mediaType:item.mediaType||"",year:item.year||""})}});
   const heroFocus={onFocus:()=>setHeroPaused(true),onBlur:()=>setHeroPaused(false)};
   const card=(item:RowItem,index:number,row:string)=>(
     <TVFocusCell key={item.source+":"+item.id} row={row} index={index}>
       <VideoCard api={api} id={item.id} source={item.source} title={item.title} poster={item.poster}
-        rate={item.rate} year={item.year} progress={item.progress} playTime={item.play_time}
+        rate={item.rate} year={item.year} mediaType={item.mediaType} doubanId={item.doubanId} progress={item.progress} playTime={item.play_time}
         episodeIndex={item.episodeIndex} totalEpisodes={item.totalEpisodes} sourceName={item.sourceName}
         onRecordDeleted={refreshRecords}/>
     </TVFocusCell>

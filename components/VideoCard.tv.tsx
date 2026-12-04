@@ -20,6 +20,8 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   poster: string;
   year?: string;
   rate?: string;
+  mediaType?: "movie"|"tv";
+  doubanId?: string;
   sourceName?: string;
   progress?: number; // 播放进度，0-1之间的小数
   playTime?: number; // 播放时间 in ms
@@ -39,6 +41,8 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       poster,
       year,
       rate,
+      mediaType,
+      doubanId,
       sourceName,
       progress,
       episodeIndex,
@@ -78,7 +82,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       } else {
         router.push({
           pathname: "/detail",
-          params: { source, q: title, ...(source !== "douban" ? { id } : {}) },
+          params: { source, q: title, ...(source !== "douban" ? { id } : {doubanId:doubanId||"",mediaType:mediaType||"",year:year||""}) },
         });
       }
     };

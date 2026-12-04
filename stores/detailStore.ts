@@ -4,6 +4,7 @@ import { getResolutionFromM3U8 } from "@/services/m3u8";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { FavoriteManager } from "@/services/storage";
 import Logger from "@/utils/Logger";
+import {CatalogIdentity, matchesCatalogIdentity} from "@/utils/tvMediaIdentity";
 
 const logger = Logger.withTag('DetailStore');
 
@@ -22,7 +23,7 @@ interface DetailState {
   isFavorited: boolean;
   failedSources: Set<string>; // 记录失败的source列表
 
-  init: (q: string, preferredSource?: string, id?: string) => Promise<void>;
+  init: (q: string, preferredSource?: string, id?: string, identity?:CatalogIdentity) => Promise<void>;
   setDetail: (detail: SearchResultWithResolution) => Promise<void>;
   abort: () => void;
   toggleFavorite: () => Promise<void>;
@@ -43,7 +44,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
   isFavorited: false,
   failedSources: new Set(),
 
-  init: async (q, preferredSource, id) => {
+  init: async (q, preferredSource, id, identity) => {
     const perfStart = performance.now();
     logger.info(`[PERF] DetailStore.init START - q: ${q}, preferredSource: ${preferredSource}, id: ${id}`);
     
@@ -79,17 +80,18 @@ const useDetailStore = create<DetailState>((set, get) => ({
       const exactRequested = !!preferredSource && preferredSource !== "douban" && !!id;
       const enabled = (x: SearchResult) => videoSource.enabledAll || videoSource.sources[x.source];
       const playable = (x: SearchResult) => Array.isArray(x.episodes) && x.episodes.length > 0;
+      const matches = (x: SearchResult) => x.title === q && enabled(x) && (!identity || matchesCatalogIdentity(x,identity));
       const sameWork = (x: SearchResult, y: SearchResult) => x.title === y.title &&
         !!y.year && x.year === y.year && !!y.type_name && x.type_name === y.type_name;
       const publish = (items: SearchResult[]) => {
         if (!current()) return;
-        const matches = items.filter(x => x.title === q && enabled(x));
-        if (!selected) selected = matches.find(playable);
+        const candidates = items.filter(matches);
+        if (!selected) selected = candidates.find(playable);
         if (!selected) return;
         const primary = selected;
         const unique = new Map<string, SearchResult>([[primary.source, primary]]);
         for (const item of items) {
-          if (enabled(item) && playable(item) && sameWork(item, primary) &&
+          if (matches(item) && playable(item) && sameWork(item, primary) &&
               !unique.has(item.source)) unique.set(item.source, item);
         }
         const results = Array.from(unique.values());
@@ -128,7 +130,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
           const result = await api.searchVideos(q, signal, publish);
           if (!current()) return;
           if (!selected) {
-            selected = result.results.filter(x => x.title === q && enabled(x)).find(playable);
+            selected = result.results.filter(matches).find(playable);
           }
           publish(result.results);
           if (current()) set({sourceSearchPartial: Boolean(result.partial)});

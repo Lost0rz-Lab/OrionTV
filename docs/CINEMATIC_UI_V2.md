@@ -13,3 +13,6 @@ Approved product direction: Jellyfin-like presentation, not a persistent media l
 
 ## S2 client contract (server pending)
 Optional `Capabilities.mediaArtwork` gates GET `/api/media-artwork?type=movie&title=...&year=2020`. A matched response echoes title, four-digit year and type, with positive integer tmdbId and optional HTTPS TMDB CDN backdrop/poster/logo, synopsis and runtime. Unresolved/disabled responses leave poster fallback intact. Only current visible hero is fetched; cancelled on focus/identity change, memory TTL 6h and negative TTL 5min. Client contains no provider credentials. Server implementation and real integration still pending; no claim of live artwork availability.
+
+## S3 detail composition
+TV-only detail component reuses cinematic backdrop, optional TMDB logo, known Douban identity and neutral pill actions. Episodes precede expandable source list. Catalog cards carry type/year/ID into the detail route; LibreTV discovery checks known year and rejects explicitly conflicting category types. Unknown categories remain unknown; no guessed seasons, episode images or runtime. Existing play handler, favorites and manual source selection remain. First playable source is still needed before rendering detail; true metadata-first navigation and resume/episode artwork remain S4. CI and physical/simulator focus/visual validation pending.

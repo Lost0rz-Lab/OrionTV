@@ -511,9 +511,9 @@ export class API {
     return `${this.baseURL}/api/image-proxy?url=${encodeURIComponent(imageUrl)}`;
   }
 
-  async getDoubanDetail(id:string,type:"movie"|"tv",mode:"quick"|"full"|"auto"="auto"):Promise<DoubanDetail> {
+  async getDoubanDetail(id:string,type:"movie"|"tv",mode:"quick"|"full"|"auto"="auto",signal?:AbortSignal):Promise<DoubanDetail> {
     if(!/^\d{4,15}$/.test(id))throw new Error("INVALID_DOUBAN_ID");
-    const response=await this._fetch("/api/douban-detail?id="+encodeURIComponent(id)+"&type="+type+"&mode="+mode);
+    const response=await this._fetch("/api/douban-detail?id="+encodeURIComponent(id)+"&type="+type+"&mode="+mode,{signal});
     const data=await response.json();
     if(data?.id!==id)throw new Error("INVALID_DOUBAN_DETAIL");
     return data;
