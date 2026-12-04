@@ -65,15 +65,15 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const targetIndex=episodeTarget!==null&&episodeTarget<(detail?.episodes.length||0)?episodeTarget:defaultIndex;
  useEffect(()=>{if(!focused)return;const t=setTimeout(()=>setProbeIndex(targetIndex),350);return()=>clearTimeout(t);},[targetIndex,focused]);
  useEffect(()=>{setEpisodeTarget(null);},[selectedKey]);
- const samples=useDirectSamples(results,probeIndex,focused&&api.isLibreTV,probeSession);
- const recommendation=api.isLibreTV?chooseMeasuredSource(detail||undefined,results,probeIndex,(item,i)=>samples[sourceSampleKey(item,i)]):undefined;
+ const samples=useDirectSamples(results,probeIndex,focused&&api.isLibreTV&&!!detail,probeSession);
+ const recommendation=useMemo(()=>api.isLibreTV?chooseMeasuredSource(detail||undefined,results,probeIndex,(item,i)=>samples[sourceSampleKey(item,i)]):undefined,[detail,results,probeIndex,samples]);
  const start=(index:number,position?:number)=>{
    if(!detail||catalogNeedsChoice&&!explicitlySelected)return;
    // Never silently cross-source a resume or series episode with unverified alignment.
    const canAuto=!loadingMore&&!partial&&!manual&&resumeState?.key===resumeKey&&!resume&&position===undefined&&type==="movie"&&detail.episodes.length===1&&probeIndex===index;
    onPlay(index,position??(resumeState?.key===resumeKey&&!resume?0:undefined),canAuto?recommendation||detail:detail,explicitlySelected);
  };
- const ordered=api.isLibreTV?rankDirect(results,samples,probeIndex):results;
+ const ordered=useMemo(()=>api.isLibreTV?rankDirect(results,samples,probeIndex):results,[results,samples,probeIndex]);
  const sourceCols=Math.max(2,Math.min(5,Math.floor((width-96)/245)));
  const episodeCols=Math.max(2,Math.min(10,Math.floor((width-96)/118)));
  const episodeWidth=Math.floor((width-96-(episodeCols-1)*10)/episodeCols);
@@ -86,7 +86,7 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
    ...(detail?[{label:favorite?"♥ 已收藏":"♡ 收藏",fn:onFavorite}]:[]),
    ...(!loadingMore&&(partial||discoveryError)?[{label:"重新搜索片源",fn:onRetry}]:[]),
    ...(!playable&&onSearch&&(!loadingMore||!!detail)?[{label:"搜索并选择影片",fn:onSearch}]:[])];
- const rows=[{key:"actions",count:actions.length},{key:"source-controls",count:results.length?(expanded&&api.isLibreTV?2:1):0},...(expanded?sources.map((r,i)=>({key:"source"+i,count:r.length})):[]),...(series?episodes.map((r,i)=>({key:"episode"+i,count:r.length})):[])];
+ const rows=[{key:"actions",count:actions.length},{key:"source-controls",count:results.length?(expanded&&api.isLibreTV?2:1):0},...(expanded?sources.map((r,i)=>({key:"source"+i,count:r.length})):[]),...(series&&playable?episodes.map((r,i)=>({key:"episode"+i,count:r.length})):[])];
  const sample=(item:SearchResultWithResolution)=>!api.isLibreTV?"":!directEpisode(item,probeIndex)?"无 HTTPS 直连":!directBenchmarkAvailable()?"本机测速不可用":sampleLabel(samples[sourceSampleKey(item,probeIndex)]);
  const [failedPoster,setFailedPoster]=useState("");
  const displayPoster=artwork?.poster&&artwork.poster!==failedPoster?{uri:artwork.poster}:fallback.current.poster?api.getImageSource(fallback.current.poster):undefined;

@@ -28,10 +28,10 @@ export default function RootLayout() {
   const [loaded, error] = useFonts({
     SpaceMono: require("../assets/fonts/SpaceMono-Regular.ttf"),
   });
-  const { loadSettings, remoteInputEnabled, apiBaseUrl } = useSettingsStore();
-  const { startServer, stopServer } = useRemoteControlStore();
-  const { checkLoginStatus } = useAuthStore();
-  const { checkForUpdate, lastCheckTime } = useUpdateStore();
+  const loadSettings=useSettingsStore(s=>s.loadSettings),remoteInputEnabled=useSettingsStore(s=>s.remoteInputEnabled),apiBaseUrl=useSettingsStore(s=>s.apiBaseUrl);
+  const startServer=useRemoteControlStore(s=>s.startServer),stopServer=useRemoteControlStore(s=>s.stopServer);
+  const checkLoginStatus=useAuthStore(s=>s.checkLoginStatus);
+  const checkForUpdate=useUpdateStore(s=>s.checkForUpdate),lastCheckTime=useUpdateStore(s=>s.lastCheckTime);
   const responsiveConfig = useResponsiveLayout();
 
   useEffect(() => {

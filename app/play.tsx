@@ -106,20 +106,8 @@ export default function PlayScreen() {
   const source = sourceStr || (!api.isLibreTV?routeDetail?.source:undefined);
   const id = videoId || (!api.isLibreTV?routeDetail?.id.toString():undefined);
   const title = videoTitle || (!api.isLibreTV?routeDetail?.title:undefined);
-  const {
-    isLoading,
-    showControls,
-    // showNextEpisodeOverlay,
-    initialPosition,
-    introEndTime,
-    playbackRate,
-    setVideoRef,
-    handlePlaybackStatusUpdate,
-    setShowControls,
-    // setShowNextEpisodeOverlay,
-    reset,
-    loadVideo,
-  } = usePlayerStore();
+  const isLoading=usePlayerStore(s=>s.isLoading),showControls=usePlayerStore(s=>s.showControls),initialPosition=usePlayerStore(s=>s.initialPosition),introEndTime=usePlayerStore(s=>s.introEndTime),playbackRate=usePlayerStore(s=>s.playbackRate);
+  const setVideoRef=usePlayerStore(s=>s.setVideoRef),handlePlaybackStatusUpdate=usePlayerStore(s=>s.handlePlaybackStatusUpdate),setShowControls=usePlayerStore(s=>s.setShowControls),reset=usePlayerStore(s=>s.reset),loadVideo=usePlayerStore(s=>s.loadVideo);
   const currentEpisode = usePlayerStore(selectCurrentEpisode);
 
   // 使用Video事件处理hook

@@ -40,7 +40,9 @@ export function useDirectSamples(results:SearchResult[],index:number,enabled:boo
     for(const key of s.pending.keys())if(!desired.has(key))s.pending.delete(key);
     for(const [key,c] of s.running)if(!desired.has(key))c.abort();
     for(const [key,item] of desired)if((!s.running.has(key)||s.running.get(key)?.signal.aborted)&&!s.pending.has(key)&&!freshSample(s.samples[key]))s.pending.set(key,item);
-    s.pump();
+    // Let the initial details and native images start first. Further candidates are incremental.
+    const timer=setTimeout(()=>s.pump(),300);
+    return()=>clearTimeout(timer);
   },[signature,scope,index,enabled,revision,actual]);
   return enabled&&state?.scope===scope&&state.session===actual&&state.index===index?Object.fromEntries(Object.entries(state.samples).filter(([,v])=>freshSample(v))):{};
 }

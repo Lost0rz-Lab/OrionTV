@@ -1,6 +1,6 @@
 import React,{createContext,useCallback,useContext,useMemo,useState,useRef,useEffect} from "react";
 import {findNodeHandle,Platform,TVFocusGuideView,View,ViewProps} from "react-native";
-import {FocusRow,FocusSlot,slotKey,verticalTarget,reconcileFocusNodes} from "@/utils/tvNavigation";
+import {FocusRow,FocusSlot,slotKey,verticalMountedTarget,reconcileFocusNodes} from "@/utils/tvNavigation";
 
 type Registry={rows:FocusRow[];nodes:Record<string,number>;register:(key:string,tag:number|null)=>void};
 const Scope=createContext<Registry|null>(null);
@@ -20,8 +20,8 @@ export function TVFocusScope({rows,children}:{rows:FocusRow[];children:React.Rea
     };
   },[]);
   const register=useCallback((key:string,tag:number|null)=>{
-    if(tag===null)delete live.current[key];
-    else live.current[key]=tag;
+    if(tag===null){if(!(key in live.current))return;delete live.current[key];}
+    else {if(live.current[key]===tag)return;live.current[key]=tag;}
     if(pending.current!==null||!mounted.current)return;
     // Pressable can clear/reassign refs on rerender. Updating React state
     // synchronously here creates a commit/ref/setState feedback loop.
@@ -50,8 +50,7 @@ export function useTVFocusTarget(forwarded?:React.ForwardedRef<View>) {
   },[key,register,forwarded]);
   const target=(direction:-1|1)=>{
     if(!registry||!slot)return undefined;
-    const next=verticalTarget(registry.rows,slot,direction);
-    return next?registry.nodes[slotKey(next)]:undefined;
+    return verticalMountedTarget(registry.rows,slot,direction,registry.nodes);
   };
   return {ref,nextFocusUp:target(-1),nextFocusDown:target(1)};
 }

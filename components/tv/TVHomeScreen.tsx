@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from "react";
+import React,{useEffect,useRef,useState,useMemo} from "react";
 import {ActivityIndicator,FlatList,Image,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useRouter} from "expo-router";
 import {useTVDoubanDetail} from "@/hooks/useTVDoubanDetail";
@@ -52,10 +52,11 @@ export default function TVHomeScreen(){
   },[signedIn]);
   const [favorited,setFavorited]=useState(false);
   const category=definitions.find(s=>s.key===heroCategory)||definitions[0];
-  const pool=(category?rows[category.key]?.items||[]:[]).filter(item=>item.poster);
-  const heroes=pool.slice(heroBatch*10,heroBatch*10+10);
+  const heroItems=category?rows[category.key]?.items:undefined;
+  const heroes=useMemo(()=>(heroItems||[]).filter(item=>item.poster).slice(heroBatch*10,heroBatch*10+10),[heroItems,heroBatch]);
+  const pool=(heroItems||[]).filter(item=>item.poster);
   const hero=heroes[heroIndex%Math.max(1,heroes.length)];
-  const heroKey=hero?storageConfig.scope+"|"+hero.mediaType+"|"+hero.id:"";
+  const heroKey=hero?JSON.stringify([api.sessionScopeKey,storageConfig.scope,hero.mediaType,hero.id]):"";
   const meta=useTVDoubanDetail(hero?.doubanId,hero?.mediaType||"movie",hero?.title||"",hero?.year||"",signedIn&&screenFocused&&!managing);
   const detail=meta?.data;
   const artwork=useTVArtwork({type:hero?.mediaType||"movie",title:hero?.title||"",year:detail?.year||hero?.year||"",active:signedIn&&screenFocused&&!managing&&!!hero});
@@ -63,9 +64,9 @@ export default function TVHomeScreen(){
   const logo=artwork?.logo&&failedLogo!==artwork.logo?artwork.logo:undefined;
   useEffect(()=>{
     let current=true;setFavorited(false);
-    if(hero&&signedIn)void FavoriteManager.isFavorited("douban",hero.id).then(value=>{if(current)setFavorited(value);}).catch(()=>{});
+    if(hero&&signedIn&&screenFocused&&!managing)void FavoriteManager.isFavorited("douban",hero.id).then(value=>{if(current)setFavorited(value);}).catch(()=>{});
     return ()=>{current=false;};
-  },[heroKey,signedIn,screenFocused]);
+  },[heroKey,signedIn,screenFocused,managing]);
   useEffect(()=>{
     if(!screenFocused||managing||heroPaused||heroes.length<2)return;
     const timer=setInterval(()=>setHeroIndex(i=>(i+1)%heroes.length),7500);

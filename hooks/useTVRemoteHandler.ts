@@ -12,7 +12,7 @@ const CONTROLS_TIMEOUT = 5000;
  * @returns onScreenPress - 一个函数，用于处理屏幕点击事件，以显示控件并重置定时器。
  */
 export const useTVRemoteHandler = () => {
-  const { showControls, setShowControls, showEpisodeModal, togglePlayPause, seek } = usePlayerStore();
+  const showControls=usePlayerStore(s=>s.showControls),setShowControls=usePlayerStore(s=>s.setShowControls),showEpisodeModal=usePlayerStore(s=>s.showEpisodeModal),showSourceModal=usePlayerStore(s=>s.showSourceModal),showSpeedModal=usePlayerStore(s=>s.showSpeedModal),generation=usePlayerStore(s=>s.playbackGeneration),togglePlayPause=usePlayerStore(s=>s.togglePlayPause),seek=usePlayerStore(s=>s.seek);
 
   const controlsTimer = useRef<NodeJS.Timeout | null>(null);
   const fastForwardIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -57,12 +57,12 @@ export const useTVRemoteHandler = () => {
     };
   }, []);
 
+  useEffect(()=>{if(fastForwardIntervalRef.current){clearInterval(fastForwardIntervalRef.current);fastForwardIntervalRef.current=null;}},[generation,showControls,showEpisodeModal,showSourceModal,showSpeedModal]);
+
   // 处理遥控器事件
   const handleTVEvent = useCallback(
     (event: HWEvent) => {
-      if (showEpisodeModal) {
-        return;
-      }
+      if (showEpisodeModal||showSourceModal||showSpeedModal||!usePlayerStore.getState().isPlaybackCurrent())return;
 
       if (event.eventType === "longRight" || event.eventType === "longLeft") {
         if (event.eventKeyAction === 1) {
@@ -112,7 +112,7 @@ export const useTVRemoteHandler = () => {
           break;
       }
     },
-    [showControls, showEpisodeModal, setShowControls, resetTimer, togglePlayPause, seek]
+    [showControls, showEpisodeModal, showSourceModal,showSpeedModal,setShowControls, resetTimer, togglePlayPause, seek]
   );
 
   useTVEventHandler(handleTVEvent);

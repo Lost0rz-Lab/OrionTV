@@ -9,6 +9,7 @@ import VideoLoadingAnimation from "@/components/VideoLoadingAnimation";
 import useDetailStore from "@/stores/detailStore";
 import { api } from "@/services/api";
 import {createSelectionHandoff} from "@/services/tvSelectionHandoff";
+import {requestDoubanSubject} from "@/services/tvDoubanSubject";
 import {storageConfig} from "@/services/storageConfig";
 import useAuthStore from "@/stores/authStore";
 import {useSettingsStore} from "@/stores/settingsStore";
@@ -36,7 +37,7 @@ export default function DetailScreen() {
     const controller=new AbortController();let current=true;
     const finish=(identity?:ReturnType<typeof recoverCatalogIdentity>)=>{if(current){current=false;clearTimeout(timer);setRecovery({key:identityKey,identity});}};
     const timer=setTimeout(()=>{controller.abort();finish();},10000);
-    void api.getDoubanDetail(doubanId!,mediaType as "movie"|"tv","auto",controller.signal).then(data=>finish(recoverCatalogIdentity(q,mediaType,doubanId,data))).catch(()=>finish());
+    void requestDoubanSubject(doubanId!,mediaType as "movie"|"tv",controller.signal).then(entry=>finish(recoverCatalogIdentity(q,mediaType,doubanId,entry.data))).catch(()=>finish());
     return ()=>{current=false;clearTimeout(timer);controller.abort();};
   },[identityKey,canRecover,focused,signedIn,recovery?.key]);
   const identity=initialIdentity||(canRecover&&recovery?.key===identityKey?recovery.identity:undefined);
