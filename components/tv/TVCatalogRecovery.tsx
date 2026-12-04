@@ -13,14 +13,14 @@ export default function TVCatalogRecovery({title,mediaType,poster,recovering,onS
  const {width,height}=useWindowDimensions();
  const [failedPoster,setFailedPoster]=useState("");
  const art=poster&&/^https:\/\//i.test(poster)&&poster!==failedPoster?poster:undefined;
- const compact=width<900||height<540;
- const posterWidth=compact?156:220;
- return <View style={[s.screen,{paddingHorizontal:compact?32:64,paddingVertical:compact?24:44}]}>
+ const compact=width<900||height<=720;
+ const posterWidth=compact?132:220;
+ return <View style={[s.screen,{paddingHorizontal:compact?32:64,paddingVertical:compact?16:44}]}>
    <TVFocusScope rows={rows}>
-     <View style={[s.panel,{maxWidth:1100,padding:compact?28:44}]}>
-       <View style={s.heading}>
+     <View style={[s.panel,{maxWidth:1100,padding:compact?24:44}]}>
+       <View style={[s.heading,compact&&{marginBottom:16}]}>
          <Text style={s.eyebrow}>推荐影片 · 信息确认</Text>
-         <Text style={[s.headingTitle,compact&&{fontSize:26}]} numberOfLines={2}>确认影片信息</Text>
+         <Text style={[s.headingTitle,compact&&{fontSize:26,marginTop:4}]} numberOfLines={2}>确认影片信息</Text>
        </View>
        <View style={[s.info,{columnGap:compact?24:40}]}>
          <View style={[s.poster,{width:posterWidth,height:posterWidth*1.5}]}>
@@ -28,8 +28,8 @@ export default function TVCatalogRecovery({title,mediaType,poster,recovering,onS
          </View>
          <View style={s.copy}>
            <Text style={[s.title,compact&&{fontSize:32}]} numberOfLines={2}>{title}</Text>
-           <Text style={s.meta}>{mediaType==="movie"?"电影":mediaType==="tv"?"剧集":"推荐影片"} · 年份待确认</Text>
-           <View style={s.status}>
+           <Text style={[s.meta,compact&&{marginTop:8}]}>{mediaType==="movie"?"电影":mediaType==="tv"?"剧集":"推荐影片"} · 年份待确认</Text>
+           <View style={[s.status,compact&&{marginTop:16,padding:12,minHeight:96}]}>
              <View style={s.statusIcon}>
                {recovering?<ActivityIndicator color="#e3e7ee" size="small"/>:<FontAwesome name="info-circle" size={22} color="#bbc2cd"/>}
              </View>
@@ -40,8 +40,8 @@ export default function TVCatalogRecovery({title,mediaType,poster,recovering,onS
            </View>
          </View>
        </View>
-       <View style={s.footer}>
-         <Text style={s.hint}>也可以直接按片名搜索，并从结果中选择正确的作品。</Text>
+       <View style={[s.footer,compact&&{marginTop:18,paddingTop:16}]}>
+         <Text style={[s.hint,compact&&{marginBottom:12}]}>也可以直接按片名搜索，并从结果中选择正确的作品。</Text>
          <TVFocusRow style={s.actions}>
            <TVFocusCell row="actions" index={0}><TVCinematicButton label="搜索并选择影片" primary preferred onPress={onSearch} style={s.search}/></TVFocusCell>
            <TVFocusCell row="actions" index={1}><TVCinematicButton label="返回" onPress={onBack} style={s.back}/></TVFocusCell>
