@@ -16,6 +16,8 @@ import {CatalogIdentity,explicitMediaType,matchesCatalogIdentity} from "@/utils/
 import {TVFocusScope,TVFocusRow,TVFocusCell} from "./TVFocusScope";
 import TVCinematicBackground,{TVPageAmbient} from "./TVCinematicBackground";
 import {useTVPalette} from "@/hooks/useTVPalette";
+import {useTVBackdrop} from "@/hooks/useTVBackdrop";
+import {heroMinHeight} from "@/utils/tvPresentationPolicy";
 import TVCinematicButton from "./TVCinematicButton";
 
 type Props={detail:SearchResultWithResolution|null;results:SearchResultWithResolution[];identity?:CatalogIdentity;catalogPoster?:string;initialSourcePinned?:boolean;discoveryError:string|null;loadingMore:boolean;partial:boolean;favorite:boolean;onSelect:(item:SearchResultWithResolution)=>void;onPlay:(index:number,position?:number,source?:SearchResultWithResolution)=>void;onFavorite:()=>void;onRetry:()=>void;onBack:()=>void};
@@ -84,11 +86,12 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
  const [failedPoster,setFailedPoster]=useState("");
  const displayPoster=artwork?.poster&&artwork.poster!==failedPoster?{uri:artwork.poster}:fallback.current.poster?api.getImageSource(fallback.current.poster):undefined;
  const onPosterError=()=>{if(artwork?.poster&&displayPoster?.uri===artwork.poster)setFailedPoster(artwork.poster);};
- const {palette,onPalette}=useTVPalette(JSON.stringify([workKey,artwork?.backdrop,displayPoster?.uri]));
- return <View style={s.screen}><TVPageAmbient palette={palette} backdrop={artwork?.backdrop} poster={displayPoster} onPosterError={onPosterError}/><TVFocusScope rows={rows}>
+ const backdrop=useTVBackdrop(artwork?.backdrop);
+ const {palette,onPalette}=useTVPalette(JSON.stringify([workKey,backdrop.backdrop,displayPoster?.uri]));
+ return <View style={s.screen}><TVPageAmbient palette={palette} backdrop={backdrop.landscape?backdrop.backdrop:undefined} poster={displayPoster} onPosterError={onPosterError}/><TVFocusScope rows={rows}>
   <ScrollView showsVerticalScrollIndicator={false} removeClippedSubviews={false} contentContainerStyle={{paddingBottom:64}}>
-   <View style={[s.hero,{minHeight:Math.max(400,height*.58)}]}>
-    <TVCinematicBackground palette={palette} onPalette={focused?onPalette:undefined} backdrop={artwork?.backdrop} poster={displayPoster} onPosterError={onPosterError}/>
+   <View style={[s.hero,{minHeight:heroMinHeight(height,backdrop.landscape,true)}]}>
+    <TVCinematicBackground palette={palette} onPalette={focused?onPalette:undefined} backdrop={backdrop.backdrop} onBackdropLoad={backdrop.onLoad} onBackdropError={backdrop.onError} poster={displayPoster} onPosterError={onPosterError}/>
     <View style={s.heroInfo}>
       {logo?<Image source={{uri:logo}} resizeMode="contain" style={s.logo} onError={()=>setFailedLogo(logo)}/>:<Text style={s.title} numberOfLines={2}>{title}</Text>}
       <Text style={s.meta}>{[meta?.rating?"豆瓣 "+meta.rating:null,year,artwork?.runtime?artwork.runtime+" 分钟":null,...(meta?.genres||[detail?.type_name]).filter(Boolean).slice(0,3),series&&detail?detail.episodes.length+" 集":null].filter(Boolean).join("  ·  ")}</Text>

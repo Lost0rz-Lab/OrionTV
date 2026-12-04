@@ -7,7 +7,9 @@ import {api} from "@/services/api";
 import {useTVArtwork} from "@/hooks/useTVArtwork";
 import TVCinematicBackground,{TVPageAmbient} from "./TVCinematicBackground";
 import {useTVPalette} from "@/hooks/useTVPalette";
-import {posterChoice} from "@/utils/tvPresentationPolicy";
+import {posterChoice,heroMinHeight} from "@/utils/tvPresentationPolicy";
+import {useTVBackdrop} from "@/hooks/useTVBackdrop";
+import {channelForFeed,channelFeed} from "@/utils/tvChannels";
 import {FavoriteManager} from "@/services/storage";
 import {storageConfig} from "@/services/storageConfig";
 import {useIsFocused} from "@react-navigation/native";
@@ -86,7 +88,8 @@ export default function TVHomeScreen(){
   const original=hero?api.getImageSource(hero.poster):undefined;
   const displayArt=posterChoice(tmdbPoster,heroImage,original,tmdbFailed===tmdbPoster?.uri,largeFailed===heroKey);
   const onPosterError=()=>{if(activeHero.current!==heroKey)return;if(tmdbPoster&&displayArt?.uri===tmdbPoster.uri)setTmdbFailed(tmdbPoster.uri);else if(heroImage&&displayArt?.uri===heroImage.uri)setLargeFailed(heroKey);};
-  const {palette,onPalette}=useTVPalette(JSON.stringify([heroKey,artwork?.backdrop,displayArt?.uri]));
+  const backdrop=useTVBackdrop(artwork?.backdrop);
+  const {palette,onPalette}=useTVPalette(JSON.stringify([heroKey,backdrop.backdrop,displayArt?.uri]));
   const shelves=[...definitions].sort((a,b)=>(a.key==="tv-hot"?-1:b.key==="tv-hot"?1:0));
   const showHero=!!hero;
   const showRecords=records.length>0;
@@ -119,7 +122,7 @@ export default function TVHomeScreen(){
     </View>
   );
   return <View style={styles.screen}>
-    {showHero&&<TVPageAmbient palette={palette} backdrop={artwork?.backdrop} poster={displayArt} onPosterError={onPosterError}/>}
+    {showHero&&<TVPageAmbient palette={palette} backdrop={backdrop.landscape?backdrop.backdrop:undefined} poster={displayArt} onPosterError={onPosterError}/>}
     <TVFocusScope rows={focusRows}>
       <TVTopNav nav={nav} signedIn={signedIn}/>
       {!config.isConfigured||!config.isValid?(
@@ -131,21 +134,21 @@ export default function TVHomeScreen(){
           <ScrollView style={styles.content} showsVerticalScrollIndicator={false} removeClippedSubviews={false}
             contentContainerStyle={styles.contentPadding}>
             {showHero&&hero&&(
-              <View style={[styles.hero,{height:Math.max(480,height*.76)}]}>
-                <TVCinematicBackground palette={palette} onPalette={screenFocused?onPalette:undefined} backdrop={artwork?.backdrop} poster={displayArt} onPosterError={onPosterError}/>
+              <View style={[styles.hero,{minHeight:heroMinHeight(height,backdrop.landscape)}]}>
+                <TVCinematicBackground palette={palette} onPalette={screenFocused?onPalette:undefined} backdrop={backdrop.backdrop} onBackdropLoad={backdrop.onLoad} onBackdropError={backdrop.onError} poster={displayArt} onPosterError={onPosterError}/>
                 <TVFocusRow style={styles.heroTop}>
                   <TVFocusCell row="hero-top" index={0}><StyledButton {...heroFocus} text={(category?.title||"热门电影")+" ▾"} onPress={cycleCategory}/></TVFocusCell>
                   <TVFocusCell row="hero-top" index={1}><StyledButton {...heroFocus} text="换一批" onPress={()=>{if(category){if((heroBatch+1)*10<pool.length){setHeroBatch(b=>b+1);setHeroIndex(0);if(rows[category.key]?.more)more(category);}else if(rows[category.key]?.more){more(category);}else{setHeroBatch(0);setHeroIndex(0);refreshShelf(category);}}}}/></TVFocusCell>
                 </TVFocusRow>
-                <View style={styles.heroText}>
+                <View style={[styles.heroText,!backdrop.landscape&&styles.compactText]}>
                   <Text style={[styles.kicker,{color:palette.accent}]}>豆瓣 · {category?.title||"精选推荐"}</Text>
-                  {logo?<Image source={{uri:logo}} resizeMode="contain" style={{width:"95%",height:108,marginBottom:16}} onError={()=>setFailedLogo(logo)}/>:<Text numberOfLines={2} style={styles.heroTitle}>{detail?.title||hero.title}</Text>}
+                  {logo?<Image source={{uri:logo}} resizeMode="contain" style={{width:"95%",height:108,marginBottom:16}} onError={()=>setFailedLogo(logo)}/>:<Text numberOfLines={2} style={[styles.heroTitle,!backdrop.landscape&&{fontSize:48}]}>{detail?.title||hero.title}</Text>}
                   <Text numberOfLines={2} style={styles.heroMeta}>{[detail?.rating||hero.rate?"豆瓣 "+(detail?.rating||hero.rate)+" / 10":null,detail?.year||hero.year,
                     ...(detail?.genres||[]).slice(0,3),detail?.ratingCount?detail.ratingCount.toLocaleString()+" 人评价":null].filter(Boolean).join("  ·  ")||"热门推荐"}</Text>
                   {!!(detail?.directors?.length||detail?.actors?.length)&&<Text numberOfLines={2} style={styles.people}>{[
                     detail?.directors?.length?"导演："+detail.directors.slice(0,2).join(" / "):null,
                     detail?.actors?.length?"主演："+detail.actors.slice(0,5).join(" / "):null].filter(Boolean).join("   ")}</Text>}
-                  <Text numberOfLines={4} style={styles.description}>{detail?.synopsis||artwork?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.error?"豆瓣详情暂不可用，可直接搜索播放":"正在读取剧情简介…")}</Text>
+                  <Text numberOfLines={backdrop.landscape?4:3} style={styles.description}>{detail?.synopsis||artwork?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.error?"豆瓣详情暂不可用，可直接搜索播放":"正在读取剧情简介…")}</Text>
                   <TVFocusRow style={styles.heroChoices}>
                     <TVFocusCell row="hero-actions" index={0}><StyledButton {...heroFocus} text="查看详情与播放" onPress={()=>open(hero)} textStyle={styles.navText}/></TVFocusCell>
                     <TVFocusCell row="hero-actions" index={1}><StyledButton {...heroFocus} text={favorited?"★ 已收藏":"☆ 收藏"} onPress={()=>void favoriteHero()} textStyle={styles.navText}/></TVFocusCell>
@@ -155,7 +158,7 @@ export default function TVHomeScreen(){
                   <TVFocusCell row="hero" index={0}><StyledButton {...heroFocus} text="‹" onPress={()=>move(-1)}/></TVFocusCell>
                   <View style={styles.dots}>{heroes.map((item,index)=><View key={item.id} style={{width:index===heroIndex?24:7,height:7,borderRadius:4,backgroundColor:index===heroIndex?"#fff":"#888"}}/>)}</View>
                   <TVFocusCell row="hero" index={1}><StyledButton {...heroFocus} text="›" onPress={()=>move(1)}/></TVFocusCell>
-                  <TVFocusCell row="hero" index={2}><StyledButton {...heroFocus} text="查看全部" onPress={()=>router.push({pathname:category?.type==="tv"?"/tv-shows":"/movies",params:{tag:category?.tag||"热门"}})}/></TVFocusCell>
+                  <TVFocusCell row="hero" index={2}><StyledButton {...heroFocus} text="进入频道" onPress={()=>{const feed=channelFeed(channelForFeed(category?.type||"movie",category?.tag));router.push({pathname:feed.type==="tv"?"/tv-shows":"/movies",params:{tag:feed.tag}});}}/></TVFocusCell>
                 </TVFocusRow>
               </View>
             )}
@@ -192,13 +195,13 @@ const styles=StyleSheet.create({
   brand:{fontSize:34,fontWeight:"800",color:"#fff",marginRight:28},
   navButton:{minWidth:88,borderRadius:28},navText:{fontSize:19,fontWeight:"600"},
   contentGuide:{flex:1},content:{flex:1},contentPadding:{paddingBottom:60},
-  hero:{overflow:"hidden",backgroundColor:"transparent",justifyContent:"center",marginBottom:8},
+  hero:{overflow:"hidden",backgroundColor:"transparent",justifyContent:"space-between",marginBottom:8},
   heroAmbient:{...StyleSheet.absoluteFillObject,width:"100%",height:"100%",opacity:.30},
   heroPoster:{position:"absolute",right:0,top:0,width:"66%",height:"100%"},
-  heroTop:{position:"absolute",top:16,left:24,right:24,flexDirection:"row",justifyContent:"space-between"},
-  heroFooter:{position:"absolute",left:24,right:24,bottom:16,flexDirection:"row",alignItems:"center",gap:12},
+  heroTop:{paddingHorizontal:24,paddingTop:12,flexDirection:"row",justifyContent:"space-between"},
+  heroFooter:{paddingHorizontal:24,paddingBottom:12,flexDirection:"row",alignItems:"center",gap:12},
   dots:{flexDirection:"row",gap:7,alignItems:"center"},
-  heroText:{width:"58%",paddingHorizontal:48,paddingVertical:30},
+  heroText:{width:"58%",paddingHorizontal:48,paddingVertical:24,flexGrow:1,justifyContent:"center"},compactText:{paddingVertical:10},
   people:{fontSize:18,color:"#ddd",marginBottom:10},description:{fontSize:20,lineHeight:28,color:"#eee",marginBottom:16},
   kicker:{fontSize:19,fontWeight:"700",color:"#a5b4fc",marginBottom:12},
   heroTitle:{fontSize:64,fontWeight:"800",color:"#fff",marginBottom:12},

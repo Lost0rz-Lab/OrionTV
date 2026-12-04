@@ -94,3 +94,19 @@ test("artwork fallback does not conflate independent poster failures",()=>{
  expect(posterChoice("tmdb","large","original",true,true)).toBe("original");
  expect(posterChoice(undefined,"large","original",false,true)).toBe("original");
 });
+
+import {channelForFeed,channelFeed,channelAvailable} from "../tvChannels";
+import {heroMinHeight} from "../tvPresentationPolicy";
+test("channel identity is distinct from provider type and never falls back to another feed",()=>{
+ expect(channelForFeed("tv","日本动画")).toBe("anime");
+ expect(channelForFeed("tv","纪录片")).toBe("documentary");
+ expect(channelForFeed("tv","国产剧")).toBe("tv");
+ expect(channelFeed("anime")).toEqual({label:"动漫",type:"tv",tag:"日本动画"});
+ expect(channelAvailable("documentary",{movie:["热门"],tv:["热门"]})).toBe(false);
+ expect(channelAvailable("tv",{movie:[],tv:["热门"]})).toBe(true);
+});
+test("portrait-only hero is smaller than a loaded landscape hero",()=>{
+ expect(heroMinHeight(1080,false)).toBe(562);
+ expect(heroMinHeight(1080,true)).toBe(756);
+ expect(heroMinHeight(1080,false,true)).toBeLessThan(heroMinHeight(1080,true,true));
+});

@@ -9,3 +9,8 @@ export function catalogOnFocus(current:{key:string;next:number;more:boolean;load
 export function posterChoice<T>(tmdb:T|undefined,large:T|undefined,original:T|undefined,tmdbFailed:boolean,largeFailed:boolean):T|undefined {
  return (!tmdbFailed?tmdb:undefined)||(!largeFailed?large:undefined)||original;
 }
+
+// A URL alone is not evidence of a rendered backdrop.
+export function heroMinHeight(height:number,landscape:boolean,detail=false){
+ return Math.max(detail?360:440,Math.round(height*(landscape?(detail?.64:.70):(detail?.48:.52))));
+}
