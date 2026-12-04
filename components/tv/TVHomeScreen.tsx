@@ -1,6 +1,8 @@
 import React,{useEffect,useRef,useState} from "react";
 import {ActivityIndicator,Image,Modal,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useRouter} from "expo-router";
+import {LinearGradient} from "expo-linear-gradient";
+import {TransientMetadataCache} from "@/utils/transientMetadataCache";
 
 import {api,DoubanDetail} from "@/services/api";
 import {FavoriteManager} from "@/services/storage";
@@ -22,7 +24,7 @@ export default function TVHomeScreen(){
   const screenFocused=useIsFocused();
   const metadataSupported=useSettingsStore(s=>s.serverConfig?.Capabilities?.doubanDetail===true);
   const config=useApiConfig(),logout=useAuthStore(s=>s.logout);
-  const [filter,setFilter]=useState<"all"|"movie"|"tv">("all");
+  
   const [heroCategory,setHeroCategory]=useState("movie-hot");
   const [heroIndex,setHeroIndex]=useState(0);
   const [heroPaused,setHeroPaused]=useState(false);
@@ -40,7 +42,8 @@ export default function TVHomeScreen(){
   },[signedIn]);
   const [meta,setMeta]=useState<{key:string;data?:DoubanDetail;error?:boolean}|null>(null);
   const [favorited,setFavorited]=useState(false);
-  const cache=useRef(new Map<string,DoubanDetail>());
+  const cache=useRef(new TransientMetadataCache<DoubanDetail>(100,6*60*60*1000));
+  useEffect(()=>{cache.current.clear();setMeta(null);},[signedIn,api.baseURL]);
   const category=definitions.find(s=>s.key===heroCategory)||definitions[0];
   const pool=(category?rows[category.key]?.items||[]:[]).filter(item=>item.poster);
   const heroes=pool.slice(heroBatch*10,heroBatch*10+10);
@@ -55,7 +58,7 @@ export default function TVHomeScreen(){
     setMeta({key});
     void api.getDoubanDetail(hero.doubanId,hero.mediaType||"movie","auto").then(data=>{
       if(!current)return;
-      cache.current.set(key,data);if(cache.current.size>24)cache.current.delete(cache.current.keys().next().value!);
+      cache.current.set(key,data);
       setMeta({key,data});
     }).catch(()=>{if(current)setMeta({key,error:true});});
     return ()=>{current=false;};
@@ -66,10 +69,10 @@ export default function TVHomeScreen(){
     return ()=>{current=false;};
   },[heroKey,signedIn,screenFocused]);
   useEffect(()=>{
-    if(!screenFocused||heroPaused||metadataOpen||filter!=="all"||heroes.length<2)return;
+    if(!screenFocused||heroPaused||metadataOpen||heroes.length<2)return;
     const timer=setInterval(()=>setHeroIndex(i=>(i+1)%heroes.length),7500);
     return ()=>clearInterval(timer);
-  },[screenFocused,heroPaused,metadataOpen,filter,heroes.length,heroCategory]);
+  },[screenFocused,heroPaused,metadataOpen,heroes.length,heroCategory]);
   const move=(delta:number)=>setHeroIndex(i=>(i+delta+heroes.length)%Math.max(1,heroes.length));
   const cycleCategory=()=>{
     if(!definitions.length)return;
@@ -89,12 +92,12 @@ export default function TVHomeScreen(){
   const heroImage=hero?api.getImageSource(hero.poster.replace("/s_ratio_poster/public/","/m_ratio_poster/public/")):undefined;
   const [largeFailed,setLargeFailed]=useState("");
   const art=hero&&largeFailed===heroKey?api.getImageSource(hero.poster):heroImage;
-  const shelves=definitions.filter(s=>filter==="all"||s.type===filter).sort((a,b)=>(a.key==="tv-hot"?-1:b.key==="tv-hot"?1:0));
-  const showHero=filter==="all"&&!!hero;
-  const showRecords=filter==="all"&&records.length>0;
-  const nav=[{label:"首页",action:()=>setFilter("all"),selected:filter==="all"},
-    {label:"电影",action:()=>setFilter("movie"),selected:filter==="movie"},
-    {label:"电视剧",action:()=>setFilter("tv"),selected:filter==="tv"},
+  const shelves=[...definitions].sort((a,b)=>(a.key==="tv-hot"?-1:b.key==="tv-hot"?1:0));
+  const showHero=!!hero;
+  const showRecords=records.length>0;
+  const nav=[{label:"首页",action:()=>{},selected:true},
+    {label:"电影",action:()=>router.push("/movies"),selected:false},
+    {label:"电视剧",action:()=>router.push("/tv-shows"),selected:false},
     {label:"搜索",action:()=>router.push("/search")},{label:"收藏",action:()=>router.push("/favorites")},
     {label:"设置",action:()=>router.push("/settings")},
     ...(signedIn?[{label:"退出登录",action:()=>void logout()}]:[])];
@@ -147,13 +150,11 @@ export default function TVHomeScreen(){
           <ScrollView style={styles.content} showsVerticalScrollIndicator={false} removeClippedSubviews={false}
             contentContainerStyle={styles.contentPadding}>
             {showHero&&hero&&(
-              <View style={[styles.hero,{height:Math.max(420,Math.min(650,height*.61))}]}>
-                <Image source={art} resizeMode="cover" style={styles.heroAmbient} onError={()=>setLargeFailed(heroKey)}/>
-                <View style={[StyleSheet.absoluteFillObject,{backgroundColor:"rgba(8,10,18,.60)"}]}/>
-                <Image source={art} resizeMode="cover" style={styles.heroPoster} onError={()=>setLargeFailed(heroKey)}/>
-                {/* A lightweight stepped scrim avoids additional native gradient dependencies. */}
-                {[.94,.91,.87,.80,.65,.47,.29,.12].map((opacity,i)=><View key={i} pointerEvents="none"
-                  style={{position:"absolute",top:0,bottom:0,left:(i*8)+"%",width:"8.1%",backgroundColor:"rgba(10,12,20,"+opacity+")"}}/>)}
+              <View style={[styles.hero,{height:Math.max(480,height*.76)}]}>
+                <Image source={art} resizeMode="cover" blurRadius={24} style={styles.heroAmbient} onError={()=>setLargeFailed(heroKey)}/>
+                <Image source={art} resizeMode="contain" style={styles.heroPoster} onError={()=>setLargeFailed(heroKey)}/>
+                <LinearGradient pointerEvents="none" colors={["#101014","rgba(16,16,20,.88)","rgba(16,16,20,.12)","rgba(16,16,20,0)"]} locations={[0,.37,.72,1]} start={{x:0,y:0}} end={{x:1,y:0}} style={StyleSheet.absoluteFillObject}/>
+                <LinearGradient pointerEvents="none" colors={["rgba(16,16,20,0)","rgba(16,16,20,0)","#101014"]} locations={[0,.68,1]} style={StyleSheet.absoluteFillObject}/>
                 <TVFocusRow style={styles.heroTop}>
                   <TVFocusCell row="hero-top" index={0}><StyledButton {...heroFocus} text={(category?.title||"热门电影")+" ▾"} onPress={cycleCategory}/></TVFocusCell>
                   <TVFocusCell row="hero-top" index={1}><StyledButton {...heroFocus} text="换一批" onPress={()=>{if(category){if((heroBatch+1)*10<pool.length){setHeroBatch(b=>b+1);setHeroIndex(0);if(rows[category.key]?.more)more(category);}else if(rows[category.key]?.more){more(category);}else{setHeroBatch(0);setHeroIndex(0);refreshShelf(category);}}}}/></TVFocusCell>
@@ -177,7 +178,7 @@ export default function TVHomeScreen(){
                   <TVFocusCell row="hero" index={0}><StyledButton {...heroFocus} text="‹" onPress={()=>move(-1)}/></TVFocusCell>
                   <View style={styles.dots}>{heroes.map((item,index)=><View key={item.id} style={{width:index===heroIndex?24:7,height:7,borderRadius:4,backgroundColor:index===heroIndex?"#fff":"#888"}}/>)}</View>
                   <TVFocusCell row="hero" index={1}><StyledButton {...heroFocus} text="›" onPress={()=>move(1)}/></TVFocusCell>
-                  <TVFocusCell row="hero" index={2}><StyledButton {...heroFocus} text="查看全部" onPress={()=>setFilter(category?.type||"movie")}/></TVFocusCell>
+                  <TVFocusCell row="hero" index={2}><StyledButton {...heroFocus} text="查看全部" onPress={()=>router.push({pathname:category?.type==="tv"?"/tv-shows":"/movies",params:{tag:category?.tag||"热门"}})}/></TVFocusCell>
                 </TVFocusRow>
               </View>
             )}
@@ -234,15 +235,15 @@ const styles=StyleSheet.create({
   detailPoster:{width:"27%",height:430,borderRadius:12},detailBody:{flex:1,minHeight:420},detailPlot:{maxHeight:230,marginBottom:12},
   nav:{flexDirection:"row",alignItems:"center",paddingHorizontal:48,paddingBottom:16,gap:12},
   brand:{fontSize:34,fontWeight:"800",color:"#fff",marginRight:28},
-  navButton:{minWidth:100},navText:{fontSize:19,fontWeight:"600"},
+  navButton:{minWidth:88,borderRadius:28},navText:{fontSize:19,fontWeight:"600"},
   contentGuide:{flex:1},content:{flex:1},contentPadding:{paddingBottom:60},
-  hero:{marginHorizontal:48,borderRadius:18,overflow:"hidden",backgroundColor:"#202028",justifyContent:"center",marginBottom:24},
+  hero:{overflow:"hidden",backgroundColor:"#101014",justifyContent:"center",marginBottom:8},
   heroAmbient:{...StyleSheet.absoluteFillObject,width:"100%",height:"100%",opacity:.30},
-  heroPoster:{position:"absolute",right:0,top:0,width:"62%",height:"100%"},
+  heroPoster:{position:"absolute",right:0,top:0,width:"66%",height:"100%"},
   heroTop:{position:"absolute",top:16,left:24,right:24,flexDirection:"row",justifyContent:"space-between"},
   heroFooter:{position:"absolute",left:24,right:24,bottom:16,flexDirection:"row",alignItems:"center",gap:12},
   dots:{flexDirection:"row",gap:7,alignItems:"center"},
-  heroText:{width:"62%",paddingHorizontal:48,paddingVertical:30},
+  heroText:{width:"58%",paddingHorizontal:48,paddingVertical:30},
   people:{fontSize:18,color:"#ddd",marginBottom:10},description:{fontSize:20,lineHeight:28,color:"#eee",marginBottom:16},
   kicker:{fontSize:19,fontWeight:"700",color:"#a5b4fc",marginBottom:12},
   heroTitle:{fontSize:64,fontWeight:"800",color:"#fff",marginBottom:12},
