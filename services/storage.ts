@@ -246,13 +246,22 @@ export class PlayRecordManager {
     return result;
   }
 
+  // Strict history reads for management: never report an unreadable store as empty.
+  static async getHistory(): Promise<Record<string, PlayRecord>> {
+    const local=this.getStorageType()==="localstorage";
+    const raw=local?await AsyncStorage.getItem(storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS)):null;
+    const records=local?(raw===null?{}:JSON.parse(raw)):await api.getPlayRecords();
+    if(!records||typeof records!=="object"||Array.isArray(records))throw Error("INVALID_HISTORY");
+    return records;
+  }
+
   // History-only operations preserve separate playback preferences.
   static async removeHistory(source: string, id: string): Promise<void> {
     const key=generateKey(source,id);
     if(this.getStorageType()==="localstorage"){
       const localKey=storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS);
       const raw=await AsyncStorage.getItem(localKey);
-      const records=raw?JSON.parse(raw):{};
+      const records=raw===null?{}:JSON.parse(raw);
       if(!records||typeof records!=="object"||Array.isArray(records))throw Error("INVALID_HISTORY");
       delete records[key];
       await AsyncStorage.setItem(localKey,JSON.stringify(records));

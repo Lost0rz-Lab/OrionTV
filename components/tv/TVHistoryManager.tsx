@@ -23,7 +23,7 @@ export default function TVHistoryManager({onClose}:{onClose:()=>void}){
  const reload=useCallback(async()=>{
    const g=++generation.current;setLoading(true);setError("");
    try{
-     const records=await PlayRecordManager.getAll();
+     const records=await PlayRecordManager.getHistory();
      if(alive.current&&current()&&generation.current===g)setEntries(toEntries(records));
    }catch{if(alive.current&&current()&&generation.current===g)setError("读取观看历史失败");}
    finally{if(alive.current&&current()&&generation.current===g)setLoading(false);}
@@ -36,7 +36,10 @@ export default function TVHistoryManager({onClose}:{onClose:()=>void}){
      if(pending.kind==="all")await PlayRecordManager.clearHistory();
      else await PlayRecordManager.removeHistory(pending.entry.source,pending.entry.id);
      if(!alive.current||!current())return;
-     setPending(null);await reload();
+     const records=await PlayRecordManager.getHistory();
+     if(!alive.current||!current())return;
+     if(pending.kind==="all"?Object.keys(records).length!==0:Object.prototype.hasOwnProperty.call(records,pending.entry.key))throw Error("HISTORY_DELETE_READBACK_FAILED");
+     setEntries(toEntries(records));setPending(null);
    }catch{if(alive.current&&current())setError("删除失败，请重试");}
    finally{mutation.current=false;if(alive.current&&current())setBusy(false);}
  };
