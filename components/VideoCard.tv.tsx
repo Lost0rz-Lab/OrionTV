@@ -134,7 +134,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           onPress: async () => {
             try {
               // Delete from local storage
-              await PlayRecordManager.remove(source, id);
+              await PlayRecordManager.removeHistory(source, id);
 
               // Call the onRecordDeleted callback
               if (onRecordDeleted) {
@@ -239,16 +239,19 @@ const CARD_HEIGHT = 240;
 const styles = StyleSheet.create({
   wrapper: {
     marginHorizontal: 8,
+    paddingVertical: 10,
+    flexShrink: 0,
   },
   pressable: {
     width: CARD_WIDTH + 20,
-    height: CARD_HEIGHT + 60,
-    justifyContent: 'center',
+    minHeight: CARD_HEIGHT + 60,
+    justifyContent: 'flex-start',
     alignItems: "center",
     overflow: "visible",
   },
   card: {
-    marginTop: 10,
+    marginTop: 4,
+    flexShrink: 0,
     width: CARD_WIDTH,
     height: CARD_HEIGHT,
     borderRadius: 8,
@@ -304,7 +307,8 @@ const styles = StyleSheet.create({
     width: CARD_WIDTH,
     marginTop: 8,
     alignItems: "flex-start",
-    marginBottom: 16,
+    marginBottom: 8,
+    flexShrink: 0,
     paddingHorizontal: 4,
   },
   infoRow: {

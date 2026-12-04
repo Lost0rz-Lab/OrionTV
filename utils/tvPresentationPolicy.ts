@@ -12,5 +12,5 @@ export function posterChoice<T>(tmdb:T|undefined,large:T|undefined,original:T|un
 
 // A URL alone is not evidence of a rendered backdrop.
 export function heroMinHeight(height:number,landscape:boolean,detail=false){
- return Math.max(detail?360:440,Math.round(height*(landscape?(detail?.64:.70):(detail?.48:.52))));
+ return Math.max(detail?360:440,Math.round(height*(landscape?(detail?0.64:0.70):(detail?0.48:0.52))));
 }

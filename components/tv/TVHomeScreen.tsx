@@ -22,6 +22,7 @@ import {useTVHomeCatalog} from "@/hooks/useTVHomeCatalog";
 import type {RowItem} from "@/stores/homeStore";
 import {useApiConfig,getApiConfigErrorMessage} from "@/hooks/useApiConfig";
 import TVTopNav,{useTVNav} from "./TVTopNav";
+import TVHistoryManager from "./TVHistoryManager";
 
 export default function TVHomeScreen(){
   const router=useRouter(),{width,height}=useWindowDimensions();
@@ -93,9 +94,12 @@ export default function TVHomeScreen(){
   const shelves=[...definitions].sort((a,b)=>(a.key==="tv-hot"?-1:b.key==="tv-hot"?1:0));
   const showHero=!!hero;
   const showRecords=records.length>0;
+  const historyScope=JSON.stringify([api.baseURL,storageConfig.scope,signedIn]);
+  const [manageScope,setManageScope]=useState("");
   const nav=useTVNav("home",signedIn);
   const focusRows=[{key:"nav",count:nav.count},
     ...(showHero?[{key:"hero-top",count:2},{key:"hero-actions",count:2},{key:"hero",count:3}]:[]),
+    ...(signedIn?[{key:"history-tools",count:1}]:[]),
     ...(showRecords?[{key:"resume",count:records.length}]:[]),
     ...shelves.map(s=>({key:s.key,count:(rows[s.key]?.items.length||0)+
       (rows[s.key]&&(!rows[s.key].loading||rows[s.key].items.length>0)&&(rows[s.key].more||rows[s.key].error)?1:0)}))];
@@ -111,16 +115,17 @@ export default function TVHomeScreen(){
   );
   const renderShelf=(key:string,title:string,items:RowItem[],extra?:React.ReactNode)=>(
     <View key={key} style={styles.shelf}>
-      <Text style={styles.sectionTitle}>{title}</Text>
+      {key!=="resume"&&<Text style={styles.sectionTitle}>{title}</Text>}
       <TVFocusRow style={styles.shelfGuide}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} removeClippedSubviews={false}
-          contentContainerStyle={styles.shelfContent}>
+          contentContainerStyle={[styles.shelfContent,key==="resume"&&{paddingTop:12,paddingBottom:16}]}>
           {items.map((item,index)=>card(item,index,key))}
           {extra}
         </ScrollView>
       </TVFocusRow>
     </View>
   );
+  if(signedIn&&manageScope===historyScope)return <TVHistoryManager key={historyScope} onClose={()=>{setManageScope("");void refreshRecords();}}/>;
   return <View style={styles.screen}>
     {showHero&&<TVPageAmbient palette={palette} backdrop={backdrop.landscape?backdrop.backdrop:undefined} poster={displayArt} onPosterError={onPosterError}/>}
     <TVFocusScope rows={focusRows}>
@@ -162,7 +167,8 @@ export default function TVHomeScreen(){
                 </TVFocusRow>
               </View>
             )}
-            {showRecords&&renderShelf("resume","继续观看",records)}
+            <TVFocusRow style={styles.historyHeader}><Text style={[styles.sectionTitle,{marginLeft:0}]}>继续观看</Text><TVFocusCell row="history-tools" index={0}><StyledButton text="管理历史" onPress={()=>setManageScope(historyScope)}/></TVFocusCell></TVFocusRow>
+            {showRecords?renderShelf("resume","继续观看",records):<Text style={{color:"#ddd",paddingHorizontal:48,paddingVertical:12}}>暂无待续播记录</Text>}
             {shelves.map(s=>{
               const row=rows[s.key];
               const extra=row&&(row.more||row.error)?(
@@ -208,6 +214,7 @@ const styles=StyleSheet.create({
   heroMeta:{fontSize:22,color:"#ddd",marginBottom:16},
   hint:{fontSize:17,color:"#a0a0ac",marginBottom:16},
   heroChoices:{flexDirection:"row",gap:8},heroChoice:{minWidth:64},
+  historyHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",paddingHorizontal:48,paddingVertical:8},
   shelf:{marginBottom:20},sectionTitle:{fontSize:27,fontWeight:"700",color:"#fff",marginLeft:48,marginBottom:4},
   shelfGuide:{width:"100%"},shelfContent:{paddingHorizontal:40,paddingBottom:4,alignItems:"center"},
   placeholder:{marginBottom:20,minHeight:96},more:{marginHorizontal:16,minWidth:150},
