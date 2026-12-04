@@ -60,14 +60,18 @@ async function withSlot<T>(fn:()=>Promise<T>):Promise<T>{
   try{return await fn();}finally{const next=waiting.shift();if(next)next();else active--;}
 }
 const inflight=new Map<string,Promise<DirectSample>>();
-export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSignal):Promise<DirectSample>{
+// Each detail visit/manual refresh owns a bounded independent cache and inflight set.
+export type DirectBenchmarkSession={memory:Map<string,DirectSample>;inflight:Map<string,Promise<DirectSample>>};
+export function createDirectBenchmarkSession():DirectBenchmarkSession{return {memory:new Map(),inflight:new Map()};}
+export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSignal,session?:DirectBenchmarkSession):Promise<DirectSample>{
+  const cache=session?.memory||memory, pending=session?.inflight||inflight;
   const direct=directEpisode(item,index),id=sourceSampleKey(item,index),table=storageConfig.scopedKey("orion_direct_speed_table_v1"),key=table+":"+id;
   if(!direct||!directBenchmarkAvailable())return {status:"unavailable",at:Date.now()};
   if(!cleaned.has(table)){cleaned.add(table);if(cleaned.size>32)cleaned.delete(cleaned.values().next().value!);void AsyncStorage.removeItem(table).catch(()=>{cleaned.delete(table);});}
-  for(const [k,v] of memory)if(!freshSample(v))memory.delete(k);
-  const cached=memory.get(key);
+  for(const [k,v] of cache)if(!freshSample(v))cache.delete(k);
+  const cached=cache.get(key);
   if(cached)return cached;
-  const existing=inflight.get(key);if(existing)return existing;
+  const existing=pending.get(key);if(existing)return existing;
   const run=withSlot<DirectSample>(async()=>{
     if(signal?.aborted)return {status:"unavailable",at:Date.now()};
     let result:DirectSample;
@@ -92,13 +96,13 @@ export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSig
         speedMBps:sample.bytes>=32768?sample.bytes/1000/sample.elapsedMs:undefined,resolution,at:Date.now()};
     }catch{result={status:"failed",at:Date.now()};}
     if(!signal?.aborted){
-      memory.set(key,result);if(memory.size>250)memory.delete(memory.keys().next().value!);
+      cache.set(key,result);if(cache.size>250)cache.delete(cache.keys().next().value!);
 
     }
     return result;
   });
-  inflight.set(key,run);
-  try{return await run;}finally{if(inflight.get(key)===run)inflight.delete(key);}
+  pending.set(key,run);
+  try{return await run;}finally{if(pending.get(key)===run)pending.delete(key);}
 }
 export function sampleLabel(sample?:DirectSample){
   if(!sample)return "直连测速中";

@@ -1,13 +1,13 @@
 import {useEffect,useState} from "react";
 import {freshSample} from "@/utils/tvSourcePolicy";
 import {SearchResult} from "@/services/api";
-import {benchmarkDirect,directBenchmarkAvailable,sourceSampleKey,DirectSample,directEpisode} from "@/services/directBenchmark";
+import {benchmarkDirect,directBenchmarkAvailable,sourceSampleKey,DirectSample,directEpisode,DirectBenchmarkSession} from "@/services/directBenchmark";
 import {storageConfig} from "@/services/storageConfig";
 
-export function useDirectSamples(results:SearchResult[],index:number,enabled:boolean){
+export function useDirectSamples(results:SearchResult[],index:number,enabled:boolean,session?:DirectBenchmarkSession){
   const scope=storageConfig.scope;
   const signature=results.map(item=>sourceSampleKey(item,index)).join("|");
-  const [state,setState]=useState<{scope:string;samples:Record<string,DirectSample>}>({scope:"",samples:{}});
+  const [state,setState]=useState<{scope:string;session?:DirectBenchmarkSession;samples:Record<string,DirectSample>}>({scope:"",samples:{}});
   const [revision,setRevision]=useState(0);
   useEffect(()=>{if(!enabled)return;const timer=setInterval(()=>setRevision(v=>v+1),60000);return()=>clearInterval(timer);},[enabled]);
   useEffect(()=>{
@@ -18,16 +18,16 @@ export function useDirectSamples(results:SearchResult[],index:number,enabled:boo
       while(current&&queue.length){
         const item=queue.shift()!;
         const key=sourceSampleKey(item,index);
-        const sample=await benchmarkDirect(item,index);
+        const sample=await benchmarkDirect(item,index,undefined,session);
         if(current&&scope===storageConfig.scope)setState(prev=>({
-          scope,samples:{...Object.fromEntries(Object.entries(prev.scope===scope?prev.samples:{}).filter(([k,v])=>k!==key&&freshSample(v)).slice(-249)),[key]:sample}
+          scope,session,samples:{...Object.fromEntries(Object.entries(prev.scope===scope&&prev.session===session?prev.samples:{}).filter(([k,v])=>k!==key&&freshSample(v)).slice(-249)),[key]:sample}
         }));
       }
     };
     void Promise.all([worker(),worker()]);
     return()=>{current=false;};
-  },[signature,scope,index,enabled,revision]);
-  return enabled&&state.scope===scope?Object.fromEntries(Object.entries(state.samples).filter(([,v])=>freshSample(v))):{};
+  },[signature,scope,index,enabled,revision,session]);
+  return enabled&&state.scope===scope&&state.session===session?Object.fromEntries(Object.entries(state.samples).filter(([,v])=>freshSample(v))):{};
 }
 export function rankDirect<T extends SearchResult>(items:T[],samples:Record<string,DirectSample>,index:number):T[]{
   const score=(item:T)=>{
