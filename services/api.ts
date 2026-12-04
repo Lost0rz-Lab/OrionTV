@@ -98,6 +98,7 @@ export interface ServerConfig {
   Capabilities?: {doubanDetail?:boolean;directEpisodes?:boolean;mediaArtwork?:boolean};
 }
 
+let nativeRequestSequence=0;
 export class API {
   public baseURL: string = "";
 
@@ -271,16 +272,19 @@ export class API {
     const signal = options.signal;
     if (signal?.aborted) throw new Error("REQUEST_CANCELLED");
     const cookie = path === "/api/login" || path === "/api/server-config" ? "" : this.nativeCookie;
-    const pending = bridge.requestJSON(base, path, options.method || "GET",
-      typeof options.body === "string" ? options.body : "", cookie);
+    const token="api-"+(++nativeRequestSequence);
+    const cancellable=typeof bridge.requestJSONCancelable==="function"&&typeof bridge.cancelJSON==="function";
+    const args:[string,string,string,string,string]=[base,path,options.method||"GET",typeof options.body==="string"?options.body:"",cookie];
+    const pending = cancellable?bridge.requestJSONCancelable(...args,token):bridge.requestJSON(...args);
     const abort = () => {};
     let onAbort = abort;
     try {
       const raw = await Promise.race([
         pending,
         new Promise<never>((_, reject) => {
-          onAbort = () => reject(new Error("REQUEST_CANCELLED"));
-          signal?.addEventListener("abort", onAbort);
+          onAbort = () => {if(cancellable)try{bridge.cancelJSON(token);}catch{} reject(new Error("REQUEST_CANCELLED"));};
+          signal?.addEventListener("abort", onAbort,{once:true});
+          if(signal?.aborted)onAbort();
         }),
       ]);
       if (signal?.aborted) throw new Error("REQUEST_CANCELLED");
@@ -322,6 +326,7 @@ export class API {
     if (authRequest) {
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const cancel=()=>controller.abort();options.signal?.addEventListener("abort",cancel,{once:true});if(options.signal?.aborted)cancel();
       try {
         response = await Promise.race([
           this.send(base, url, { ...options, signal: controller.signal }),
@@ -333,6 +338,7 @@ export class API {
           })
         ]);
       } finally {
+        options.signal?.removeEventListener("abort",cancel);
         if (timer !== undefined) clearTimeout(timer);
       }
     } else {

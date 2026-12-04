@@ -122,7 +122,15 @@ app = once(app, "@implementation AppDelegate", """#if TARGET_OS_TV
 #import "OrionMediaAuth.h"
 #import "OrionDirectProbe.h"
 
+@interface OrionNoRedirectDelegate : NSObject <NSURLSessionTaskDelegate>
+@end
+@implementation OrionNoRedirectDelegate
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completionHandler { completionHandler(nil); }
+@end
 @interface OrionSessionCookies : NSObject <RCTBridgeModule, NSURLSessionTaskDelegate>
+@property(nonatomic,strong) NSURLSession *apiSession;
+@property(nonatomic,strong) NSMutableDictionary<NSString *,NSURLSessionDataTask *> *apiTasks;
+- (void)performJSON:(NSString *)baseURL path:(NSString *)path method:(NSString *)method body:(NSString *)body cookie:(NSString *)cookie token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject;
 @end
 
 @implementation OrionSessionCookies
@@ -164,6 +172,19 @@ RCT_EXPORT_METHOD(requestJSON:(NSString *)baseURL
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
+  [self performJSON:baseURL path:path method:method body:body cookie:cookie token:NSUUID.UUID.UUIDString resolver:resolve rejecter:reject];
+}
+RCT_EXPORT_METHOD(requestJSONCancelable:(NSString *)baseURL path:(NSString *)path method:(NSString *)method body:(NSString *)body cookie:(NSString *)cookie token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  [self performJSON:baseURL path:path method:method body:body cookie:cookie token:token resolver:resolve rejecter:reject];
+}
+RCT_EXPORT_METHOD(cancelJSON:(NSString *)token) {
+  @synchronized(self) { [self.apiTasks[token] cancel]; }
+}
+- (void)invalidate {
+  @synchronized(self) { [self.apiSession invalidateAndCancel]; self.apiSession=nil; [self.apiTasks removeAllObjects]; }
+}
+- (void)dealloc { [_apiSession invalidateAndCancel]; }
+- (void)performJSON:(NSString *)baseURL path:(NSString *)path method:(NSString *)method body:(NSString *)body cookie:(NSString *)cookie token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject {
   NSURLComponents *base = [NSURLComponents componentsWithString:baseURL];
   NSURLComponents *target = [NSURLComponents componentsWithString:[baseURL stringByAppendingString:path]];
   if (![base.scheme.lowercaseString isEqualToString:@"https"] || !base.host.length ||
@@ -198,15 +219,20 @@ RCT_EXPORT_METHOD(requestJSON:(NSString *)baseURL
     }
     [request setValue:cookie forHTTPHeaderField:@"Cookie"];
   }
-  NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
-  config.HTTPCookieStorage = nil;
-  config.HTTPShouldSetCookies = NO;
-  config.timeoutIntervalForRequest = 15;
-  config.timeoutIntervalForResource = 20;
-  NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
-  NSURLSessionDataTask *task = [session dataTaskWithRequest:request
+  @synchronized(self) {
+  if (!self.apiSession) {
+    NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    config.HTTPCookieStorage = nil; config.HTTPShouldSetCookies = NO; config.URLCredentialStorage=nil; config.URLCache=nil;
+    config.timeoutIntervalForRequest = 15; config.timeoutIntervalForResource = 20; config.HTTPMaximumConnectionsPerHost=4;
+    self.apiSession = [NSURLSession sessionWithConfiguration:config delegate:[OrionNoRedirectDelegate new] delegateQueue:nil];
+    self.apiTasks=[NSMutableDictionary new];
+  }
+  if (!token.length || self.apiTasks[token]) { reject(@"ORION_TOKEN",@"Invalid request token",nil); return; }
+  __weak OrionSessionCookies *weakSelf=self;
+  NSURLSessionDataTask *task = [self.apiSession dataTaskWithRequest:request
     completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-      [session finishTasksAndInvalidate];
+      OrionSessionCookies *owner=weakSelf;
+      if(owner) @synchronized(owner) { [owner.apiTasks removeObjectForKey:token]; }
       if (error || ![response isKindOfClass:[NSHTTPURLResponse class]]) {
         reject(@"ORION_NETWORK", @"LibreTV native network request failed", nil);
         return;
@@ -229,7 +255,9 @@ RCT_EXPORT_METHOD(requestJSON:(NSString *)baseURL
       // Status and body are returned only to the app; never log headers or credentials.
       resolve(@{@"status": @(http.statusCode), @"body": text ?: @"", @"sessionCookie": setCookie});
     }];
+  self.apiTasks[token]=task;
   [task resume];
+  }
 }
 
 RCT_EXPORT_METHOD(writeSessionCookie:(NSString *)baseURL

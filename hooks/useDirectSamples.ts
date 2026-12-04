@@ -12,20 +12,20 @@ export function useDirectSamples(results:SearchResult[],index:number,enabled:boo
   useEffect(()=>{if(!enabled)return;const timer=setInterval(()=>setRevision(v=>v+1),60000);return()=>clearInterval(timer);},[enabled]);
   useEffect(()=>{
     if(!enabled||!directBenchmarkAvailable())return;
-    let current=true;
+    let current=true;const controller=new AbortController();
     const queue=results.filter(item=>!!directEpisode(item,index));
     const worker=async()=>{
       while(current&&queue.length){
         const item=queue.shift()!;
         const key=sourceSampleKey(item,index);
-        const sample=await benchmarkDirect(item,index,undefined,session);
+        const sample=await benchmarkDirect(item,index,controller.signal,session);
         if(current&&scope===storageConfig.scope)setState(prev=>({
           scope,session,samples:{...Object.fromEntries(Object.entries(prev.scope===scope&&prev.session===session?prev.samples:{}).filter(([k,v])=>k!==key&&freshSample(v)).slice(-249)),[key]:sample}
         }));
       }
     };
     void Promise.all([worker(),worker()]);
-    return()=>{current=false;};
+    return()=>{current=false;controller.abort();};
   },[signature,scope,index,enabled,revision,session]);
   return enabled&&state.scope===scope&&state.session===session?Object.fromEntries(Object.entries(state.samples).filter(([,v])=>freshSample(v))):{};
 }
