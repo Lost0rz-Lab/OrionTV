@@ -46,3 +46,12 @@ test("catalog stops before requesting an unsupported LibreTV page and reports th
  expect(catalogContinuation(0,24,0,true,true)).toEqual({more:false,limited:false});
  expect(catalogContinuation(0,24,24,false,true)).toEqual({more:false,limited:false});
 });
+
+import {decodeMediaArtwork} from "../tvArtworkContract";
+test("artwork contract rejects mismatched identity and external image origins",()=>{
+ const base={status:"matched",tmdbId:12,mediaType:"movie",title:"Example",year:"2020"};
+ expect(decodeMediaArtwork({...base,cast:[null,{name:"A",portrait:"https://image.tmdb.org/t/p/w185/a.jpg"},{name:"B",portrait:"https://other.example/a.jpg"}]},"movie","Example","2020").cast)
+   .toEqual([{name:"A",character:undefined,portrait:"https://image.tmdb.org/t/p/w185/a.jpg"},{name:"B",character:undefined,portrait:undefined}]);
+ expect(()=>decodeMediaArtwork(base,"tv","Example","2020")).toThrow("ARTWORK_IDENTITY_MISMATCH");
+ expect(decodeMediaArtwork({status:"disabled"},"movie","Example","2020")).toEqual({status:"disabled"});
+});

@@ -15,15 +15,8 @@ export interface DoubanDetail {
   id:string; title:string; year?:string; rating?:string; ratingCount?:number;
   synopsis?:string; directors?:string[]; actors?:string[]; genres?:string[];
 }
-export interface MediaArtwork {
-  status:"matched"|"disabled"|"unresolved";
-  tmdbId?:number;
-  backdrop?:string;
-  poster?:string;
-  logo?:string;
-  synopsis?:string;
-  runtime?:number;
-}
+import {decodeMediaArtwork, type MediaArtwork} from "@/utils/tvArtworkContract";
+export type {MediaArtwork,MediaCast} from "@/utils/tvArtworkContract";
 export interface DoubanResponse {
   code: number;
   message: string;
@@ -522,14 +515,7 @@ export class API {
   async getMediaArtwork(type:"movie"|"tv",title:string,year:string,signal?:AbortSignal):Promise<MediaArtwork> {
     const p=new URLSearchParams({type,title,year});
     const response=await this._fetch("/api/media-artwork?"+p.toString(),{signal});
-    const data=await response.json();
-    if(!["matched","disabled","unresolved"].includes(data?.status))throw new Error("INVALID_ARTWORK");
-    if(data.status!=="matched")return {status:data.status};
-    if(data.mediaType!==type||data.year!==year||data.title!==title||!Number.isSafeInteger(data.tmdbId)||data.tmdbId<=0)throw new Error("ARTWORK_IDENTITY_MISMATCH");
-    const image=(value:unknown)=>typeof value==="string"&&/^https:\/\/image\.tmdb\.org\/t\/p\/(?:w\d+|original)\/[A-Za-z0-9_.-]+\.(?:jpg|jpeg|png|webp)$/i.test(value)?value:undefined;
-    return {status:"matched",tmdbId:data.tmdbId,backdrop:image(data.backdrop),poster:image(data.poster),logo:image(data.logo),
-      synopsis:typeof data.synopsis==="string"?data.synopsis.slice(0,2500):undefined,
-      runtime:Number.isInteger(data.runtime)&&data.runtime>0?data.runtime:undefined};
+    return decodeMediaArtwork(await response.json(),type,title,year);
   }
 
   async getDoubanData(

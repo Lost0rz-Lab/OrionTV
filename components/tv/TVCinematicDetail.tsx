@@ -106,9 +106,21 @@ export default function TVCinematicDetail({detail,results,identity,catalogPoster
         </TVCinematicButton>
       </TVFocusCell>})}</TVFocusRow>)}
       {!detail.episodes.length&&<Text style={s.secondary}>当前来源暂无可播放剧集。</Text>}</>}
-    {!!(meta?.directors?.length||meta?.actors?.length)&&<View style={s.people}><Text style={s.heading}>演职人员</Text>
-      {!!meta.directors?.length&&<Text style={s.secondary}>导演：{meta.directors.join(" / ")}</Text>}
-      {!!meta.actors?.length&&<Text style={s.secondary}>主演：{meta.actors.join(" / ")}</Text>}</View>}
+    {!!(meta?.directors?.length||meta?.actors?.length||artwork?.cast?.length)&&<View style={s.people}>
+      <Text style={s.heading}>演职人员</Text>
+      {!!meta?.directors?.length&&<Text style={s.secondary}>导演：{meta.directors.join(" / ")}</Text>}
+      {artwork?.cast?.length?<View style={{flexDirection:"row",flexWrap:"wrap",gap:14}}>
+        {artwork.cast.map((person,i)=><View key={i} style={{width:112,alignItems:"center",gap:5}}>
+          <View style={{width:104,height:138,borderRadius:10,backgroundColor:"#262a34",overflow:"hidden",justifyContent:"center",alignItems:"center"}}>
+            <Text style={s.secondary}>演员</Text>
+            {person.portrait&&<Image source={{uri:person.portrait}} resizeMode="cover" style={StyleSheet.absoluteFillObject}/>}
+          </View>
+          <Text style={{color:"#fff",fontSize:16}} numberOfLines={2}>{person.name}</Text>
+          {!!person.character&&<Text style={{color:"#aaa",fontSize:14}} numberOfLines={2}>{person.character}</Text>}
+        </View>)}
+      </View>:!!meta?.actors?.length&&<Text style={s.secondary}>主演：{meta.actors.join(" / ")}</Text>}
+    </View>}
+    {artwork&&<Text style={{color:"#a0a0a0",fontSize:14,marginVertical:12}}>影视图片及补充资料：TMDB</Text>}
     <View style={s.sectionHeader}><Text style={s.heading}>播放来源 · {results.length}</Text>{loadingMore&&<ActivityIndicator color="#ddd"/>}</View>
     {api.isLibreTV&&<><Text style={s.secondary}>Apple TV 本机 · 第 {probeIndex+1} 集直连测速{manual?" · 已锁定手动来源":""}</Text>{recommendation&&<Text style={s.secondary}>推荐：{recommendation.source_name} · {sample(recommendation)}{manual||series?" · 供手动切换":""}</Text>}</>}
     {results.length>0&&<TVFocusRow style={s.row}>
