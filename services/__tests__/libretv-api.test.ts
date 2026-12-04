@@ -365,3 +365,13 @@ test("only complete search snapshots are reused within the same auth epoch",asyn
  await client.searchVideos("Test");
  expect(client.readSearchSnapshot("Test")).toBeUndefined();
 });
+
+test("a newer incomplete search invalidates an earlier complete snapshot",async()=>{
+ const client=new API("https://tv.example.org/orion");
+ global.fetch=jest.fn(async()=>response({results:[item("1","a")],pendingPages:[],nextCursor:null,partial:false})) as typeof fetch;
+ await client.searchVideos("Test");
+ expect(client.readSearchSnapshot("Test")).toBeDefined();
+ global.fetch=jest.fn(async()=>response({results:[item("2","a")],pendingPages:[],nextCursor:null,partial:true})) as typeof fetch;
+ await client.searchVideos("Test");
+ expect(client.readSearchSnapshot("Test")).toBeUndefined();
+});
