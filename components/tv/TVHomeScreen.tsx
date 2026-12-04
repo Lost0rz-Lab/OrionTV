@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from "react";
 import {ActivityIndicator,Image,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useRouter} from "expo-router";
 import {useTVDoubanDetail} from "@/hooks/useTVDoubanDetail";
+import {normalizedMediaYear} from "@/utils/tvMediaIdentity";
 
 import {api} from "@/services/api";
 import {useTVArtwork} from "@/hooks/useTVArtwork";
@@ -157,7 +158,7 @@ export default function TVHomeScreen(){
                     detail?.actors?.length?"主演："+detail.actors.slice(0,5).join(" / "):null].filter(Boolean).join("   ")}</Text>}
                   <Text numberOfLines={backdrop.landscape?4:3} style={styles.description}>{detail?.synopsis||artwork?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.error?"豆瓣详情暂不可用，可直接搜索播放":"正在读取剧情简介…")}</Text>
                   <TVFocusRow style={styles.heroChoices}>
-                    <TVFocusCell row="hero-actions" index={0}><StyledButton {...heroFocus} text="查看详情与播放" onPress={()=>open(hero)} textStyle={styles.navText}/></TVFocusCell>
+                    <TVFocusCell row="hero-actions" index={0}><StyledButton {...heroFocus} text="查看详情与播放" onPress={()=>open({...hero,year:normalizedMediaYear(hero.year)||normalizedMediaYear(detail?.year)||hero.year})} textStyle={styles.navText}/></TVFocusCell>
                     <TVFocusCell row="hero-actions" index={1}><StyledButton {...heroFocus} text={favorited?"★ 已收藏":"☆ 收藏"} onPress={()=>void favoriteHero()} textStyle={styles.navText}/></TVFocusCell>
                   </TVFocusRow>
                 </View>

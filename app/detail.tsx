@@ -8,6 +8,9 @@ import { StyledButton } from "@/components/StyledButton";
 import VideoLoadingAnimation from "@/components/VideoLoadingAnimation";
 import useDetailStore from "@/stores/detailStore";
 import { api } from "@/services/api";
+import {storageConfig} from "@/services/storageConfig";
+import useAuthStore from "@/stores/authStore";
+import {useSettingsStore} from "@/stores/settingsStore";
 import { FontAwesome } from "@expo/vector-icons";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
@@ -21,21 +24,22 @@ import type {SearchResultWithResolution} from "@/stores/detailStore";
 export default function DetailScreen() {
   const { q, source, id, doubanId, mediaType, year, catalogPoster, workSelection } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string; workSelection?:string }>();
   const router = useRouter(),focused=useIsFocused();
+  const base=useSettingsStore(s=>s.apiBaseUrl),signedIn=useAuthStore(s=>s.isLoggedIn);
   const catalogRoute=Platform.isTV&&source==="douban";
   const initialIdentity = Platform.isTV && (catalogRoute||workSelection==="1") ? validCatalogIdentity(q,mediaType,year,catalogRoute?doubanId:undefined) : undefined;
-  const identityKey=JSON.stringify([api.baseURL,q,mediaType,year,doubanId]);
+  const identityKey=JSON.stringify([base,storageConfig.scope,signedIn,q,mediaType,year,doubanId]);
   const canRecover=catalogRoute&&!initialIdentity&&typeof q==="string"&&!!q.trim()&&(mediaType==="movie"||mediaType==="tv")&&typeof doubanId==="string"&&/^\d{4,15}$/.test(doubanId);
   const [recovery,setRecovery]=useState<{key:string;identity?:ReturnType<typeof recoverCatalogIdentity>}|null>(null);
   useEffect(()=>{
-    if(!canRecover)return;
+    if(!canRecover||!focused||!signedIn||recovery?.key===identityKey)return;
     const controller=new AbortController();let current=true;
     const finish=(identity?:ReturnType<typeof recoverCatalogIdentity>)=>{if(current){current=false;clearTimeout(timer);setRecovery({key:identityKey,identity});}};
     const timer=setTimeout(()=>{controller.abort();finish();},10000);
     void api.getDoubanDetail(doubanId!,mediaType as "movie"|"tv","auto",controller.signal).then(data=>finish(recoverCatalogIdentity(q,mediaType,doubanId,data))).catch(()=>finish());
     return ()=>{current=false;clearTimeout(timer);controller.abort();};
-  },[identityKey,canRecover]);
+  },[identityKey,canRecover,focused,signedIn,recovery?.key]);
   const identity=initialIdentity||(canRecover&&recovery?.key===identityKey?recovery.identity:undefined);
-  const recovering=canRecover&&recovery?.key!==identityKey;
+  const recovering=canRecover&&signedIn&&recovery?.key!==identityKey;
   const invalidCatalog=catalogRoute&&!identity;
   const searchCandidates=()=>{if(typeof q==="string"&&q.trim())router.push({pathname:"/search",params:{initialQuery:q}});};
 
@@ -58,7 +62,7 @@ export default function DetailScreen() {
     toggleFavorite,
   } = useDetailStore();
 
-  const routeKey=JSON.stringify([q,source,id,mediaType,year,doubanId,workSelection,identity?.year]);
+  const routeKey=JSON.stringify([identityKey,q,source,id,mediaType,year,doubanId,workSelection,identity?.year]);
   const owned=useRef<AbortController|null>(null);
   const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
   const startDiscovery=()=>{
