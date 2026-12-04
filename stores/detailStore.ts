@@ -89,9 +89,21 @@ const useDetailStore = create<DetailState>((set, get) => ({
         if (!selected) return;
         const primary = selected;
         const unique = new Map<string, SearchResult>([[primary.source, primary]]);
-        for (const item of items) {
-          if (!sourceOnly && matches(item) && playable(item) && sameWork(item, primary) &&
-              !unique.has(item.source)) unique.set(item.source, item);
+        const compatible = candidates.filter(item=>sameWork(item,primary));
+        const idsBySource = new Map<string,Set<string>>([[primary.source,new Set([String(primary.id)])]]);
+        for(const item of compatible){
+          const ids=idsBySource.get(item.source)||new Set<string>();
+          ids.add(String(item.id));idsBySource.set(item.source,ids);
+        }
+        const ambiguous=Array.from(idsBySource.values()).some(ids=>ids.size>1);
+        // A late same-source collision invalidates cross-source metadata-only matching.
+        // Exact routes may retain their selected ID; catalog routes must not pick one arbitrarily.
+        if(ambiguous&&!exactRequested){
+          set({searchResults:[],sources:[],detail:null,loading:false,isFavorited:false,error:"存在同名作品冲突，请从搜索结果选择具体影片"});
+          return;
+        }
+        if(!sourceOnly&&!ambiguous)for (const item of compatible) {
+          if (playable(item)&&!unique.has(item.source)) unique.set(item.source,item);
         }
         const results = Array.from(unique.values());
         set(state => {
@@ -150,7 +162,7 @@ const useDetailStore = create<DetailState>((set, get) => ({
           if (signal.aborted) abortDiscovery();
           else signal.addEventListener("abort", abortDiscovery, {once:true});
         })]);
-        if (current() && !get().detail?.episodes.length) set({error:"未找到可播放片源，请重试"});
+        if (current() && !get().detail?.episodes.length && !get().error) set({error:"未找到可播放片源，请重试"});
       } catch (error) {
         if (current()) set({sourceSearchPartial:true,
           error:get().detail ? null : error instanceof Error&&error.message==="DETAIL_ID_MISMATCH" ? "影片身份不一致，请返回重新选择" : "片源搜索失败，请检查网络后重试"});
