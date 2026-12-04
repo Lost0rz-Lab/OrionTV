@@ -146,9 +146,9 @@ const useDetailStore = create<DetailState>((set, get) => ({
             resolve();
           }, 30000);
         }), new Promise<void>(resolve => {
-          abortDiscovery = resolve;
-          if (signal.aborted) resolve();
-          else signal.addEventListener("abort", resolve, {once:true});
+          abortDiscovery = () => resolve();
+          if (signal.aborted) abortDiscovery();
+          else signal.addEventListener("abort", abortDiscovery, {once:true});
         })]);
         if (current() && !get().detail) set({error:"未找到可播放片源，请重试"});
       } catch (error) {

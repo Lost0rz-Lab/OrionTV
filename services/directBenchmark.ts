@@ -68,8 +68,8 @@ export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSig
   const cached=memory.get(key);
   if(cached)return cached;
   const existing=inflight.get(key);if(existing)return existing;
-  const run=withSlot(async()=>{
-    if(signal?.aborted)return {status:"unavailable",at:Date.now()} as DirectSample;
+  const run=withSlot<DirectSample>(async()=>{
+    if(signal?.aborted)return {status:"unavailable",at:Date.now()};
     let result:DirectSample;
     try{
       let url=direct,resolution:string|undefined,manifestMs=0;
