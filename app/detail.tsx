@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, Image, ScrollView, ActivityIndicator, Platform } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ThemedView } from "@/components/ThemedView";
@@ -17,7 +17,7 @@ import TVCinematicDetail from "@/components/tv/TVCinematicDetail";
 import { validCatalogIdentity } from "@/utils/tvMediaIdentity";
 
 export default function DetailScreen() {
-  const { q, source, id, doubanId, mediaType, year } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string }>();
+  const { q, source, id, doubanId, mediaType, year, catalogPoster } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string }>();
   const router = useRouter();
   const identity = Platform.isTV && source==="douban" ? validCatalogIdentity(q,mediaType,year,doubanId) : undefined;
 
@@ -27,7 +27,8 @@ export default function DetailScreen() {
   const { deviceType, spacing } = responsiveConfig;
 
   const {
-    detail,
+    detail: storedDetail,
+    controller,
     searchResults,
     loading,
     error,
@@ -39,26 +40,33 @@ export default function DetailScreen() {
     toggleFavorite,
   } = useDetailStore();
 
-  useEffect(() => {
-    if (!q) return;
-    void init(q, source, id, identity);
-    const owned = useDetailStore.getState().controller;
-    return () => { owned?.abort(); };
-  }, [init, q, source, id, identity?.year, identity?.type, identity?.doubanId]);
-
-  const handlePlay = (episodeIndex: number) => {
-    if (!detail) return;
-    router.push({
-      pathname: "/play",
-      params: {
-        // Pass necessary identifiers, the rest will be in the store
-        title: detail.title,
-        source: detail.source,
-        id: detail.id.toString(),
-        episodeIndex: episodeIndex.toString(),
-      },
-    });
+  const routeKey=JSON.stringify([q,source,id,mediaType,year,doubanId]);
+  const owned=useRef<AbortController|null>(null);
+  const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
+  const startDiscovery=()=>{
+    if(!q)return;
+    void init(q,source,id,identity);
+    const current=useDetailStore.getState().controller;
+    owned.current=current;
+    setRequest({key:routeKey,controller:current});
   };
+  useEffect(()=>{
+    startDiscovery();
+    return ()=>{owned.current?.abort();owned.current=null;};
+  },[init,routeKey]);
+  // Do not render or play another route's stale detail from the shared store.
+  const ready=request?.key===routeKey&&request.controller===controller;
+  const detail=Platform.isTV&&!ready?null:storedDetail;
+  const handlePlay=(episodeIndex:number,position?:number)=>{
+    if(!detail||episodeIndex<0||episodeIndex>=detail.episodes.length)return;
+    router.push({pathname:"/play",params:{title:detail.title,source:detail.source,id:String(detail.id),
+      episodeIndex:String(episodeIndex),...(position!==undefined?{position:String(position)}:{})}});
+  };
+  if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
+    identity={identity} catalogPoster={typeof catalogPoster==="string"?catalogPoster:undefined}
+    discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
+    partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
+    onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={startDiscovery}/>;
 
   if (loading && !detail) {
     return <VideoLoadingAnimation showProgressBar={false} />;
@@ -70,7 +78,7 @@ export default function DetailScreen() {
         <ThemedText type="subtitle" style={commonStyles.textMedium}>
           {error}
         </ThemedText>
-        <StyledButton text="重试" onPress={() => { if (q) void init(q, source, id, identity); }} hasTVPreferredFocus />
+        <StyledButton text="重试" onPress={() => { startDiscovery(); }} hasTVPreferredFocus />
       </ThemedView>
     );
 
@@ -104,11 +112,6 @@ export default function DetailScreen() {
       </ResponsiveNavigation>
     );
   }
-
-  if (Platform.isTV) return <TVCinematicDetail key={JSON.stringify([q,source,id,mediaType,year])} detail={detail} results={searchResults} identity={identity} onBack={()=>router.back()}
-    loadingMore={!allSourcesLoaded} partial={sourceSearchPartial} favorite={isFavorited}
-    onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite}
-    onRetry={()=>{if(q)void init(q,source,id,identity);}} />;
 
   // 动态样式
   const dynamicStyles = createResponsiveStyles(deviceType, spacing);
@@ -151,7 +154,7 @@ export default function DetailScreen() {
             <View style={dynamicStyles.sourcesTitleContainer}>
               <ThemedText style={dynamicStyles.sourcesTitle}>播放源 ({searchResults.length})</ThemedText>
               {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
-                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { if (q) void init(q, source, id, identity); }} />}
+                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { startDiscovery(); }} />}
             </View>
             <View style={dynamicStyles.sourceList}>
               {searchResults.map((item, index) => {
@@ -234,7 +237,7 @@ export default function DetailScreen() {
               <View style={dynamicStyles.sourcesTitleContainer}>
                 <ThemedText style={dynamicStyles.sourcesTitle}>选择播放源 共 {searchResults.length} 个</ThemedText>
                 {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
-                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { if (q) void init(q, source, id, identity); }} />}
+                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { startDiscovery(); }} />}
               </View>
               <View style={dynamicStyles.sourceList}>
                 {searchResults.map((item, index) => {

@@ -46,6 +46,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       sourceName,
       progress,
       episodeIndex,
+      totalEpisodes,
       onFocus,
       onRecordDeleted,
       api,
@@ -82,7 +83,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       } else {
         router.push({
           pathname: "/detail",
-          params: { source, q: title, ...(source !== "douban" ? { id } : {doubanId:doubanId||"",mediaType:mediaType||"",year:year||""}) },
+          params: { source, q: title, ...(source !== "douban" ? { id } : {doubanId:doubanId||"",mediaType:mediaType||"",year:year||"",catalogPoster:poster}) },
         });
       }
     };
@@ -165,7 +166,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           onFocus={handleFocus}
           onBlur={handleBlur}
           style={({ pressed }) => [
-            styles.pressable,
+            styles.pressable, isContinueWatching&&styles.resumePressable,
             {
               zIndex: pressed ? 999 : 1, // 确保按下时有最高优先级
             },
@@ -173,8 +174,8 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           // activeOpacity={1}
           delayLongPress={1000}
         >
-          <View style={styles.card}>
-            <Image source={api.getImageSource(poster)} style={styles.poster} />
+          <View style={[styles.card,isContinueWatching&&styles.resumeCard]}>
+            {isContinueWatching?<><Image source={api.getImageSource(poster)} blurRadius={16} resizeMode="cover" style={[styles.poster,StyleSheet.absoluteFillObject,{opacity:.35}]}/><Image source={api.getImageSource(poster)} resizeMode="contain" style={styles.poster}/></>:<Image source={api.getImageSource(poster)} style={styles.poster} />}
             {isFocused && (
               <View style={styles.overlay}>
                 {isContinueWatching && (
@@ -210,12 +211,12 @@ const VideoCard = forwardRef<View, VideoCardProps>(
               </View>
             )}
           </View>
-          <View style={styles.infoContainer}>
+          <View style={[styles.infoContainer,isContinueWatching&&styles.resumeInfo]}>
             <ThemedText numberOfLines={1}>{title}</ThemedText>
             {isContinueWatching && (
               <View style={styles.infoRow}>
                 <ThemedText style={styles.continueLabel}>
-                  第{episodeIndex}集 已观看 {Math.round((progress || 0) * 100)}%
+                  {(totalEpisodes||0)>1?("第"+episodeIndex+"集 · "):""}已观看 {Math.round((progress || 0) * 100)}%
                 </ThemedText>
               </View>
             )}
@@ -234,6 +235,9 @@ const CARD_WIDTH = 160;
 const CARD_HEIGHT = 240;
 
 const styles = StyleSheet.create({
+  resumePressable:{width:284,height:210},
+  resumeCard:{width:264,height:148},
+  resumeInfo:{width:264},
   wrapper: {
     marginHorizontal: 8,
   },

@@ -110,7 +110,7 @@ export default function TVHomeScreen(){
     ...(showRecords?[{key:"resume",count:records.length}]:[]),
     ...shelves.map(s=>({key:s.key,count:(rows[s.key]?.items.length||0)+
       (rows[s.key]&&(!rows[s.key].loading||rows[s.key].items.length>0)&&(rows[s.key].more||rows[s.key].error)?1:0)}))];
-  const open=(item:RowItem)=>router.push({pathname:"/detail",params:{q:item.title,source:item.source,...(item.source!=="douban"?{id:item.id}:{doubanId:item.doubanId||"",mediaType:item.mediaType||"",year:item.year||""})}});
+  const open=(item:RowItem)=>router.push({pathname:"/detail",params:{q:item.title,source:item.source,...(item.source!=="douban"?{id:item.id}:{doubanId:item.doubanId||"",mediaType:item.mediaType||"",year:item.year||"",catalogPoster:item.poster})}});
   const heroFocus={onFocus:()=>setHeroPaused(true),onBlur:()=>setHeroPaused(false)};
   const card=(item:RowItem,index:number,row:string)=>(
     <TVFocusCell key={item.source+":"+item.id} row={row} index={index}>
