@@ -6,12 +6,14 @@ import { ThemedText } from "@/components/ThemedText";
 import VideoCard from "@/components/VideoCard";
 import VideoLoadingAnimation from "@/components/VideoLoadingAnimation";
 import { api, SearchResult } from "@/services/api";
+import useAuthStore from "@/stores/authStore";
 import { Search, QrCode } from "lucide-react-native";
 import { StyledButton } from "@/components/StyledButton";
 import { useRemoteControlStore } from "@/stores/remoteControlStore";
 import { RemoteControlModal } from "@/components/RemoteControlModal";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useRouter,useLocalSearchParams } from "expo-router";
+import {useIsFocused} from "@react-navigation/native";
 import { Colors } from "@/constants/Colors";
 import CustomScrollView from "@/components/CustomScrollView";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
@@ -20,12 +22,16 @@ import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 import { DeviceUtils } from "@/utils/DeviceUtils";
 import {groupSearchWorks,SearchWork} from "@/utils/tvSearchWorks";
+import {createSelectionHandoff} from "@/services/tvSelectionHandoff";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('SearchScreen');
 
 export default function SearchScreen() {
   const {initialQuery}=useLocalSearchParams<{initialQuery?:string}>();
+  const focused=useIsFocused();
+  const base=useSettingsStore(s=>s.apiBaseUrl),signedIn=useAuthStore(s=>s.isLoggedIn);
+  const sessionKey=api.sessionScopeKey;
   const [keyword, setKeyword] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [submittedQuery,setSubmittedQuery]=useState("");
@@ -34,6 +40,8 @@ export default function SearchScreen() {
   const textInputRef = useRef<TextInput>(null);
   const searchController = useRef<AbortController | null>(null);
   useEffect(() => () => searchController.current?.abort(), []);
+  useEffect(()=>{if(!focused){searchController.current?.abort();setLoading(false);}},[focused]);
+  useEffect(()=>{searchController.current?.abort();setResults([]);setLoading(false);setError(null);},[base,signedIn,sessionKey]);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const { showModal: showRemoteModal, lastMessage, targetPage, clearMessage } = useRemoteControlStore();
   const { remoteInputEnabled } = useSettingsStore();
@@ -64,7 +72,7 @@ export default function SearchScreen() {
   // }, []);
 
   const handleSearch = async (searchText?: string) => {
-    const term = typeof searchText === "string" ? searchText : keyword;
+    const term = (typeof searchText === "string" ? searchText : keyword).trim();
     if (!term.trim()) {
       Keyboard.dismiss();
       return;
@@ -128,7 +136,7 @@ export default function SearchScreen() {
   const renderWork=({item:work}:{item:SearchWork;index:number})=>(
     <VideoCard id={String(work.item.id)} source={work.item.source} title={work.item.title}
       poster={work.item.poster} year={work.item.year||"年份未知"} mediaType={work.identity?.type}
-      searchWork workSummary={work.identity?(work.identity.type==="movie"?"电影":"剧集")+" · "+work.sourceCount+" 个来源":"待确认 · "+(work.item.type_name||work.item.source_name)} api={api}/>
+      searchWork createHandoff={()=>createSelectionHandoff("search",work.item)} workSummary={work.identity?(work.identity.type==="movie"?"电影":"剧集")+" · "+work.sourceCount+" 个来源":"待确认 · "+(work.item.type_name||work.item.source_name)} api={api}/>
   );
 
   // 动态样式

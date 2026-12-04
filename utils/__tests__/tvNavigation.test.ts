@@ -1,4 +1,4 @@
-import {verticalTarget,heroItems,supportedShelves,reconcileFocusNodes} from "../tvNavigation";
+import {verticalTarget,verticalMountedTarget,heroItems,supportedShelves,reconcileFocusNodes} from "../tvNavigation";
 test("vertical focus works on uneven rows without geometric alignment",()=>{
   const rows=[{key:"hero",count:5},{key:"empty",count:0},{key:"resume",count:2},{key:"movies",count:9}];
   expect(verticalTarget(rows,{row:"hero",index:4},1)).toEqual({row:"resume",index:0});
@@ -183,4 +183,11 @@ test("observed specialty coverage is reproducible with distinct independent offs
   }
   expect(state.items.length).toBe(expected);expect(state.more).toBe(true);
  }
+});
+
+test("virtualized adjacent row falls back only within that row or to native traversal",()=>{
+ const rows=[{key:"a",count:8},{key:"b",count:8},{key:"c",count:8}];
+ expect(verticalMountedTarget(rows,{row:"a",index:6},1,{"b:0":10,"b:6":16})).toBe(16);
+ expect(verticalMountedTarget(rows,{row:"a",index:6},1,{"b:1":11,"c:6":26})).toBe(11);
+ expect(verticalMountedTarget(rows,{row:"a",index:6},1,{"c:6":26})).toBeUndefined();
 });

@@ -335,3 +335,67 @@ test("catalog negotiates stable paging only at start or with a pinned provider",
  expect(urls[2].searchParams.get("provider")).toBe("legacy");
  expect(urls[2].searchParams.get("pagination")).toBe("2");
 });
+
+test("native JSON abort reaches native request token",async()=>{
+ const previous=NativeModules.OrionSessionCookies;
+ const cancelJSON=jest.fn();
+ const requestJSONCancelable=jest.fn((..._args:string[])=>new Promise(()=>{}));
+ NativeModules.OrionSessionCookies={requestJSON:jest.fn(),requestJSONCancelable,cancelJSON};
+ try{
+  const client=new API("https://tv.example.org/orion");
+  const c=new AbortController();
+  const result=client.getDoubanData("movie","热门",16,0,c.signal);
+  c.abort();
+  await expect(result).rejects.toThrow("REQUEST_CANCELLED");
+  expect(cancelJSON).toHaveBeenCalledWith(requestJSONCancelable.mock.calls[0]?.[5]);
+ }finally{NativeModules.OrionSessionCookies=previous;}
+});
+
+test("only complete search snapshots are reused within the same auth epoch",async()=>{
+ const client=new API("https://tv.example.org/orion");
+ global.fetch=jest.fn(async()=>response({results:[item("1","a")],pendingPages:[],nextCursor:null,partial:false})) as typeof fetch;
+ await client.searchVideos("Test");
+ const cached=client.readSearchSnapshot("Test");
+ expect(cached?.map(x=>x.id)).toEqual(["1"]);
+ cached![0].title="mutated";
+ expect(client.readSearchSnapshot("Test")?.[0].title).toBe("Test");
+ client.setBaseUrl("https://other.example.org/orion");
+ expect(client.readSearchSnapshot("Test")).toBeUndefined();
+ global.fetch=jest.fn(async()=>response({results:[item("2","a")],pendingPages:[],nextCursor:null,partial:true})) as typeof fetch;
+ await client.searchVideos("Test");
+ expect(client.readSearchSnapshot("Test")).toBeUndefined();
+});
+
+test("a newer incomplete search invalidates an earlier complete snapshot",async()=>{
+ const client=new API("https://tv.example.org/orion");
+ global.fetch=jest.fn(async()=>response({results:[item("1","a")],pendingPages:[],nextCursor:null,partial:false})) as typeof fetch;
+ await client.searchVideos("Test");
+ expect(client.readSearchSnapshot("Test")).toBeDefined();
+ global.fetch=jest.fn(async()=>response({results:[item("2","a")],pendingPages:[],nextCursor:null,partial:true})) as typeof fetch;
+ await client.searchVideos("Test");
+ expect(client.readSearchSnapshot("Test")).toBeUndefined();
+});
+
+test("fast source pages publish and refill while another page remains pending",async()=>{
+ const client=new API("https://tv.example.org/orion");
+ let releaseSlow!:()=>void,releaseFast!:()=>void;
+ const slow=new Promise<void>(resolve=>{releaseSlow=resolve;});
+ const fast=new Promise<void>(resolve=>{releaseFast=resolve;});
+ let sawFast!:()=>void;const published=new Promise<void>(resolve=>{sawFast=resolve;});
+ let sawRefill!:()=>void;const refill=new Promise<void>(resolve=>{sawRefill=resolve;});
+ const fetchMock=jest.fn(async(input:any)=>{
+  const url=new URL(String(input));
+  if(!url.pathname.endsWith("/one"))return response({results:[item("1","seed")],nextCursor:null,pendingPages:[{source:"slow",page:2},{source:"fast",page:2},{source:"other",page:2},{source:"refill",page:2}]});
+  const source=url.searchParams.get("resourceId")!;
+  if(source==="slow")await slow;if(source==="fast")await fast;
+  if(source==="refill")sawRefill();
+  return response({results:[item("2",source)],nextPage:null});
+ });
+ global.fetch=fetchMock as typeof fetch;
+ const work=client.searchVideos("Test",undefined,items=>{if(items.some(x=>x.source==="fast"))sawFast();});
+ releaseFast();
+ await published;await refill;
+ expect(fetchMock).toHaveBeenCalledTimes(5);
+ releaseSlow();
+ expect((await work).results).toHaveLength(5);
+});

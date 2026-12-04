@@ -1,5 +1,7 @@
 import { api, SearchResult } from "../../services/api";
 import detail from "../detailStore";
+import {FavoriteManager} from "../../services/storage";
+import {createSelectionHandoff} from "../../services/tvSelectionHandoff";
 
 jest.mock("@react-native-async-storage/async-storage", () => ({
   __esModule: true, default: { setItem: jest.fn(), getItem: jest.fn() }
@@ -8,7 +10,7 @@ jest.mock("../settingsStore", () => ({
   useSettingsStore: { getState: () => ({videoSource:{enabledAll:true,sources:{}}}) }
 }));
 jest.mock("../../services/storage", () => ({
-  FavoriteManager: {isFavorited:jest.fn(async () => false)}
+  FavoriteManager: {isFavorited:jest.fn(async () => false),toggle:jest.fn(async()=>true)}
 }));
 jest.mock("../../utils/Logger", () => ({
   __esModule:true,default:{withTag:()=>({info:jest.fn(),warn:jest.fn(),error:jest.fn()})}
@@ -148,4 +150,37 @@ test("exact selected ID survives late collision without cross-source aggregation
  jest.spyOn(api,"searchVideos").mockResolvedValue({results:[a,movie("a","Test","2024","2"),movie("b")]});
  await detail.getState().init("Test","a","1",{title:"Test",year:"2024",type:"movie"});
  expect(detail.getState().searchResults.map(x=>x.id)).toEqual(["1"]);
+});
+
+test("complete scoped search snapshot avoids duplicate discovery",async()=>{
+ const a=movie("a","Test","2024","42");
+ jest.spyOn(api,"readSearchSnapshot").mockReturnValue([a,movie("b")]);
+ const exact=jest.spyOn(api,"getVideoDetail"),search=jest.spyOn(api,"searchVideos");
+ await detail.getState().init("Test","a","42",{title:"Test",year:"2024",type:"movie"});
+ expect(detail.getState().detail?.id).toBe("42");
+ expect(detail.getState().searchResults).toHaveLength(2);
+ expect(exact).not.toHaveBeenCalled();expect(search).not.toHaveBeenCalled();
+});
+
+test("selected candidate handoff from broader search renders without duplicate exact detail",async()=>{
+ const selected=movie("a","Test sequel","2024","42"),other=movie("b","Test sequel","2024","43");
+ const token=createSelectionHandoff("search",selected);
+ const exact=jest.spyOn(api,"getVideoDetail");
+ jest.spyOn(api,"searchVideos").mockResolvedValue({results:[other]});
+ await detail.getState().init("Test sequel","a","42",{title:"Test sequel",year:"2024",type:"movie"},false,false,token);
+ expect(exact).not.toHaveBeenCalled();
+ expect(detail.getState().detail?.id).toBe("42");
+ expect(detail.getState().searchResults.map(x=>x.source)).toEqual(["a","b"]);
+});
+
+test("late favorite read cannot overwrite completed toggle",async()=>{
+ const selected=movie("favorite");
+ let finish!:(value:boolean)=>void;
+ jest.spyOn(FavoriteManager,"isFavorited").mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ jest.spyOn(FavoriteManager,"toggle").mockResolvedValueOnce(true);
+ jest.spyOn(api,"searchVideos").mockResolvedValueOnce({results:[selected]});
+ await detail.getState().init("Test","douban");
+ await detail.getState().toggleFavorite();
+ finish(false);await Promise.resolve();
+ expect(detail.getState().isFavorited).toBe(true);
 });

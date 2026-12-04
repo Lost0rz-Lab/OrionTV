@@ -53,3 +53,18 @@ test("direct sorting updates with fresh results and leaves unsampled and failed 
  expect(rankDirect([a,c,d,e,b],samples,0)).toEqual([b,a,e,c,d]);
  expect(rankDirect([a,c,d,e,b],{...samples,[sourceSampleKey(c)]:{status:"ok",speedMBps:8,at}},0)).toEqual([c,b,a,e,d]);
 });
+
+test("cancelled native probe releases the slot and is not cached",async()=>{
+ const bridge=NativeModules.OrionDirectProbe;
+ let rejectPending!:(e:Error)=>void;
+ bridge.sampleCancelable=jest.fn(()=>new Promise((_resolve,reject)=>{rejectPending=reject;}));
+ bridge.cancelSample=jest.fn(()=>rejectPending(Error("cancelled")));
+ const c=new AbortController(),session=createDirectBenchmarkSession(),item=directItem("cancel");
+ try{
+   const pending=benchmarkDirect(item,0,c.signal,session);
+   c.abort();
+   await expect(pending).resolves.toMatchObject({status:"unavailable"});
+   expect(bridge.cancelSample).toHaveBeenCalledTimes(1);
+   expect(session.memory.size).toBe(0);expect(session.inflight.size).toBe(0);
+ }finally{delete bridge.sampleCancelable;delete bridge.cancelSample;}
+});

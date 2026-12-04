@@ -20,7 +20,7 @@ const formatTime = (milliseconds: number) => {
 };
 
 export const SeekingBar = () => {
-  const { isSeeking, seekPosition, status } = usePlayerStore();
+  const isSeeking=usePlayerStore(s=>s.isSeeking),seekPosition=usePlayerStore(s=>s.isSeeking?s.seekPosition:0),status=usePlayerStore(s=>s.isSeeking?s.status:null);
 
   if (!isSeeking || !status?.isLoaded) {
     return null;

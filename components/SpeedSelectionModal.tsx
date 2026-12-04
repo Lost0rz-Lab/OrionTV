@@ -19,7 +19,7 @@ const SPEED_OPTIONS: SpeedOption[] = [
 ];
 
 export const SpeedSelectionModal: React.FC = () => {
-  const { showSpeedModal, setShowSpeedModal, playbackRate, setPlaybackRate } = usePlayerStore();
+  const showSpeedModal=usePlayerStore(s=>s.showSpeedModal),setShowSpeedModal=usePlayerStore(s=>s.setShowSpeedModal),playbackRate=usePlayerStore(s=>s.playbackRate),setPlaybackRate=usePlayerStore(s=>s.setPlaybackRate);
 
   const onSelectSpeed = (rate: number) => {
     setPlaybackRate(rate);
@@ -30,6 +30,7 @@ export const SpeedSelectionModal: React.FC = () => {
     setShowSpeedModal(false);
   };
 
+  if(!showSpeedModal)return null;
   return (
     <Modal visible={showSpeedModal} transparent={true} animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalContainer}>

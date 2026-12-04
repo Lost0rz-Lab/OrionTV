@@ -11,24 +11,29 @@ import Logger from '@/utils/Logger';
 const logger = Logger.withTag('SourceSelectionModal');
 
 export const SourceSelectionModal: React.FC = () => {
-  const { showSourceModal, setShowSourceModal, loadVideo, currentEpisodeIndex, status } = usePlayerStore();
-  const { searchResults, detail, setDetail } = useDetailStore();
+  const showSourceModal=usePlayerStore(s=>s.showSourceModal),setShowSourceModal=usePlayerStore(s=>s.setShowSourceModal),loadVideo=usePlayerStore(s=>s.loadVideo),currentEpisodeIndex=usePlayerStore(s=>s.currentEpisodeIndex);
+  const legacyResults=useDetailStore(s=>api.isLibreTV?undefined:s.searchResults),legacyDetail=useDetailStore(s=>api.isLibreTV?null:s.detail);
+  const playbackDetail=usePlayerStore(s=>s.playbackDetail),playbackSources=usePlayerStore(s=>s.playbackSources);
+  const searchResults=api.isLibreTV?playbackSources:legacyResults||[],detail=api.isLibreTV?playbackDetail:legacyDetail;
   const samples=useDirectSamples(searchResults,Math.max(0,currentEpisodeIndex),showSourceModal);
 
   const onSelectSource = (index: number) => {
+    if(!searchResults[index])return;
     logger.debug("onSelectSource", index, searchResults[index].source, detail?.source);
-    if (searchResults[index].source !== detail?.source) {
+    if (searchResults[index].source !== detail?.source||String(searchResults[index].id)!==String(detail?.id)) {
       const newDetail = searchResults[index];
-      setDetail(newDetail);
+      if(!newDetail.episodes[currentEpisodeIndex])return;
+      if(!api.isLibreTV)void useDetailStore.getState().setDetail(newDetail);
       
       // Reload the video with the new source, preserving current position
-      const currentPosition = status?.isLoaded ? status.positionMillis : undefined;
+      const status=usePlayerStore.getState().status;
+      const currentPosition = api.isLibreTV?0:status?.isLoaded?status.positionMillis:undefined;
       loadVideo({
         source: newDetail.source,
         id: newDetail.id.toString(),
         episodeIndex: currentEpisodeIndex,
         title: newDetail.title,
-        position: currentPosition
+        position: currentPosition,fromPlayback:api.isLibreTV
       });
     }
     setShowSourceModal(false);
@@ -38,11 +43,13 @@ export const SourceSelectionModal: React.FC = () => {
     setShowSourceModal(false);
   };
 
+  if(!showSourceModal)return null;
   return (
     <Modal visible={showSourceModal} transparent={true} animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalContainer}>
         <View style={styles.modalContent}>
           <Text style={styles.modalTitle}>选择播放源</Text>
+          {api.isLibreTV&&!!detail&&detail.episodes.length>1&&<Text style={styles.modalTitle}>切换后按集数播放，请核对剧集内容</Text>}
           <FlatList
             data={searchResults}
             numColumns={2}

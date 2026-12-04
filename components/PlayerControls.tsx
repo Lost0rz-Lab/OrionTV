@@ -5,8 +5,7 @@ import { ThemedText } from "@/components/ThemedText";
 import { MediaButton } from "@/components/MediaButton";
 
 import usePlayerStore from "@/stores/playerStore";
-import useDetailStore from "@/stores/detailStore";
-import { useSources } from "@/stores/sourceStore";
+
 
 interface PlayerControlsProps {
   showControls: boolean;
@@ -14,33 +13,29 @@ interface PlayerControlsProps {
 }
 
 export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, setShowControls }) => {
-  const {
-    currentEpisodeIndex,
-    episodes,
-    status,
-    isSeeking,
-    seekPosition,
-    progressPosition,
-    playbackRate,
-    togglePlayPause,
-    playEpisode,
-    setShowEpisodeModal,
-    setShowSourceModal,
-    setShowSpeedModal,
-    setIntroEndTime,
-    setOutroStartTime,
-    introEndTime,
-    outroStartTime,
-  } = usePlayerStore();
+  const currentEpisodeIndex=usePlayerStore(s=>s.currentEpisodeIndex);
+  const episodes=usePlayerStore(s=>s.episodes);
+  const status=usePlayerStore(s=>s.status);
+  const isSeeking=usePlayerStore(s=>s.isSeeking);
+  const seekPosition=usePlayerStore(s=>s.seekPosition);
+  const progressPosition=usePlayerStore(s=>s.progressPosition);
+  const playbackRate=usePlayerStore(s=>s.playbackRate);
+  const togglePlayPause=usePlayerStore(s=>s.togglePlayPause);
+  const playEpisode=usePlayerStore(s=>s.playEpisode);
+  const setShowEpisodeModal=usePlayerStore(s=>s.setShowEpisodeModal);
+  const setShowSourceModal=usePlayerStore(s=>s.setShowSourceModal);
+  const setShowSpeedModal=usePlayerStore(s=>s.setShowSpeedModal);
+  const setIntroEndTime=usePlayerStore(s=>s.setIntroEndTime);
+  const setOutroStartTime=usePlayerStore(s=>s.setOutroStartTime);
+  const introEndTime=usePlayerStore(s=>s.introEndTime);
+  const outroStartTime=usePlayerStore(s=>s.outroStartTime);
 
-  const { detail } = useDetailStore();
-  const resources = useSources();
+  const detail=usePlayerStore(s=>s.playbackDetail);
 
   const videoTitle = detail?.title || "";
   const currentEpisode = episodes[currentEpisodeIndex];
   const currentEpisodeTitle = currentEpisode?.title;
-  const currentSource = resources.find((r) => r.source === detail?.source);
-  const currentSourceName = currentSource?.source_name;
+  const currentSourceName = detail?.source_name;
   const hasNextEpisode = currentEpisodeIndex < (episodes.length || 0) - 1;
 
   const formatTime = (milliseconds: number) => {

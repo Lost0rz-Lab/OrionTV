@@ -28,10 +28,10 @@ export default function RootLayout() {
   const [loaded, error] = useFonts({
     SpaceMono: require("../assets/fonts/SpaceMono-Regular.ttf"),
   });
-  const { loadSettings, remoteInputEnabled, apiBaseUrl } = useSettingsStore();
-  const { startServer, stopServer } = useRemoteControlStore();
-  const { checkLoginStatus } = useAuthStore();
-  const { checkForUpdate, lastCheckTime } = useUpdateStore();
+  const loadSettings=useSettingsStore(s=>s.loadSettings),remoteInputEnabled=useSettingsStore(s=>s.remoteInputEnabled),apiBaseUrl=useSettingsStore(s=>s.apiBaseUrl);
+  const startServer=useRemoteControlStore(s=>s.startServer),stopServer=useRemoteControlStore(s=>s.stopServer);
+  const checkLoginStatus=useAuthStore(s=>s.checkLoginStatus);
+  const checkForUpdate=useUpdateStore(s=>s.checkForUpdate),lastCheckTime=useUpdateStore(s=>s.lastCheckTime);
   const responsiveConfig = useResponsiveLayout();
 
   useEffect(() => {
@@ -44,7 +44,7 @@ export default function RootLayout() {
       } else await loadSettings();
     };
     void initializeApp().catch(error=>logger.error("App initialization failed",error));
-    initUpdateStore(); // 初始化更新存储
+    if(Platform.OS==="android")initUpdateStore(); // Android-only update state
   }, [loadSettings]);
 
   useEffect(() => {
@@ -52,7 +52,7 @@ export default function RootLayout() {
   }, [apiBaseUrl, checkLoginStatus]);
 
   useEffect(() => {
-    if (loaded || error) {
+    if (Platform.isTV || loaded || error) {
       SplashScreen.hideAsync();
       if (error) {
         logger.warn(`Error in loading fonts: ${error}`);
@@ -78,9 +78,10 @@ export default function RootLayout() {
     } else {
       stopServer();
     }
+    return ()=>{stopServer();};
   }, [remoteInputEnabled, startServer, stopServer, responsiveConfig.deviceType]);
 
-  if (!loaded && !error) {
+  if (!Platform.isTV && !loaded && !error) {
     return null;
   }
 

@@ -94,16 +94,32 @@ didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSe
 @end
 
 @interface OrionDirectProbe : NSObject <RCTBridgeModule>
+@property(nonatomic,strong) NSMutableDictionary<NSString *,NSURLSessionDataTask *> *tasks;
+- (void)performSample:(NSString *)raw manifest:(BOOL)manifest token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject;
 @end
 @implementation OrionDirectProbe
 RCT_EXPORT_MODULE(OrionDirectProbe)
 + (BOOL)requiresMainQueueSetup { return NO; }
 RCT_EXPORT_METHOD(sample:(NSString *)raw manifest:(BOOL)manifest
   resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  [self performSample:raw manifest:manifest token:NSUUID.UUID.UUIDString resolver:resolve rejecter:reject];
+}
+RCT_EXPORT_METHOD(sampleCancelable:(NSString *)raw manifest:(BOOL)manifest token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  [self performSample:raw manifest:manifest token:token resolver:resolve rejecter:reject];
+}
+RCT_EXPORT_METHOD(cancelSample:(NSString *)token) { @synchronized(self) { [self.tasks[token] cancel]; } }
+- (void)invalidate { @synchronized(self) { for (NSURLSessionDataTask *task in self.tasks.allValues) [task cancel]; [self.tasks removeAllObjects]; } }
+- (void)dealloc { for(NSURLSessionDataTask *task in _tasks.allValues) [task cancel]; }
+- (void)performSample:(NSString *)raw manifest:(BOOL)manifest token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject {
   NSURL *url=[NSURL URLWithString:raw];
   if (!OrionPublicDirectURL(url)) { reject(@"DIRECT_URL",@"Unsupported direct HTTPS URL",nil); return; }
   OrionSampleTask *probe=[OrionSampleTask new];
-  probe.resolve=resolve; probe.reject=reject; probe.manifest=manifest;
+  @synchronized(self) {
+  if(!self.tasks)self.tasks=[NSMutableDictionary new];
+  if(!token.length||self.tasks[token]){reject(@"DIRECT_TOKEN",@"Invalid probe token",nil);return;}
+  __weak OrionDirectProbe *weakSelf=self;
+  void (^cleanup)(void)=^{ OrionDirectProbe *owner=weakSelf; if(owner) @synchronized(owner){[owner.tasks removeObjectForKey:token];} };
+  probe.resolve=^(id value){cleanup();resolve(value);}; probe.reject=^(NSString *code,NSString *message,NSError *error){cleanup();reject(code,message,error);}; probe.manifest=manifest;
   probe.limit=manifest?256*1024:196*1024;
   probe.bytes=[NSMutableData data];
   NSURLSessionConfiguration *config=[NSURLSessionConfiguration ephemeralSessionConfiguration];
@@ -118,6 +134,7 @@ RCT_EXPORT_METHOD(sample:(NSString *)raw manifest:(BOOL)manifest
   [request setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
   if(!manifest)[request setValue:@"bytes=0-200703" forHTTPHeaderField:@"Range"];
   probe.start=CACurrentMediaTime();
-  [[probe.session dataTaskWithRequest:request] resume];
+  NSURLSessionDataTask *task=[probe.session dataTaskWithRequest:request];self.tasks[token]=task;[task resume];
+  }
 }
 @end
