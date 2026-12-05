@@ -40,7 +40,15 @@ function isSectionItem(
 export default function SettingsScreen() {
   const { loadSettings, saveSettings, setApiBaseUrl, setM3uUrl } = useSettingsStore();
   const signedIn = useAuthStore((s) => s.isLoggedIn);
+  const logout = useAuthStore((s) => s.logout);
   const tvNav = useTVNav("settings", signedIn);
+
+  const handleLogoutConfirm = () => {
+    Alert.alert("退出登录", "确定要退出当前账号会话吗？", [
+      { text: "取消", style: "cancel" },
+      { text: "退出登录", style: "destructive", onPress: () => void logout() },
+    ]);
+  };
   const { lastMessage, messageNonce, targetPage, clearMessage } = useRemoteControlStore();
   const backgroundColor = useThemeColor({}, "background");
   const insets = useSafeAreaInsets();
@@ -290,6 +298,14 @@ export default function SettingsScreen() {
         </View>
 
         <View style={dynamicStyles.footer}>
+          {signedIn && (
+            <StyledButton
+              text="退出当前登录"
+              onPress={handleLogoutConfirm}
+              textStyle={isNativeTV ? dynamicStyles.tvSaveText : undefined}
+              style={dynamicStyles.logoutButton}
+            />
+          )}
           <StyledButton
             text={isLoading ? "保存中..." : "保存设置"}
             onPress={handleSave}
@@ -353,7 +369,16 @@ const createResponsiveStyles = (deviceType: string, spacing: number, insets: any
     },
     footer: {
       paddingTop: spacing,
-      alignItems: isMobile ? "center" : "flex-end",
+      flexDirection: isMobile ? "column" : "row",
+      justifyContent: isMobile ? "center" : "flex-end",
+      alignItems: "center",
+      gap: 16,
+    },
+    logoutButton: {
+      minHeight: isNativeTV ? tv.fieldHeight : isMobile ? minTouchTarget : 50,
+      paddingHorizontal: isNativeTV ? 28 : 18,
+      width: isMobile ? "100%" : undefined,
+      maxWidth: isMobile ? 280 : undefined,
     },
     saveButton: {
       minHeight: isNativeTV ? tv.fieldHeight : isMobile ? minTouchTarget : isTablet ? 50 : 50,
