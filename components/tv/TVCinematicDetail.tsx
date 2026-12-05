@@ -101,6 +101,10 @@ export default function TVCinematicDetail({
   const [failedLogo, setFailedLogo] = useState("");
   const logo = artwork?.logo && failedLogo !== artwork.logo ? artwork.logo : undefined;
   const [expanded, setExpanded] = useState(false);
+  const [plotExpanded, setPlotExpanded] = useState(false);
+  useEffect(() => {
+    setPlotExpanded(false);
+  }, [workKey]);
   const selectedKey = detail ? idOf(detail) : "";
   const resumeKey = JSON.stringify([workKey, selectedKey]);
   const [resumeState, setResumeState] = useState<{ key: string; value: { index: number; position: number; percent: number } | null } | null>(null);
@@ -198,6 +202,9 @@ export default function TVCinematicDetail({
   const series = type === "tv" || Boolean(detail && detail.episodes.length > 1);
   const playable = Boolean(detail?.episodes.length) && (!catalogNeedsChoice || explicitlySelected);
 
+  const plotText = meta?.synopsis || artwork?.synopsis || fallback.current.desc || "暂无剧情简介";
+  const canExpandPlot = plotText.length > 110;
+
   const actions: { label: string; fn: () => void; primary?: boolean; selected?: boolean }[] = [
     ...(playable
       ? [
@@ -219,6 +226,7 @@ export default function TVCinematicDetail({
           },
         ]
       : []),
+    ...(canExpandPlot ? [{ label: plotExpanded ? "收起简介 ▴" : "完整简介 ▾", fn: () => setPlotExpanded((v) => !v), selected: plotExpanded }] : []),
     ...(!loadingMore && (partial || discoveryError) ? [{ label: "重新搜索片源", fn: onRetry }] : []),
     ...(onSearch ? [{ label: searchLabel || "重新搜索关联", fn: onSearch }] : []),
     { label: "‹ 返回", fn: onBack },
@@ -328,8 +336,8 @@ export default function TVCinematicDetail({
 
                 {!!associationLabel && <Text style={s.associationNote}>{associationLabel}</Text>}
 
-                <Text style={s.plot} numberOfLines={4}>
-                  {meta?.synopsis || artwork?.synopsis || fallback.current.desc || "暂无剧情简介"}
+                <Text style={s.plot} numberOfLines={plotExpanded ? undefined : 4}>
+                  {plotText}
                 </Text>
 
                 {!detail && (
@@ -486,7 +494,7 @@ export default function TVCinematicDetail({
                 <Text style={s.heading}>演职人员</Text>
                 {!!meta?.directors?.length && <Text style={s.directorText}>导演：{meta.directors.join(" / ")}</Text>}
                 {artwork?.cast?.some((person) => person.portrait) ? (
-                  <View style={s.castGrid}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.castGrid}>
                     {artwork.cast.map((person, i) => (
                       <View key={i} style={s.castCard}>
                         <View style={s.castPortraitWrap}>
@@ -503,7 +511,7 @@ export default function TVCinematicDetail({
                         )}
                       </View>
                     ))}
-                  </View>
+                  </ScrollView>
                 ) : (
                   <Text style={s.secondary}>主演：{(artwork?.cast?.length ? artwork.cast.map((person) => person.name) : meta?.actors || []).join(" / ")}</Text>
                 )}
@@ -625,7 +633,7 @@ const s = StyleSheet.create({
   episodeLabelText: { color: "#F8FAFC", fontSize: 21, lineHeight: 26, fontWeight: "700" },
   episodeResumeTag: { color: "#60A5FA", fontSize: 16, lineHeight: 20, fontWeight: "700" },
   episodeProgress: { position: "absolute", bottom: 0, left: 0, right: 0, height: 4, backgroundColor: "rgba(255,255,255,0.18)" },
-  castGrid: { flexDirection: "row", flexWrap: "wrap", gap: 20, marginTop: 6 },
+  castGrid: { flexDirection: "row", gap: 20, paddingVertical: 6, paddingRight: 28 },
   castCard: { width: 132, alignItems: "center", gap: 6 },
   castPortraitWrap: {
     width: 124,

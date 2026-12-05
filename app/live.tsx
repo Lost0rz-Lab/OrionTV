@@ -1,9 +1,13 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
-import { View, FlatList, StyleSheet, ActivityIndicator, Modal, useTVEventHandler, HWEvent, Text } from "react-native";
+import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { View, FlatList, StyleSheet, ActivityIndicator, BackHandler, Pressable, TVEventControl, useTVEventHandler, HWEvent, Text } from "react-native";
+import { useRouter } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
 import LivePlayer from "@/components/LivePlayer";
 import { fetchAndParseM3u, getPlayableUrl, Channel } from "@/services/m3u";
 import { ThemedView } from "@/components/ThemedView";
 import { StyledButton } from "@/components/StyledButton";
+import { TVPlayerModal } from "@/components/tv/TVPlayerModal";
+import { TVFocusGate, isNativeTV } from "@/components/tv/TVFocusGate";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
@@ -12,9 +16,10 @@ import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 import { DeviceUtils } from "@/utils/DeviceUtils";
 
 export default function LiveScreen() {
+  const router = useRouter();
+  const routeFocused = useIsFocused();
   const { m3uUrl } = useSettingsStore();
-  
-  // 响应式布局配置
+
   const responsiveConfig = useResponsiveLayout();
   const commonStyles = getCommonResponsiveStyles(responsiveConfig);
   const { deviceType, spacing } = responsiveConfig;
@@ -30,42 +35,80 @@ export default function LiveScreen() {
   const [channelTitle, setChannelTitle] = useState<string | null>(null);
   const titleTimer = useRef<NodeJS.Timeout | null>(null);
 
-  const selectedChannelUrl = channels.length > 0 ? getPlayableUrl(channels[currentChannelIndex].url) : null;
+  const selectedChannelUrl = channels.length > 0 && channels[currentChannelIndex] ? getPlayableUrl(channels[currentChannelIndex].url) : null;
 
-  useEffect(() => {
-    const loadChannels = async () => {
-      if (!m3uUrl) return;
-      setIsLoading(true);
-      const parsedChannels = await fetchAndParseM3u(m3uUrl);
-      setChannels(parsedChannels);
-
-      const groups: Record<string, Channel[]> = parsedChannels.reduce((acc, channel) => {
-        const groupName = channel.group || "Other";
-        if (!acc[groupName]) {
-          acc[groupName] = [];
-        }
-        acc[groupName].push(channel);
-        return acc;
-      }, {} as Record<string, Channel[]>);
-
-      const groupNames = Object.keys(groups);
-      setGroupedChannels(groups);
-      setChannelGroups(groupNames);
-      setSelectedGroup(groupNames[0] || "");
-
-      if (parsedChannels.length > 0) {
-        showChannelTitle(parsedChannels[0].name);
-      }
-      setIsLoading(false);
-    };
-    loadChannels();
-  }, [m3uUrl]);
-
-  const showChannelTitle = (title: string) => {
+  const showChannelTitle = useCallback((title: string) => {
     setChannelTitle(title);
     if (titleTimer.current) clearTimeout(titleTimer.current);
-    titleTimer.current = setTimeout(() => setChannelTitle(null), 3000);
-  };
+    titleTimer.current = setTimeout(() => setChannelTitle(null), 3500);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (titleTimer.current) clearTimeout(titleTimer.current);
+    },
+    []
+  );
+
+  useEffect(() => {
+    let active = true;
+    const loadChannels = async () => {
+      if (!m3uUrl) {
+        setChannels([]);
+        setGroupedChannels({});
+        setChannelGroups([]);
+        return;
+      }
+      setIsLoading(true);
+      try {
+        const parsedChannels = await fetchAndParseM3u(m3uUrl);
+        if (!active) return;
+        setChannels(parsedChannels);
+
+        const groups: Record<string, Channel[]> = parsedChannels.reduce(
+          (acc, channel) => {
+            const groupName = channel.group || "其他频道";
+            if (!acc[groupName]) acc[groupName] = [];
+            acc[groupName].push(channel);
+            return acc;
+          },
+          {} as Record<string, Channel[]>
+        );
+
+        const groupNames = Object.keys(groups);
+        setGroupedChannels(groups);
+        setChannelGroups(groupNames);
+        setSelectedGroup(groupNames[0] || "");
+
+        if (parsedChannels.length > 0) {
+          showChannelTitle(parsedChannels[0].name);
+        }
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+    void loadChannels();
+    return () => {
+      active = false;
+    };
+  }, [m3uUrl, showChannelTitle]);
+
+  useEffect(() => {
+    if (!routeFocused) return;
+    if (isNativeTV) TVEventControl.enableTVMenuKey();
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (isChannelListVisible) {
+        setIsChannelListVisible(false);
+        return true;
+      }
+      router.back();
+      return true;
+    });
+    return () => {
+      sub.remove();
+      if (isNativeTV) TVEventControl.disableTVMenuKey();
+    };
+  }, [routeFocused, isChannelListVisible, router]);
 
   const handleSelectChannel = (channel: Channel) => {
     const globalIndex = channels.findIndex((c) => c.id === channel.id);
@@ -79,99 +122,123 @@ export default function LiveScreen() {
   const changeChannel = useCallback(
     (direction: "next" | "prev") => {
       if (channels.length === 0) return;
-      let newIndex =
+      const newIndex =
         direction === "next"
           ? (currentChannelIndex + 1) % channels.length
           : (currentChannelIndex - 1 + channels.length) % channels.length;
       setCurrentChannelIndex(newIndex);
       showChannelTitle(channels[newIndex].name);
     },
-    [channels, currentChannelIndex]
+    [channels, currentChannelIndex, showChannelTitle]
   );
 
   const handleTVEvent = useCallback(
     (event: HWEvent) => {
-      if (deviceType !== 'tv') return;
-      if (isChannelListVisible) return;
-      if (event.eventType === "down") setIsChannelListVisible(true);
+      if (deviceType !== "tv" || !routeFocused || isChannelListVisible) return;
+      if (isNativeTV && event.eventKeyAction !== undefined && event.eventKeyAction !== 1) return;
+      if (event.eventType === "down" || event.eventType === "up") setIsChannelListVisible(true);
       else if (event.eventType === "left") changeChannel("prev");
       else if (event.eventType === "right") changeChannel("next");
     },
-    [changeChannel, isChannelListVisible, deviceType]
+    [changeChannel, isChannelListVisible, deviceType, routeFocused]
   );
 
-  useTVEventHandler(deviceType === 'tv' ? handleTVEvent : () => {});
+  useTVEventHandler(deviceType === "tv" ? handleTVEvent : () => {});
 
-  // 动态样式
-  const dynamicStyles = createResponsiveStyles(deviceType, spacing);
+  const dynamicStyles = useMemo(() => createResponsiveStyles(deviceType, spacing), [deviceType, spacing]);
 
   const renderLiveContent = () => (
     <>
-      <LivePlayer 
-        streamUrl={selectedChannelUrl} 
-        channelTitle={channelTitle} 
-        onPlaybackStatusUpdate={() => {}} 
-      />
-      <Modal
-        animationType="slide"
-        transparent={true}
-        visible={isChannelListVisible}
-        onRequestClose={() => setIsChannelListVisible(false)}
-      >
-        <View style={dynamicStyles.modalContainer}>
-          <View style={dynamicStyles.modalContent}>
-            <Text style={dynamicStyles.modalTitle}>选择频道</Text>
-            <View style={dynamicStyles.listContainer}>
-              <View style={dynamicStyles.groupColumn}>
-                <FlatList
-                  data={channelGroups}
-                  keyExtractor={(item, index) => `group-${item}-${index}`}
-                  renderItem={({ item }) => (
-                    <StyledButton
-                      text={item}
-                      onPress={() => setSelectedGroup(item)}
-                      isSelected={selectedGroup === item}
-                      style={dynamicStyles.groupButton}
-                      textStyle={dynamicStyles.groupButtonText}
-                    />
-                  )}
-                />
+      <TVFocusGate blocked={isChannelListVisible} style={{ flex: 1 }}>
+        <LivePlayer
+          streamUrl={selectedChannelUrl}
+          channelTitle={channelTitle}
+          onPlaybackStatusUpdate={() => {}}
+          onOpenChannelList={channels.length > 0 ? () => setIsChannelListVisible(true) : () => router.push("/settings")}
+          onBack={() => router.back()}
+        />
+        {isNativeTV && !isChannelListVisible && selectedChannelUrl && (
+          <Pressable
+            style={StyleSheet.absoluteFillObject}
+            focusable
+            hasTVPreferredFocus
+            onPress={() => setIsChannelListVisible(true)}
+            accessibilityLabel="打开电视直播频道列表"
+          />
+        )}
+      </TVFocusGate>
+
+      {isChannelListVisible && (
+        <TVPlayerModal onClose={() => setIsChannelListVisible(false)}>
+          <View style={dynamicStyles.modalContainer}>
+            <View style={dynamicStyles.drawer}>
+              <View style={dynamicStyles.drawerHeader}>
+                <View>
+                  <Text style={dynamicStyles.modalTitle}>直播频道选台</Text>
+                  <Text style={dynamicStyles.modalSubtitle}>
+                    共 {channels.length} 个频道 · 左右键快捷换台
+                  </Text>
+                </View>
+                <View style={dynamicStyles.headerBtns}>
+                  <StyledButton text="‹ 退出直播" variant="ghost" onPress={() => router.back()} style={dynamicStyles.headerBtn} />
+                  <StyledButton text="收起" onPress={() => setIsChannelListVisible(false)} style={dynamicStyles.headerBtn} />
+                </View>
               </View>
-              <View style={dynamicStyles.channelColumn}>
-                {isLoading ? (
-                  <ActivityIndicator size="large" />
-                ) : (
+
+              <View style={dynamicStyles.listContainer}>
+                <View style={dynamicStyles.groupColumn}>
                   <FlatList
-                    data={groupedChannels[selectedGroup] || []}
-                    keyExtractor={(item, index) => `${item.id}-${item.group}-${index}`}
+                    data={channelGroups}
+                    showsVerticalScrollIndicator={false}
+                    keyExtractor={(item, index) => `group-${item}-${index}`}
                     renderItem={({ item }) => (
                       <StyledButton
-                        text={item.name || "Unknown Channel"}
-                        onPress={() => handleSelectChannel(item)}
-                        isSelected={channels[currentChannelIndex]?.id === item.id}
-                        hasTVPreferredFocus={channels[currentChannelIndex]?.id === item.id}
-                        style={dynamicStyles.channelItem}
-                        textStyle={dynamicStyles.channelItemText}
+                        text={item}
+                        onPress={() => setSelectedGroup(item)}
+                        isSelected={selectedGroup === item}
+                        style={dynamicStyles.groupButton}
+                        textStyle={dynamicStyles.groupButtonText}
                       />
                     )}
                   />
-                )}
+                </View>
+                <View style={dynamicStyles.channelColumn}>
+                  {isLoading ? (
+                    <View style={dynamicStyles.centerSpin}>
+                      <ActivityIndicator size="large" color="#FFFFFF" />
+                    </View>
+                  ) : (
+                    <FlatList
+                      data={groupedChannels[selectedGroup] || []}
+                      showsVerticalScrollIndicator={false}
+                      keyExtractor={(item, index) => `${item.id}-${item.group}-${index}`}
+                      renderItem={({ item }) => {
+                        const isActive = channels[currentChannelIndex]?.id === item.id;
+                        return (
+                          <StyledButton
+                            text={`${isActive ? "▶ " : ""}${item.name || "未命名频道"}`}
+                            onPress={() => handleSelectChannel(item)}
+                            isSelected={isActive}
+                            hasTVPreferredFocus={isActive}
+                            style={dynamicStyles.channelItem}
+                            textStyle={dynamicStyles.channelItemText}
+                          />
+                        );
+                      }}
+                    />
+                  )}
+                </View>
               </View>
             </View>
           </View>
-        </View>
-      </Modal>
+        </TVPlayerModal>
+      )}
     </>
   );
 
-  const content = (
-    <ThemedView style={[commonStyles.container, dynamicStyles.container]}>
-      {renderLiveContent()}
-    </ThemedView>
-  );
+  const content = <ThemedView style={[commonStyles.container, dynamicStyles.container]}>{renderLiveContent()}</ThemedView>;
 
-  // 根据设备类型决定是否包装在响应式导航中
-  if (deviceType === 'tv') {
+  if (deviceType === "tv") {
     return content;
   }
 
@@ -184,63 +251,96 @@ export default function LiveScreen() {
 }
 
 const createResponsiveStyles = (deviceType: string, spacing: number) => {
-  const isMobile = deviceType === 'mobile';
-  const isTablet = deviceType === 'tablet';
+  const isMobile = deviceType === "mobile";
+  const isTablet = deviceType === "tablet";
+  const isTV = deviceType === "tv" || isNativeTV;
   const minTouchTarget = DeviceUtils.getMinTouchTargetSize();
 
   return StyleSheet.create({
     container: {
       flex: 1,
+      backgroundColor: "#06080E",
     },
     modalContainer: {
       flex: 1,
       flexDirection: "row",
       justifyContent: isMobile ? "center" : "flex-end",
-      backgroundColor: "transparent",
+      backgroundColor: "rgba(4, 6, 12, 0.42)",
+      paddingVertical: isTV ? 28 : 0,
+      paddingRight: isTV ? 28 : 0,
     },
-    modalContent: {
-      width: isMobile ? '90%' : isTablet ? 400 : 450,
+    drawer: {
+      width: isMobile ? "94%" : isTablet ? 520 : 880,
       height: "100%",
-      backgroundColor: "rgba(0, 0, 0, 0.85)",
-      padding: spacing,
+      backgroundColor: "rgba(18, 22, 32, 0.95)",
+      borderRadius: isTV ? 26 : isMobile ? 16 : 0,
+      borderWidth: isTV ? 1 : 0,
+      borderColor: "rgba(255, 255, 255, 0.14)",
+      padding: isTV ? 32 : spacing,
+      gap: isTV ? 18 : 12,
+    },
+    drawerHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
     },
     modalTitle: {
-      color: "white",
-      marginBottom: spacing / 2,
-      textAlign: "center",
-      fontSize: isMobile ? 18 : 16,
-      fontWeight: "bold",
+      color: "#FFFFFF",
+      fontSize: isTV ? 30 : 18,
+      lineHeight: isTV ? 38 : 24,
+      fontWeight: "800",
+    },
+    modalSubtitle: {
+      color: "#94A3B8",
+      fontSize: isTV ? 18 : 13,
+      lineHeight: isTV ? 24 : 18,
+      marginTop: 4,
+    },
+    headerBtns: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+    },
+    headerBtn: {
+      minHeight: isTV ? 48 : 38,
+      paddingHorizontal: 18,
     },
     listContainer: {
       flex: 1,
       flexDirection: isMobile ? "column" : "row",
+      gap: isTV ? 18 : 10,
     },
     groupColumn: {
       flex: isMobile ? 0 : 1,
-      marginRight: isMobile ? 0 : spacing / 2,
-      marginBottom: isMobile ? spacing : 0,
-      maxHeight: isMobile ? 120 : undefined,
+      maxWidth: isTV ? 270 : undefined,
+      maxHeight: isMobile ? 130 : undefined,
     },
     channelColumn: {
       flex: isMobile ? 1 : 2,
     },
+    centerSpin: {
+      flex: 1,
+      justifyContent: "center",
+      alignItems: "center",
+    },
     groupButton: {
-      paddingVertical: isMobile ? minTouchTarget / 4 : 8,
-      paddingHorizontal: spacing / 2,
-      marginVertical: isMobile ? 2 : 4,
-      minHeight: isMobile ? minTouchTarget * 0.7 : undefined,
+      marginVertical: isTV ? 5 : 3,
+      minHeight: isTV ? 54 : isMobile ? minTouchTarget * 0.75 : 42,
+      borderRadius: isTV ? 16 : 8,
     },
     groupButtonText: {
-      fontSize: isMobile ? 14 : 13,
+      fontSize: isTV ? 20 : 14,
+      lineHeight: isTV ? 26 : 20,
     },
     channelItem: {
-      paddingVertical: isMobile ? minTouchTarget / 5 : 6,
-      paddingHorizontal: spacing,
-      marginVertical: isMobile ? 2 : 3,
-      minHeight: isMobile ? minTouchTarget * 0.8 : undefined,
+      marginVertical: isTV ? 5 : 3,
+      minHeight: isTV ? 56 : isMobile ? minTouchTarget * 0.8 : 44,
+      borderRadius: isTV ? 16 : 8,
+      justifyContent: "flex-start",
     },
     channelItemText: {
-      fontSize: isMobile ? 14 : 12,
+      fontSize: isTV ? 21 : 14,
+      lineHeight: isTV ? 27 : 20,
     },
   });
 };

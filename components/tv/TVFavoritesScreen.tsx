@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
-import { ActivityIndicator, FlatList, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import React, { useEffect, useMemo, useState } from "react";
+import { FlatList, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { useRouter } from "expo-router";
 import { useIsFocused } from "@react-navigation/native";
 import useAuthStore from "@/stores/authStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -8,12 +9,14 @@ import { Favorite, FavoriteManager } from "@/services/storage";
 import { api } from "@/services/api";
 import VideoCard, { TV_POSTER_PITCH } from "@/components/VideoCard.tv";
 import TVCinematicButton from "./TVCinematicButton";
+import { TVEmptyStateCard, TVPosterSkeletonGrid } from "./TVCinematicBackground";
 import TVTopNav, { useTVNav } from "./TVTopNav";
 import { TVFocusScope, TVFocusRow, TVFocusCell } from "./TVFocusScope";
 
 type Item = Favorite & { key: string; source: string; id: string };
 
 export default function TVFavoritesScreen() {
+  const router = useRouter();
   const signedIn = useAuthStore((s) => s.isLoggedIn),
     base = useSettingsStore((s) => s.apiBaseUrl),
     focused = useIsFocused(),
@@ -54,12 +57,26 @@ export default function TVFavoritesScreen() {
 
   const current = state.scope === scope ? state : { items: [], loading: true, error: false };
   const cols = Math.max(2, Math.floor((width - 96) / TV_POSTER_PITCH));
-  const rows = Array.from({ length: Math.ceil(current.items.length / cols) }, (_, i) => current.items.slice(i * cols, (i + 1) * cols));
-  const focusRows = [
-    { key: "nav", count: nav.count },
-    ...rows.map((row, i) => ({ key: "favorites" + i, count: row.length })),
-    { key: "retry", count: signedIn && current.error ? 1 : 0 },
-  ];
+  const rows = useMemo(
+    () => Array.from({ length: Math.ceil(current.items.length / cols) }, (_, i) => current.items.slice(i * cols, (i + 1) * cols)),
+    [current.items, cols]
+  );
+
+  const isEmptyConfirmed = signedIn && !current.loading && !current.error && current.items.length === 0;
+  const focusRows = useMemo(
+    () => [
+      { key: "nav", count: nav.count },
+      ...(!signedIn
+        ? [{ key: "empty-guide", count: 2 }]
+        : isEmptyConfirmed
+          ? [{ key: "empty-guide", count: 2 }]
+          : [
+              ...rows.map((row, i) => ({ key: "favorites" + i, count: row.length })),
+              { key: "retry", count: current.error ? 1 : 0 },
+            ]),
+    ],
+    [nav.count, signedIn, isEmptyConfirmed, rows, current.error]
+  );
 
   return (
     <View style={s.screen}>
@@ -70,17 +87,33 @@ export default function TVFavoritesScreen() {
           {current.items.length > 0 && <Text style={s.countBadge}>{current.items.length} 部影片</Text>}
         </View>
         {!signedIn ? (
-          <Text style={s.message}>请先登录</Text>
+          <TVEmptyStateCard
+            focusRowKey="empty-guide"
+            title="登录查看云端收藏"
+            description="登录后即可跨设备同步你在首页和详情页添加的收藏影片。"
+            actionLabel="立即登录"
+            onAction={() => useAuthStore.getState().showLoginModal()}
+            secondaryLabel="服务器设置"
+            onSecondary={() => router.push("/settings")}
+          />
         ) : current.loading ? (
-          <View style={s.loadingWrap}>
-            <ActivityIndicator color="#FFFFFF" size="large" />
-          </View>
+          <TVPosterSkeletonGrid columns={cols} rows={2} />
         ) : current.error ? (
           <TVFocusRow style={s.retryRow}>
             <TVFocusCell row="retry" index={0}>
               <TVCinematicButton label="加载失败 · 点击重试" onPress={() => setRetry((n) => n + 1)} />
             </TVFocusCell>
           </TVFocusRow>
+        ) : isEmptyConfirmed ? (
+          <TVEmptyStateCard
+            focusRowKey="empty-guide"
+            title="收藏夹还是空的"
+            description="在首页巨幕或影片详情页点击「☆ 收藏」，喜欢的电影和剧集都会收纳在这里。"
+            actionLabel="去首页逛逛"
+            onAction={() => router.navigate("/")}
+            secondaryLabel="搜索影片"
+            onSecondary={() => router.push("/search")}
+          />
         ) : (
           <FlatList
             data={rows}
@@ -90,7 +123,6 @@ export default function TVFavoritesScreen() {
             showsVerticalScrollIndicator={false}
             initialNumToRender={4}
             windowSize={7}
-            ListEmptyComponent={<Text style={s.message}>暂无收藏影片，可在首页或详情页点击「收藏」添加</Text>}
             renderItem={({ item: row, index: r }) => (
               <TVFocusRow style={s.row}>
                 {row.map((item, i) => (
@@ -122,9 +154,7 @@ const s = StyleSheet.create({
   headerRow: { flexDirection: "row", alignItems: "baseline", gap: 14, marginHorizontal: 52, marginTop: 18, marginBottom: 14 },
   title: { fontSize: 38, lineHeight: 46, fontWeight: "800", color: "#FFFFFF" },
   countBadge: { fontSize: 20, lineHeight: 26, fontWeight: "600", color: "#8E98AA" },
-  loadingWrap: { paddingVertical: 64, alignItems: "center" },
   retryRow: { paddingHorizontal: 52, paddingVertical: 20, flexDirection: "row" },
   grid: { paddingHorizontal: 44, paddingBottom: 60 },
-  row: { flexDirection: "row", width: "100%", marginBottom: 10 },
-  message: { color: "#AEB7C6", fontSize: 22, lineHeight: 32, paddingHorizontal: 52, paddingVertical: 32 },
+  row: { flexDirection: "row", width: "100%", marginBottom: 20 },
 });

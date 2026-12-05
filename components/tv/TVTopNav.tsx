@@ -1,16 +1,26 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
+import { Search, Settings, Tv } from "lucide-react-native";
 import { useRouter } from "expo-router";
-import useAuthStore from "@/stores/authStore";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { TVChannel } from "@/utils/tvChannels";
 import { TVFocusRow, TVFocusCell, useTVFocusTarget } from "./TVFocusScope";
 
-export type TVNavPage = "home" | TVChannel | "favorites" | "search" | "settings";
+export type TVNavPage = "home" | TVChannel | "favorites" | "search" | "settings" | "live";
 
-export function useTVNav(current: TVNavPage, signedIn: boolean) {
-  const router = useRouter(),
-    logout = useAuthStore((s) => s.logout);
-  const left = [
+export type TVNavItem = {
+  label: string;
+  icon?: "search" | "settings" | "live";
+  selected: boolean;
+  action: () => void;
+};
+
+export function useTVNav(current: TVNavPage, _signedIn: boolean) {
+  const router = useRouter();
+  const hasLive = Boolean(useSettingsStore((s) => s.m3uUrl?.trim()));
+
+  const left: TVNavItem[] = [
     { label: "首页", selected: current === "home", action: () => router.navigate("/") },
     { label: "电影", selected: current === "movie", action: () => router.navigate("/movies") },
     { label: "电视剧", selected: current === "tv", action: () => router.navigate({ pathname: "/tv-shows", params: { tag: "热门" } }) },
@@ -18,55 +28,67 @@ export function useTVNav(current: TVNavPage, signedIn: boolean) {
     { label: "纪录片", selected: current === "documentary", action: () => router.navigate({ pathname: "/tv-shows", params: { tag: "纪录片" } }) },
     { label: "收藏", selected: current === "favorites", action: () => router.navigate("/favorites") },
   ];
-  const right = [
-    { label: "搜索", selected: current === "search", action: () => router.navigate("/search") },
-    { label: "设置", selected: current === "settings", action: () => router.navigate("/settings") },
-    ...(signedIn ? [{ label: "退出", selected: false, action: () => void logout() }] : []),
+
+  const right: TVNavItem[] = [
+    ...(hasLive ? [{ label: "直播", icon: "live" as const, selected: current === "live", action: () => router.navigate("/live") }] : []),
+    { label: "搜索", icon: "search", selected: current === "search", action: () => router.navigate("/search") },
+    { label: "设置", icon: "settings", selected: current === "settings", action: () => router.navigate("/settings") },
   ];
+
   return { left, right, count: left.length + right.length };
 }
 
+function renderNavIcon(icon: TVNavItem["icon"], color: string, compact: boolean) {
+  const size = compact ? 17 : 19;
+  if (icon === "search") return <Search size={size} color={color} strokeWidth={2.4} />;
+  if (icon === "settings") return <Settings size={size} color={color} strokeWidth={2.3} />;
+  if (icon === "live") return <Tv size={size} color={color} strokeWidth={2.3} />;
+  return null;
+}
+
 function NavPill({
-  label,
-  selected,
+  item,
   preferred,
   compact,
-  onPress,
 }: {
-  label: string;
-  selected: boolean;
+  item: TVNavItem;
   preferred: boolean;
   compact: boolean;
-  onPress: () => void;
 }) {
   const target = useTVFocusTarget();
   return (
     <Pressable
       {...target}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={item.label}
       hasTVPreferredFocus={preferred}
-      onPress={selected ? () => {} : onPress}
+      onPress={item.selected ? () => {} : item.action}
       style={({ focused }) => [
         s.pill,
         compact && s.pillCompact,
-        selected && s.pillSelected,
+        item.selected && s.pillSelected,
         focused && s.pillFocused,
       ]}
     >
-      {({ focused }) => (
-        <Text
-          numberOfLines={1}
-          style={[
-            s.pillText,
-            compact && s.pillTextCompact,
-            selected && s.pillTextSelected,
-            focused && s.pillTextFocused,
-          ]}
-        >
-          {label}
-        </Text>
-      )}
+      {({ focused }) => {
+        const textColor = focused ? "#0B0D13" : item.selected ? "#FFFFFF" : "#C8D0DE";
+        return (
+          <View style={s.pillInner}>
+            {renderNavIcon(item.icon, textColor, compact)}
+            <Text
+              numberOfLines={1}
+              style={[
+                s.pillText,
+                compact && s.pillTextCompact,
+                item.selected && s.pillTextSelected,
+                focused && s.pillTextFocused,
+              ]}
+            >
+              {item.label}
+            </Text>
+          </View>
+        );
+      }}
     </Pressable>
   );
 }
@@ -75,23 +97,20 @@ export default function TVTopNav({
   nav,
   signedIn,
   standalone = false,
+  overlay = false,
+  scrolled = false,
 }: {
   nav: ReturnType<typeof useTVNav>;
   signedIn: boolean;
   standalone?: boolean;
+  overlay?: boolean;
+  scrolled?: boolean;
 }) {
   const { width } = useWindowDimensions(),
     compact = width < 1560;
-  const render = (n: (typeof nav.left)[number], i: number) => {
-    const pill = (
-      <NavPill
-        label={n.label}
-        selected={n.selected}
-        preferred={!standalone && i === 0 && !signedIn}
-        compact={compact}
-        onPress={n.action}
-      />
-    );
+
+  const render = (n: TVNavItem, i: number) => {
+    const pill = <NavPill item={n} preferred={!standalone && i === 0 && !signedIn} compact={compact} />;
     return standalone ? (
       <View key={n.label}>{pill}</View>
     ) : (
@@ -101,22 +120,32 @@ export default function TVTopNav({
     );
   };
 
+  const dockStyle = [s.capsuleDock, overlay && !scrolled && s.capsuleDockOverlay, scrolled && s.capsuleDockScrolled];
+
   const inner = (
     <>
+      {overlay && (
+        <LinearGradient
+          pointerEvents="none"
+          colors={
+            scrolled
+              ? ["rgba(8, 10, 16, 0.92)", "rgba(8, 10, 16, 0.56)", "rgba(8, 10, 16, 0)"]
+              : ["rgba(8, 10, 16, 0.72)", "rgba(8, 10, 16, 0.24)", "rgba(8, 10, 16, 0)"]
+          }
+          locations={[0, 0.6, 1]}
+          style={s.overlayScrim}
+        />
+      )}
       <View style={s.brandWrap}>
         <View style={s.brandDot} />
         <Text style={[s.brand, compact && { fontSize: 24 }]}>OrionTV</Text>
       </View>
-      <View style={s.capsuleDock}>{nav.left.map(render)}</View>
-      <View style={s.capsuleDock}>{nav.right.map((n, i) => render(n, nav.left.length + i))}</View>
+      <View style={dockStyle}>{nav.left.map(render)}</View>
+      <View style={dockStyle}>{nav.right.map((n, i) => render(n, nav.left.length + i))}</View>
     </>
   );
 
-  return standalone ? (
-    <View style={[s.nav, compact && s.navCompact]}>{inner}</View>
-  ) : (
-    <TVFocusRow style={[s.nav, compact && s.navCompact]}>{inner}</TVFocusRow>
-  );
+  return <TVFocusRow style={[s.nav, compact && s.navCompact, overlay && s.navOverlay]}>{inner}</TVFocusRow>;
 }
 
 const s = StyleSheet.create({
@@ -126,10 +155,25 @@ const s = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: 52,
     paddingVertical: 10,
-    zIndex: 20,
+    zIndex: 30,
   },
   navCompact: {
     paddingHorizontal: 28,
+  },
+  navOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    paddingTop: 24,
+    paddingBottom: 18,
+  },
+  overlayScrim: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 118,
   },
   brandWrap: {
     flexDirection: "row",
@@ -157,9 +201,17 @@ const s = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: "rgba(20, 24, 34, 0.78)",
+    backgroundColor: "rgba(20, 24, 34, 0.80)",
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.11)",
+    borderColor: "rgba(255, 255, 255, 0.12)",
+  },
+  capsuleDockOverlay: {
+    backgroundColor: "rgba(15, 19, 28, 0.68)",
+    borderColor: "rgba(255, 255, 255, 0.15)",
+  },
+  capsuleDockScrolled: {
+    backgroundColor: "rgba(14, 18, 26, 0.92)",
+    borderColor: "rgba(255, 255, 255, 0.16)",
   },
   pill: {
     minHeight: 46,
@@ -173,8 +225,13 @@ const s = StyleSheet.create({
     paddingHorizontal: 14,
     minHeight: 42,
   },
+  pillInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
   pillSelected: {
-    backgroundColor: "rgba(255, 255, 255, 0.16)",
+    backgroundColor: "rgba(255, 255, 255, 0.17)",
   },
   pillFocused: {
     backgroundColor: "#FFFFFF",

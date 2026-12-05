@@ -1,12 +1,12 @@
-import React, { useEffect, useRef, useState, useMemo } from "react";
-import { ActivityIndicator, FlatList, Image, NativeModules, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import React, { useCallback, useEffect, useRef, useState, useMemo } from "react";
+import { FlatList, Image, NativeModules, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useRouter } from "expo-router";
 import { useTVDoubanDetail } from "@/hooks/useTVDoubanDetail";
 import { normalizedMediaYear } from "@/utils/tvMediaIdentity";
 
 import { api } from "@/services/api";
 import { useTVArtwork } from "@/hooks/useTVArtwork";
-import TVCinematicBackground, { TVPageAmbient } from "./TVCinematicBackground";
+import TVCinematicBackground, { TVEmptyStateCard, TVPageAmbient, TVPosterSkeletonRow } from "./TVCinematicBackground";
 import TVCinematicButton from "./TVCinematicButton";
 import { useTVPalette } from "@/hooks/useTVPalette";
 import { posterChoice, heroMinHeight } from "@/utils/tvPresentationPolicy";
@@ -15,6 +15,7 @@ import { channelForFeed, channelFeed } from "@/utils/tvChannels";
 import { FavoriteManager } from "@/services/storage";
 import { storageConfig } from "@/services/storageConfig";
 import { useIsFocused } from "@react-navigation/native";
+import useAuthStore from "@/stores/authStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import VideoCard from "@/components/VideoCard.tv";
 import { TVFocusScope, TVFocusRow, TVFocusCell } from "./TVFocusScope";
@@ -24,6 +25,8 @@ import type { RowItem } from "@/stores/homeStore";
 import { useApiConfig, getApiConfigErrorMessage } from "@/hooks/useApiConfig";
 import TVTopNav, { useTVNav } from "./TVTopNav";
 import TVHistoryManager from "./TVHistoryManager";
+
+const RANKED_SHELVES = new Set(["movie-hot", "tv-hot", "movie-high"]);
 
 export default function TVHomeScreen() {
   const router = useRouter(),
@@ -42,8 +45,10 @@ export default function TVHomeScreen() {
   const [heroCategory, setHeroCategory] = useState("movie-hot");
   const [heroIndex, setHeroIndex] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
+  const [heroOffscreen, setHeroOffscreen] = useState(false);
   const [heroBatch, setHeroBatch] = useState(0);
   const [fixtureProbePassed, setFixtureProbePassed] = useState(false);
+
   useEffect(() => {
     const fixture = NativeModules.OrionSessionCookies?.homeFixtureBase;
     if (!fixture || !signedIn || !NativeModules.OrionDirectProbe?.sample) return;
@@ -57,6 +62,7 @@ export default function TVHomeScreen() {
       current = false;
     };
   }, [signedIn]);
+
   const [favorited, setFavorited] = useState(false);
   const category = definitions.find((s) => s.key === heroCategory) || definitions[0];
   const heroItems = category ? rows[category.key]?.items : undefined;
@@ -64,20 +70,23 @@ export default function TVHomeScreen() {
   const pool = (heroItems || []).filter((item) => item.poster);
   const hero = heroes[heroIndex % Math.max(1, heroes.length)];
   const heroKey = hero ? JSON.stringify([api.sessionScopeKey, storageConfig.scope, hero.mediaType, hero.id]) : "";
-  const meta = useTVDoubanDetail(hero?.doubanId, hero?.mediaType || "movie", hero?.title || "", hero?.year || "", signedIn && screenFocused && !managing);
+  const heroActive = signedIn && screenFocused && !managing && !heroOffscreen;
+
+  const meta = useTVDoubanDetail(hero?.doubanId, hero?.mediaType || "movie", hero?.title || "", hero?.year || "", heroActive);
   const detail = meta?.data;
   const artwork = useTVArtwork({
     type: hero?.mediaType || "movie",
     title: hero?.title || "",
     year: detail?.year || hero?.year || "",
-    active: signedIn && screenFocused && !managing && !!hero,
+    active: heroActive && !!hero,
   });
   const [failedLogo, setFailedLogo] = useState("");
   const logo = artwork?.logo && failedLogo !== artwork.logo ? artwork.logo : undefined;
+
   useEffect(() => {
     let current = true;
     setFavorited(false);
-    if (hero && signedIn && screenFocused && !managing)
+    if (hero && heroActive)
       void FavoriteManager.isFavorited("douban", hero.id)
         .then((value) => {
           if (current) setFavorited(value);
@@ -86,12 +95,25 @@ export default function TVHomeScreen() {
     return () => {
       current = false;
     };
-  }, [heroKey, signedIn, screenFocused, managing]);
+  }, [heroKey, heroActive]);
+
   useEffect(() => {
-    if (!screenFocused || managing || heroPaused || heroes.length < 2) return;
+    if (!screenFocused || managing || heroPaused || heroOffscreen || heroes.length < 2) return;
+    const nextHero = heroes[(heroIndex + 1) % heroes.length];
+    if (nextHero?.poster) {
+      const nextUri = api.getImageProxyUrl(nextHero.poster.replace("/s_ratio_poster/public/", "/m_ratio_poster/public/"));
+      if (nextUri && !nextUri.includes("/api/image-proxy")) {
+        void Image.prefetch(nextUri).catch(() => {});
+      }
+    }
     const timer = setInterval(() => setHeroIndex((i) => (i + 1) % heroes.length), 7500);
     return () => clearInterval(timer);
-  }, [screenFocused, managing, heroPaused, heroes.length, heroCategory]);
+  }, [screenFocused, managing, heroPaused, heroOffscreen, heroes, heroIndex, heroCategory]);
+
+  const handleMainScroll = useCallback((event: any) => {
+    const off = event.nativeEvent.contentOffset.y > 280;
+    setHeroOffscreen((prev) => (prev === off ? prev : off));
+  }, []);
 
   const cycleCategory = () => {
     if (!definitions.length) return;
@@ -101,7 +123,7 @@ export default function TVHomeScreen() {
   };
   const nextBatch = () => {
     if (!category) return;
-    if (heroes.length > 1 && (heroIndex + 1) < heroes.length) {
+    if (heroes.length > 1 && heroIndex + 1 < heroes.length) {
       setHeroIndex((i) => (i + 1) % heroes.length);
       return;
     }
@@ -136,6 +158,7 @@ export default function TVHomeScreen() {
       /* retain the last confirmed favorite state */
     }
   };
+
   const activeHero = useRef(heroKey);
   activeHero.current = heroKey;
   const heroImage = hero ? api.getImageSource(hero.poster.replace("/s_ratio_poster/public/", "/m_ratio_poster/public/")) : undefined;
@@ -151,24 +174,34 @@ export default function TVHomeScreen() {
   };
   const backdrop = useTVBackdrop(artwork?.backdrop);
   const { palette, onPalette } = useTVPalette(JSON.stringify([heroKey, backdrop.backdrop, displayArt?.uri]));
-  const shelves = [...definitions].sort((a, b) => (a.key === "tv-hot" ? -1 : b.key === "tv-hot" ? 1 : 0));
+  const shelves = useMemo(() => [...definitions].sort((a, b) => (a.key === "tv-hot" ? -1 : b.key === "tv-hot" ? 1 : 0)), [definitions]);
   const showHero = !!hero;
   const showRecords = records.length > 0;
   const nav = useTVNav("home", signedIn);
 
+  const isConfiguredValid = config.isConfigured && config.isValid;
+  const onboardingCount = !isConfiguredValid ? 1 : !signedIn ? 2 : 0;
+
   // Single unified Hero CTA row: 2 Down presses from TopNav reach Continue Watching directly.
-  const focusRows = [
-    { key: "nav", count: nav.count },
-    ...(showHero ? [{ key: "hero-actions", count: 5 }] : []),
-    ...(showRecords ? [{ key: "resume", count: records.length }] : []),
-    ...(signedIn && showRecords ? [{ key: "history-tools", count: 1 }] : []),
-    ...shelves.map((s) => ({
-      key: s.key,
-      count:
-        (rows[s.key]?.items.length || 0) +
-        (rows[s.key] && (!rows[s.key].loading || rows[s.key].items.length > 0) && (rows[s.key].more || rows[s.key].error) ? 1 : 0),
-    })),
-  ];
+  const focusRows = useMemo(
+    () => [
+      { key: "nav", count: nav.count },
+      ...(onboardingCount > 0
+        ? [{ key: "onboarding", count: onboardingCount }]
+        : [
+            ...(showHero ? [{ key: "hero-actions", count: 5 }] : []),
+            ...(showRecords ? [{ key: "resume", count: records.length }] : []),
+            ...(signedIn && showRecords ? [{ key: "history-tools", count: 1 }] : []),
+            ...shelves.map((s) => ({
+              key: s.key,
+              count:
+                (rows[s.key]?.items.length || 0) +
+                (rows[s.key] && (!rows[s.key].loading || rows[s.key].items.length > 0) && (rows[s.key].more || rows[s.key].error) ? 1 : 0),
+            })),
+          ]),
+    ],
+    [nav.count, onboardingCount, showHero, showRecords, records.length, signedIn, shelves, rows]
+  );
 
   const open = (item: RowItem) =>
     router.push({
@@ -191,6 +224,7 @@ export default function TVHomeScreen() {
         title={item.title}
         poster={item.poster}
         rate={item.rate}
+        rank={RANKED_SHELVES.has(row) && index < 10 ? index + 1 : undefined}
         year={item.year}
         mediaType={item.mediaType}
         doubanId={item.doubanId}
@@ -246,28 +280,48 @@ export default function TVHomeScreen() {
   const ratingValue = detail?.rating || hero?.rate;
   const yearValue = detail?.year || hero?.year;
   const genreBadges = (detail?.genres || []).slice(0, 3);
+  const useOverlayNav = isConfiguredValid && signedIn;
 
   return (
-    <View style={styles.screen}>
-      {showHero && <TVPageAmbient palette={palette} backdrop={backdrop.landscape ? backdrop.backdrop : undefined} poster={displayArt} onPosterError={onPosterError} />}
+    <View style={[styles.screen, !useOverlayNav && styles.screenStaticNav]}>
+      {showHero && useOverlayNav && (
+        <TVPageAmbient palette={palette} backdrop={backdrop.landscape ? backdrop.backdrop : undefined} poster={displayArt} onPosterError={onPosterError} />
+      )}
       <TVFocusScope rows={focusRows}>
-        <TVTopNav nav={nav} signedIn={signedIn} />
-        {!config.isConfigured || !config.isValid ? (
-          <View style={styles.center}>
-            <Text style={styles.message}>{getApiConfigErrorMessage(config)}</Text>
-          </View>
+        <TVTopNav nav={nav} signedIn={signedIn} overlay={useOverlayNav} scrolled={heroOffscreen} />
+        {!isConfiguredValid ? (
+          <TVEmptyStateCard
+            focusRowKey="onboarding"
+            title="欢迎使用 OrionTV"
+            description={getApiConfigErrorMessage(config)}
+            actionLabel="前往服务器设置"
+            onAction={() => router.push("/settings")}
+          />
         ) : !signedIn ? (
-          <View style={styles.center}>
-            <Text style={styles.message}>请先登录 LibreTV</Text>
-          </View>
+          <TVEmptyStateCard
+            focusRowKey="onboarding"
+            title="连接 LibreTV 媒体库"
+            description="登录后即可同步云端收藏夹、跨端观看进度，并启用本地宽带智能测速选源。"
+            actionLabel="立即登录 LibreTV"
+            onAction={() => useAuthStore.getState().showLoginModal()}
+            secondaryLabel="服务器设置"
+            onSecondary={() => router.push("/settings")}
+          />
         ) : (
           <View style={styles.contentGuide}>
-            <ScrollView style={styles.content} showsVerticalScrollIndicator={false} removeClippedSubviews={false} contentContainerStyle={styles.contentPadding}>
+            <ScrollView
+              style={styles.content}
+              onScroll={handleMainScroll}
+              scrollEventThrottle={64}
+              showsVerticalScrollIndicator={false}
+              removeClippedSubviews={false}
+              contentContainerStyle={[styles.contentPadding, !showHero && { paddingTop: 108 }]}
+            >
               {showHero && hero && (
-                <View style={[styles.hero, { minHeight: heroMinHeight(height, backdrop.landscape) }]}>
+                <View style={[styles.hero, { minHeight: heroMinHeight(height, backdrop.landscape) + 44 }]}>
                   <TVCinematicBackground
                     palette={palette}
-                    onPalette={screenFocused ? onPalette : undefined}
+                    onPalette={screenFocused && !heroOffscreen ? onPalette : undefined}
                     backdrop={backdrop.backdrop}
                     onBackdropLoad={backdrop.onLoad}
                     onBackdropError={backdrop.onError}
@@ -282,13 +336,7 @@ export default function TVHomeScreen() {
                       {heroes.length > 1 && (
                         <View style={styles.dots}>
                           {heroes.map((item, index) => (
-                            <View
-                              key={item.id}
-                              style={[
-                                styles.dot,
-                                index === heroIndex % heroes.length && styles.dotActive,
-                              ]}
-                            />
+                            <View key={item.id} style={[styles.dot, index === heroIndex % heroes.length && styles.dotActive]} />
                           ))}
                         </View>
                       )}
@@ -318,9 +366,7 @@ export default function TVHomeScreen() {
                           <Text style={styles.metaBadgeText}>{genre}</Text>
                         </View>
                       ))}
-                      {detail?.ratingCount ? (
-                        <Text style={styles.ratingCountText}>{detail.ratingCount.toLocaleString()} 人评价</Text>
-                      ) : null}
+                      {detail?.ratingCount ? <Text style={styles.ratingCountText}>{detail.ratingCount.toLocaleString()} 人评价</Text> : null}
                     </View>
 
                     {!!(detail?.directors?.length || detail?.actors?.length) && (
@@ -337,12 +383,14 @@ export default function TVHomeScreen() {
                     <Text numberOfLines={backdrop.landscape ? 3 : 2} style={styles.description}>
                       {detail?.synopsis ||
                         artwork?.synopsis ||
-                        (!metadataSupported || !hero.doubanId ? "点击进入查看可用片源与高清直连测速。" : meta?.error ? "豆瓣详情暂不可用，可直接进入搜索播放。" : "正在读取剧情简介…")}
+                        (!metadataSupported || !hero.doubanId
+                          ? "点击进入查看可用片源与高清直连测速。"
+                          : meta?.error
+                            ? "豆瓣详情暂不可用，可直接进入搜索播放。"
+                            : "正在读取剧情简介…")}
                     </Text>
 
-                    <TVFocusRow
-                      style={styles.heroChoices}
-                    >
+                    <TVFocusRow style={styles.heroChoices}>
                       <TVFocusCell row="hero-actions" index={0}>
                         <TVCinematicButton
                           primary
@@ -367,11 +415,7 @@ export default function TVHomeScreen() {
                         />
                       </TVFocusCell>
                       <TVFocusCell row="hero-actions" index={3}>
-                        <TVCinematicButton
-                          label="下一部 / 换批"
-                          onFocus={() => setHeroPaused(true)}
-                          onPress={nextBatch}
-                        />
+                        <TVCinematicButton label="下一部 / 换批" onFocus={() => setHeroPaused(true)} onPress={nextBatch} />
                       </TVFocusCell>
                       <TVFocusCell row="hero-actions" index={4}>
                         <TVCinematicButton
@@ -379,7 +423,7 @@ export default function TVHomeScreen() {
                           onFocus={() => setHeroPaused(true)}
                           onPress={() => {
                             const feed = channelFeed(channelForFeed(category?.type || "movie", category?.tag));
-                            router.push({ pathname: feed.type === "tv" ? "/tv-shows" : "/movies", params: { tag: feed.tag } });
+                            router.push({ pathname: feed.type === "tv" ? "/tv-shows" : "/movies", params: { tag: category?.tag || feed.tag } });
                           }}
                         />
                       </TVFocusCell>
@@ -414,15 +458,15 @@ export default function TVHomeScreen() {
                   ) : null;
                 if (!row || (row.loading && !row.items.length))
                   return (
-                    <View key={s.key} style={styles.placeholder}>
+                    <View key={s.key} style={styles.shelf}>
                       <View style={styles.shelfHeaderRow}>
                         <Text style={styles.sectionTitle}>{s.title}</Text>
                       </View>
-                      <ActivityIndicator color="#94A3B8" />
+                      <TVPosterSkeletonRow count={7} />
                     </View>
                   );
                 if (!row.items.length && !row.error && !row.more) return null;
-                return renderShelf(s.key, s.title, undefined, row.items, extra);
+                return renderShelf(s.key, s.title, RANKED_SHELVES.has(s.key) ? "TOP 10 精选" : undefined, row.items, extra);
               })}
 
               {NativeModules.OrionSessionCookies?.homeFixtureBase &&
@@ -446,12 +490,13 @@ export default function TVHomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#0B0D13", paddingTop: 22 },
+  screen: { flex: 1, backgroundColor: "#0B0D13" },
+  screenStaticNav: { paddingTop: 22 },
   contentGuide: { flex: 1 },
   content: { flex: 1 },
   contentPadding: { paddingBottom: 72 },
-  hero: { overflow: "hidden", backgroundColor: "transparent", justifyContent: "flex-end", marginBottom: 18 },
-  heroText: { width: "64%", maxWidth: 1120, paddingHorizontal: 56, paddingTop: 32, paddingBottom: 34, justifyContent: "flex-end" },
+  hero: { overflow: "hidden", backgroundColor: "transparent", justifyContent: "flex-end", paddingTop: 108, marginBottom: 18 },
+  heroText: { width: "64%", maxWidth: 1120, paddingHorizontal: 56, paddingTop: 24, paddingBottom: 34, justifyContent: "flex-end" },
   compactText: { paddingVertical: 20 },
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 16, marginBottom: 14 },
   kickerPill: {
@@ -496,8 +541,6 @@ const styles = StyleSheet.create({
   sectionCount: { fontSize: 18, lineHeight: 24, fontWeight: "600", color: "#8E98AA" },
   shelfGuide: { width: "100%" },
   shelfContent: { paddingHorizontal: 46, paddingVertical: 4, alignItems: "center" },
-  placeholder: { marginBottom: 24, minHeight: 110 },
   more: { marginHorizontal: 18, minWidth: 168, height: 120, borderRadius: 20 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  message: { fontSize: 24, lineHeight: 34, color: "#CBD5E1", padding: 40 },
+  message: { fontSize: 24, lineHeight: 34, color: "#CBD5E1", padding: 56 },
 });

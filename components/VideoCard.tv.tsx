@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, forwardRef } from "react";
+import React, { memo, useState, useEffect, useCallback, useRef, forwardRef } from "react";
 import { View, Text, Image, StyleSheet, Pressable, TouchableOpacity, Alert, Animated, Platform } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
@@ -25,6 +25,7 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   poster: string;
   year?: string;
   rate?: string;
+  rank?: number;
   mediaType?: "movie" | "tv";
   doubanId?: string;
   sourceName?: string;
@@ -42,7 +43,7 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   api: API;
 }
 
-const VideoCard = forwardRef<View, VideoCardProps>(
+const VideoCardInner = forwardRef<View, VideoCardProps>(
   (
     {
       id,
@@ -51,6 +52,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       poster,
       year,
       rate,
+      rank,
       mediaType,
       doubanId,
       sourceName,
@@ -249,7 +251,16 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       workSummary ||
       (isContinueWatching
         ? `${(totalEpisodes || 0) > 1 ? `第 ${episodeIndex} 集 · ` : ""}已看 ${clampedPercent}%`
-        : [year, mediaType === "movie" ? "电影" : mediaType === "tv" ? "剧集" : undefined].filter(Boolean).join(" · "));
+        : [
+            isFocused && rate ? `★ ${rate}` : undefined,
+            year,
+            mediaType === "movie" ? "电影" : mediaType === "tv" ? "剧集" : undefined,
+          ]
+            .filter(Boolean)
+            .join(" · "));
+
+    const showRank = typeof rank === "number" && rank >= 1 && rank <= 10;
+    const isTopThree = showRank && rank! <= 3;
 
     return (
       <Animated.View style={[styles.wrapper, { transform: [{ scale }], opacity: fadeAnim, zIndex: isFocused ? 50 : 1 }]}>
@@ -269,12 +280,17 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           <View style={[styles.card, isFocused && styles.cardFocused]}>
             <Image source={imageSource} resizeMode="cover" style={styles.poster} />
             <LinearGradient
-              colors={["rgba(0,0,0,0.32)", "rgba(0,0,0,0)", "rgba(0,0,0,0.45)"]}
+              colors={["rgba(0,0,0,0.34)", "rgba(0,0,0,0)", "rgba(0,0,0,0.52)"]}
               locations={[0, 0.35, 1]}
               style={StyleSheet.absoluteFillObject}
             />
 
-            {sourceName ? (
+            {showRank ? (
+              <View style={[styles.rankBadge, isTopThree && styles.rankBadgeGold]}>
+                <Text style={[styles.rankTopLabel, isTopThree && styles.rankTopLabelGold]}>TOP</Text>
+                <Text style={[styles.rankNumber, isTopThree && styles.rankNumberGold]}>{rank}</Text>
+              </View>
+            ) : sourceName ? (
               <View style={styles.sourceNameBadge}>
                 <Text style={styles.badgeText} numberOfLines={1}>
                   {sourceName}
@@ -316,8 +332,9 @@ const VideoCard = forwardRef<View, VideoCardProps>(
   }
 );
 
-VideoCard.displayName = "VideoCard";
+VideoCardInner.displayName = "VideoCard";
 
+const VideoCard = memo(VideoCardInner);
 export default VideoCard;
 
 const styles = StyleSheet.create({
@@ -356,6 +373,44 @@ const styles = StyleSheet.create({
   poster: {
     width: "100%",
     height: "100%",
+  },
+  rankBadge: {
+    position: "absolute",
+    top: 10,
+    left: 10,
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 3,
+    backgroundColor: "rgba(10, 13, 20, 0.84)",
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.18)",
+  },
+  rankBadgeGold: {
+    backgroundColor: "rgba(20, 16, 10, 0.88)",
+    borderColor: "rgba(251, 191, 36, 0.55)",
+  },
+  rankTopLabel: {
+    color: "#94A3B8",
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  rankTopLabelGold: {
+    color: "#FBBF24",
+  },
+  rankNumber: {
+    color: "#FFFFFF",
+    fontSize: 18,
+    lineHeight: 21,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+  },
+  rankNumberGold: {
+    color: "#FDE68A",
   },
   ratingContainer: {
     position: "absolute",
@@ -440,7 +495,7 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
   subtitleFocused: {
-    color: "#C4CDD9",
+    color: "#D0D8E5",
   },
   wideWrapper: {
     marginHorizontal: 10,
