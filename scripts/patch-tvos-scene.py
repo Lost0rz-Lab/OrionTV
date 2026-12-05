@@ -411,8 +411,9 @@ static NSString *OrionCopySecureRandomHex(NSInteger count)
   return hex;
 }
 
-RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(NSString *, randomBytesHexSync:(nonnull NSNumber *)count)
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(randomBytesHexSync:(nonnull NSNumber *)count)
 {
+  if (![count isKindOfClass:[NSNumber class]]) return nil;
   return OrionCopySecureRandomHex(count.integerValue);
 }
 
@@ -648,15 +649,15 @@ static void OrionRunMediaFixture(NSString *base, NSString *cookie, void (^comple
 @implementation AppDelegate""".replace("__ORION_APP_VERSION__", app_version)
 
 if "@interface OrionSessionCookies" in app:
-    if "randomBytesHexSync:" not in app or "ORION_KEYCHAIN_WRITE" not in app:
-        app = re.sub(
-            r"#if TARGET_OS_TV\n.*?\n#endif\n\n@implementation AppDelegate",
-            lambda _m: bridge_block,
-            app,
-            count=1,
-            flags=re.DOTALL,
-        )
-    app = re.sub(r'@"OrionTV/[0-9A-Za-z._-]+"', f'@"OrionTV/{app_version}"', app)
+    app, replaced_count = re.subn(
+        r"#if TARGET_OS_TV\n.*?\n#endif\n\n@implementation AppDelegate",
+        lambda _m: bridge_block,
+        app,
+        count=1,
+        flags=re.DOTALL,
+    )
+    if replaced_count != 1:
+        raise RuntimeError("Unexpected existing OrionSessionCookies block in AppDelegate.mm")
 else:
     app = patch_once(app, "@implementation AppDelegate", bridge_block, marker="@interface OrionSessionCookies")
 

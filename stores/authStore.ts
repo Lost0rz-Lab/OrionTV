@@ -2,7 +2,12 @@ import { create } from "zustand";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api } from "@/services/api";
 import { storageConfig } from "@/services/storageConfig";
-import { LoginCredentialsManager, LegacySessionManager } from "@/services/storage";
+import {
+  CredentialOperationResult,
+  CredentialStorageStatus,
+  LegacySessionManager,
+  LoginCredentialsManager,
+} from "@/services/storage";
 import { useSettingsStore, getServerConfigPromise } from "./settingsStore";
 import Toast from "react-native-toast-message";
 import Logger from "@/utils/Logger";
@@ -12,6 +17,7 @@ const logger = Logger.withTag("AuthStore");
 interface AuthState {
   isLoggedIn: boolean;
   isLoginModalVisible: boolean;
+  credentialCleanupError: string | null;
   loginLibreTV: (password: string, onSession: () => void) => Promise<void>;
   showLoginModal: () => void;
   hideLoginModal: () => void;
@@ -24,6 +30,7 @@ interface AuthState {
 // 并发去重：多个请求同时 401 时只触发一次自动登录
 let restoreContext: { base: string; generation: number; promise: Promise<void> } | null = null;
 let authGeneration = 0;
+let sessionSequence = 0;
 let manualLogin = false;
 let verifiedBase = "";
 let observedBase = "";
@@ -40,23 +47,48 @@ async function hasLocalLegacyHint(baseURL: string): Promise<boolean> {
   return Boolean(raw && raw.trim() !== "");
 }
 
-async function clearLegacyAuthSession(): Promise<void> {
+async function clearLegacyAuthSession(expectedBaseURL?: string): Promise<CredentialStorageStatus> {
   if (typeof LegacySessionManager?.clear === "function") {
-    await LegacySessionManager.clear();
-    return;
+    const status = await LegacySessionManager.clear(expectedBaseURL);
+    return status === "delete_failed" ? "delete_failed" : "ok";
   }
-  await AsyncStorage.removeItem?.("authCookies");
+  try {
+    await AsyncStorage.removeItem?.("authCookies");
+    return "ok";
+  } catch {
+    return "delete_failed";
+  }
 }
 
-async function clearSavedLoginCredentials(): Promise<void> {
-  if (typeof LoginCredentialsManager?.clear === "function") {
-    await LoginCredentialsManager.clear();
+async function clearSavedLoginCredentials(): Promise<CredentialOperationResult> {
+  if (typeof LoginCredentialsManager?.clearWithStatus === "function") {
+    return LoginCredentialsManager.clearWithStatus();
   }
+  if (typeof LoginCredentialsManager?.clear === "function") {
+    try {
+      await LoginCredentialsManager.clear();
+      return { status: "ok", credentials: null };
+    } catch (error) {
+      return {
+        status: "delete_failed",
+        credentials: null,
+        error: error instanceof Error ? error.message : "CLEAR_FAILED",
+      };
+    }
+  }
+  return { status: "ok", credentials: null };
+}
+
+function currentCredentialWriteRevision(): number {
+  return typeof LoginCredentialsManager?.getWriteRevision === "function"
+    ? LoginCredentialsManager.getWriteRevision()
+    : 0;
 }
 
 const useAuthStore = create<AuthState>((set, get) => ({
   isLoggedIn: false,
   isLoginModalVisible: false,
+  credentialCleanupError: null,
   showLoginModal: () => set({ isLoginModalVisible: true }),
   hideLoginModal: () => set({ isLoginModalVisible: false }),
   loginLibreTV: async (password, onSession) => {
@@ -66,7 +98,7 @@ const useAuthStore = create<AuthState>((set, get) => ({
     observedBase = base;
     manualLogin = true;
     verifiedBase = "";
-    set({ isLoggedIn: false });
+    set({ isLoggedIn: false, credentialCleanupError: null });
     const current = () => api.baseURL === base && authGeneration === generation;
     try {
       const result = await api.login(undefined, password);
@@ -82,7 +114,8 @@ const useAuthStore = create<AuthState>((set, get) => ({
       if (!session.ok || !["admin", "viewer"].includes(session.role)) throw new Error("会话验证失败");
       storageConfig.setScope(base + ":" + session.role);
       verifiedBase = base;
-      set({ isLoggedIn: true, isLoginModalVisible: false });
+      sessionSequence++;
+      set({ isLoggedIn: true, isLoginModalVisible: false, credentialCleanupError: null });
       if (api.getSessionDiagnostics().persistence === "failed")
         Toast.show({ type: "error", text1: "登录成功，但会话保存失败，重启后可能需要重新登录" });
     } catch (error) {
@@ -156,7 +189,8 @@ const useAuthStore = create<AuthState>((set, get) => ({
             if (!session.ok || !["admin", "viewer"].includes(session.role)) throw new Error("UNAUTHORIZED");
             storageConfig.setScope(base + ":" + session.role);
             verifiedBase = base;
-            set({ isLoggedIn: true, isLoginModalVisible: false });
+            sessionSequence++;
+            set({ isLoggedIn: true, isLoginModalVisible: false, credentialCleanupError: null });
           } catch {
             if (!current()) return;
             verifiedBase = "";
@@ -188,11 +222,12 @@ const useAuthStore = create<AuthState>((set, get) => ({
             }
             if (!current()) return;
             verifiedBase = base;
-            set({ isLoggedIn: true, isLoginModalVisible: false });
+            sessionSequence++;
+            set({ isLoggedIn: true, isLoginModalVisible: false, credentialCleanupError: null });
             return;
           }
-          // Server rejected cookie/session: clear stale local hint and attempt recovery.
-          await clearLegacyAuthSession();
+          // Server rejected cookie/session: clear stale local hint for this base and attempt recovery.
+          await clearLegacyAuthSession(base);
           if (!current()) return;
         }
 
@@ -201,7 +236,8 @@ const useAuthStore = create<AuthState>((set, get) => ({
           if (!current()) return;
           if (loginResult && loginResult.ok) {
             verifiedBase = base;
-            set({ isLoggedIn: true, isLoginModalVisible: false });
+            sessionSequence++;
+            set({ isLoggedIn: true, isLoginModalVisible: false, credentialCleanupError: null });
             return;
           }
         }
@@ -257,7 +293,7 @@ const useAuthStore = create<AuthState>((set, get) => ({
       if (!current()) return;
 
       if (!creds || !creds.password || (!passwordOnly && !creds.username)) {
-        await clearLegacyAuthSession();
+        await clearLegacyAuthSession(base);
         if (!current()) return;
         verifiedBase = "";
         set({ isLoggedIn: false, isLoginModalVisible: true });
@@ -269,7 +305,8 @@ const useAuthStore = create<AuthState>((set, get) => ({
         if (!current()) return;
         if (result && result.ok) {
           verifiedBase = base;
-          set({ isLoggedIn: true, isLoginModalVisible: false });
+          sessionSequence++;
+          set({ isLoggedIn: true, isLoginModalVisible: false, credentialCleanupError: null });
         } else {
           throw new Error("UNAUTHORIZED");
         }
@@ -277,7 +314,7 @@ const useAuthStore = create<AuthState>((set, get) => ({
         if (!current()) return;
         logger.warn("restoreSession auto-login failed, showing login modal.", error);
         verifiedBase = "";
-        await clearLegacyAuthSession();
+        await clearLegacyAuthSession(base);
         if (!current()) return;
         set({ isLoggedIn: false, isLoginModalVisible: true });
       }
@@ -292,28 +329,69 @@ const useAuthStore = create<AuthState>((set, get) => ({
   },
   logout: async () => {
     const base = api.baseURL,
-      generation = ++authGeneration;
+      generation = ++authGeneration,
+      sessionSeqBefore = sessionSequence,
+      loginEpochBefore = api.lastLoginEpoch,
+      credRevisionBefore = currentCredentialWriteRevision();
     verifiedBase = "";
     restoreContext = null;
     sessionCheck = null;
+
+    const isStillThisLogout = () =>
+      base === api.baseURL &&
+      generation === authGeneration &&
+      sessionSeqBefore === sessionSequence &&
+      !manualLogin &&
+      api.lastLoginEpoch === loginEpochBefore &&
+      currentCredentialWriteRevision() === credRevisionBefore;
+
     try {
       await api.logout();
     } catch (error) {
       logger.error("Failed to logout:", error);
     } finally {
-      await Promise.all([clearLegacyAuthSession(), clearSavedLoginCredentials()]);
-      if (base === api.baseURL && generation === authGeneration) {
-        if (api.isLibreTV) storageConfig.setScope(base + ":anonymous");
-        set({ isLoggedIn: false, isLoginModalVisible: true });
+      // Never allow a superseded logout (from an earlier server or overridden by a fresh login)
+      // to wipe credentials or session state belonging to a newer session.
+      if (isStillThisLogout()) {
+        const [sessionClearStatus, credClearResult] = await Promise.all([
+          clearLegacyAuthSession(base),
+          clearSavedLoginCredentials(),
+        ]);
+        const deleteFailed =
+          sessionClearStatus === "delete_failed" || credClearResult.status === "delete_failed";
+        if (deleteFailed) {
+          const cleanupMessage = "退出登录已完成，但本地安全凭据删除失败，请检查系统存储后重试";
+          logger.error(cleanupMessage, {
+            sessionClearStatus,
+            credClearStatus: credClearResult.status,
+            error: credClearResult.error,
+          });
+          Toast.show({ type: "error", text1: cleanupMessage });
+        }
+        if (isStillThisLogout()) {
+          if (api.isLibreTV) storageConfig.setScope(base + ":anonymous");
+          set({
+            isLoggedIn: false,
+            isLoginModalVisible: true,
+            credentialCleanupError: deleteFailed
+              ? credClearResult.error || "CREDENTIAL_DELETE_FAILED"
+              : null,
+          });
+        }
       }
     }
   },
 }));
 
 api.setSessionRestorer(async () => {
-  const baseBefore = api.baseURL;
+  const baseBefore = api.baseURL,
+    loginEpochBefore = api.lastLoginEpoch;
   await useAuthStore.getState().restoreSession();
-  return api.baseURL === baseBefore && useAuthStore.getState().isLoggedIn;
+  return (
+    api.baseURL === baseBefore &&
+    useAuthStore.getState().isLoggedIn &&
+    (!api.isLibreTV ? api.lastLoginEpoch !== loginEpochBefore : true)
+  );
 });
 
 export default useAuthStore;

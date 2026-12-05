@@ -127,6 +127,8 @@ export class API {
   private notifiedEpoch = -1;
   private get nativeTransport() { return this.isLibreTV ? NativeModules.OrionSessionCookies : undefined; }
   private authEpoch = 0;
+  private _lastLoginEpoch = 0;
+  public get lastLoginEpoch() { return this._lastLoginEpoch; }
   public get sessionScopeKey(){return JSON.stringify([this.baseURL,this.authEpoch]);}
   private searchSnapshots=new Map<string,{at:number;results:SearchResult[]}>();
   private searchGeneration=0;
@@ -394,25 +396,51 @@ export class API {
         throw new Error("HTTP 401: 业务接口拒绝访问，会话仍有效");
       }
       // Original Orion server compatibility: clear stale session hint and attempt guarded restore once.
+      if (this.baseURL !== base) throw new Error("SERVER_CHANGED");
+      if (this.authEpoch !== epoch) throw new Error("STALE_AUTH_REQUEST");
       await this.clearLegacySessionHint();
+      if (this.baseURL !== base) throw new Error("SERVER_CHANGED");
+      if (this.authEpoch !== epoch) throw new Error("STALE_AUTH_REQUEST");
       if (
         this.sessionRestorer &&
         !url.startsWith("/api/login") &&
         url !== "/api/session" &&
-        url !== "/api/logout" &&
-        this.baseURL === base &&
-        this.authEpoch === epoch
+        url !== "/api/logout"
       ) {
+        const epochBeforeRestore = this.authEpoch;
         const restored = await this.sessionRestorer();
-        if (restored && this.baseURL === base) {
+        if (this.baseURL !== base) throw new Error("SERVER_CHANGED");
+        if (
+          this._lastLoginEpoch > epochBeforeRestore &&
+          this.authEpoch !== this._lastLoginEpoch
+        ) {
+          throw new Error("STALE_AUTH_REQUEST");
+        }
+        const restoredEpoch = this.authEpoch;
+        if (restored) {
           const retryResponse = await this.send(base, url, { ...options, credentials: "include" });
-          if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
+          if (this.baseURL !== base) throw new Error("SERVER_CHANGED");
+          if (this.authEpoch !== restoredEpoch) throw new Error("STALE_AUTH_REQUEST");
           if (retryResponse.status === 401) {
             await this.clearLegacySessionHint();
             throw new Error("UNAUTHORIZED");
           }
           if (!retryResponse.ok) throw new Error(`HTTP error! status: ${retryResponse.status}`);
-          return retryResponse;
+          const rawJson = retryResponse.json.bind(retryResponse);
+          return new Proxy(retryResponse, {
+            get: (target, prop, receiver) => {
+              if (prop === "json") {
+                return async () => {
+                  const parsed = await rawJson();
+                  if (this.baseURL !== base) throw new Error("SERVER_CHANGED");
+                  if (this.authEpoch !== restoredEpoch) throw new Error("STALE_AUTH_REQUEST");
+                  return parsed;
+                };
+              }
+              const value = Reflect.get(target, prop, receiver);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
         }
       }
       throw new Error("UNAUTHORIZED");
@@ -480,6 +508,7 @@ export class API {
 
   async login(username?: string | undefined, password?: string): Promise<{ ok: boolean }> {
     this.authEpoch++;
+    this._lastLoginEpoch = this.authEpoch;
     this.searchSnapshots.clear();
     this.cancelNativeRequests();
     if (this.isLibreTV) {

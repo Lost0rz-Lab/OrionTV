@@ -399,3 +399,97 @@ test("fast source pages publish and refill while another page remains pending",a
  releaseSlow();
  expect((await work).results).toHaveLength(5);
 });
+
+test("401 auto-restore retry rejects with STALE_AUTH_REQUEST if logout occurs during retry", async () => {
+  const client = new API("mock-legacy-epoch-server");
+  let favoritesAttempt = 0;
+  let releaseRetry!: (r: Response) => void;
+  let retryInFlight!: () => void;
+  const retryStarted = new Promise<void>((resolve) => {
+    retryInFlight = resolve;
+  });
+
+  client.setSessionRestorer(async () => {
+    await client.login("acct-1", "tok-1");
+    return true;
+  });
+
+  jest.spyOn(client as any, "send").mockImplementation(async (...args: unknown[]) => {
+    const path = String(args[1]);
+    if (path === "/api/login" || path === "/api/logout") {
+      return response({ ok: true }, 200);
+    }
+    if (path === "/api/favorites") {
+      favoritesAttempt++;
+      if (favoritesAttempt === 1) {
+        return response({ error: "unauthorized" }, 401);
+      }
+      retryInFlight();
+      return new Promise<Response>((resolve) => {
+        releaseRetry = resolve;
+      });
+    }
+    throw new Error("UNEXPECTED_PATH:" + path);
+  });
+
+  const pendingFavorites = expect(client.getFavorites()).rejects.toThrow("STALE_AUTH_REQUEST");
+  await retryStarted;
+  await client.logout();
+  releaseRetry(response({ staleItem: { title: "ShouldNotLeak" } }, 200));
+  await pendingFavorites;
+});
+
+test("401 auto-restore retry isolates authEpoch when same-server re-login occurs during retry", async () => {
+  const AsyncStorageMock = require("@react-native-async-storage/async-storage").default;
+  AsyncStorageMock.removeItem = jest.fn(async () => {});
+  const client = new API("mock-legacy-relogin-server");
+
+  let phase1Calls = 0;
+  client.setSessionRestorer(async () => {
+    await client.login("acct-1", "tok-1");
+    return true;
+  });
+  const sendSpy = jest.spyOn(client as any, "send").mockImplementation(async (...args: unknown[]) => {
+    const path = String(args[1]);
+    if (path === "/api/login") return response({ ok: true }, 200);
+    if (path === "/api/favorites") {
+      phase1Calls++;
+      return phase1Calls === 1
+        ? response({ error: "expired" }, 401)
+        : response({ okFav: { title: "RestoredData" } }, 200);
+    }
+    throw new Error("UNEXPECTED_PATH:" + path);
+  });
+  await expect(client.getFavorites()).resolves.toEqual({ okFav: { title: "RestoredData" } });
+
+  let phase2Calls = 0;
+  let releaseStaleRetry!: (r: Response) => void;
+  let retryStartedResolve!: () => void;
+  const retryStarted = new Promise<void>((resolve) => {
+    retryStartedResolve = resolve;
+  });
+
+  sendSpy.mockImplementation(async (...args: unknown[]) => {
+    const path = String(args[1]);
+    if (path === "/api/login") return response({ ok: true }, 200);
+    if (path === "/api/favorites") {
+      phase2Calls++;
+      if (phase2Calls === 1) return response({ error: "expired" }, 401);
+      retryStartedResolve();
+      return new Promise<Response>((resolve) => {
+        releaseStaleRetry = resolve;
+      });
+    }
+    throw new Error("UNEXPECTED_PATH:" + path);
+  });
+
+  const staleRetry = expect(client.getFavorites()).rejects.toThrow("STALE_AUTH_REQUEST");
+  await retryStarted;
+
+  await client.login("acct-2", "tok-2");
+  AsyncStorageMock.removeItem.mockClear();
+
+  releaseStaleRetry(response({ error: "old_session_revoked" }, 401));
+  await staleRetry;
+  expect(AsyncStorageMock.removeItem).not.toHaveBeenCalled();
+});
