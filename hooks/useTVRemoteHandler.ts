@@ -14,7 +14,7 @@ const CONTROLS_TIMEOUT = 5000;
  * 管理播放器控件的显示/隐藏、遥控器事件和自动隐藏定时器。
  * @returns onScreenPress - 一个函数，用于处理屏幕点击事件，以显示控件并重置定时器。
  */
-export const useTVRemoteHandler = (progressFocused?:{current:boolean}) => {
+export const useTVRemoteHandler = (progressFocused?:{current:boolean},routeFocused=true) => {
   const showControls=usePlayerStore(s=>s.showControls),setShowControls=usePlayerStore(s=>s.setShowControls),showEpisodeModal=usePlayerStore(s=>s.showEpisodeModal),showSourceModal=usePlayerStore(s=>s.showSourceModal),showSpeedModal=usePlayerStore(s=>s.showSpeedModal),generation=usePlayerStore(s=>s.playbackGeneration),togglePlayPause=usePlayerStore(s=>s.togglePlayPause),seek=usePlayerStore(s=>s.seek);
 
   const controlsTimer = useRef<NodeJS.Timeout | null>(null);
@@ -68,6 +68,7 @@ export const useTVRemoteHandler = (progressFocused?:{current:boolean}) => {
   const handleTVEvent = useCallback(
     (event: HWEvent) => {
       if(isNativeTV){
+        if(!routeFocused)return;
         const state=usePlayerStore.getState();
         if(useAuthStore.getState().isLoginModalVisible||!state.isPlaybackCurrent()||state.playbackError)return;
         const action=nativePlayerAction(event.eventType,event.eventKeyAction,state.showControls,!!progressFocused?.current,state.showEpisodeModal||state.showSourceModal||state.showSpeedModal);
@@ -127,7 +128,7 @@ export const useTVRemoteHandler = (progressFocused?:{current:boolean}) => {
           break;
       }
     },
-    [showControls, showEpisodeModal, showSourceModal,showSpeedModal,setShowControls, resetTimer, togglePlayPause, seek,progressFocused]
+    [showControls, showEpisodeModal, showSourceModal,showSpeedModal,setShowControls, resetTimer, togglePlayPause, seek,progressFocused,routeFocused]
   );
 
   useTVEventHandler(handleTVEvent);

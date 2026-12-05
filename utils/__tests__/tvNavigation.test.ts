@@ -193,17 +193,21 @@ test("virtualized adjacent row falls back only within that row or to native trav
 });
 
 import {nativePlayerAction} from "../tvPlayerRemotePolicy";
-test("native tvOS remote never double-dispatches select or seeks while a function button has focus",()=>{
+test("native tvOS remote routes ended taps and began long presses exactly once",()=>{
   for(const event of ["select","left","right","longLeft","longRight","up","down"]){
-    expect(nativePlayerAction(event,0,true,false,false)).toBe("none");
-    expect(nativePlayerAction(event,0,true,true,true)).toBe("none");
+    const phase=event.startsWith("long")?0:1;
+    expect(nativePlayerAction(event,phase,true,false,false)).toBe("none");
+    expect(nativePlayerAction(event,phase,true,true,true)).toBe("none");
   }
-  expect(nativePlayerAction("select",0,false,false,false)).toBe("none");
-  expect(nativePlayerAction("down",0,false,false,false)).toBe("show");
-  expect(nativePlayerAction("up",0,false,false,false)).toBe("show");
-  expect(nativePlayerAction("right",0,false,false,false)).toBe("seekForward");
-  expect(nativePlayerAction("left",0,true,true,false)).toBe("seekBackward");
-  expect(nativePlayerAction("right",1,true,true,false)).toBe("none");
-  expect(nativePlayerAction("playPause",0,true,false,false)).toBe("toggle");
-  expect(nativePlayerAction("playPause",0,true,false,true)).toBe("none");
+  expect(nativePlayerAction("select",1,false,false,false)).toBe("none");
+  expect(nativePlayerAction("down",1,false,false,false)).toBe("show");
+  expect(nativePlayerAction("up",1,false,false,false)).toBe("show");
+  expect(nativePlayerAction("right",1,false,false,false)).toBe("seekForward");
+  expect(nativePlayerAction("left",1,true,true,false)).toBe("seekBackward");
+  expect(nativePlayerAction("right",0,true,true,false)).toBe("none");
+  expect(nativePlayerAction("longRight",0,true,true,false)).toBe("seekForward");
+  expect(nativePlayerAction("longRight",1,true,true,false)).toBe("none");
+  expect(nativePlayerAction("playPause",1,true,false,false)).toBe("toggle");
+  expect(nativePlayerAction("playPause",1,true,false,true)).toBe("none");
+  expect(nativePlayerAction("swipeRight",undefined,true,false,false)).toBe("none");
 });

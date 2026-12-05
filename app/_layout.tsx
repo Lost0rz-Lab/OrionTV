@@ -4,7 +4,7 @@ import { Stack, usePathname } from "expo-router";
 import { TVFocusGate, isNativeTV } from "@/components/tv/TVFocusGate";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
-import { Platform, StyleSheet, NativeModules } from "react-native";
+import { Platform, StyleSheet, NativeModules, TVEventControl } from "react-native";
 import Toast from "react-native-toast-message";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -37,6 +37,13 @@ export default function RootLayout() {
   const loginBlocksFocus=isNativeTV&&loginVisible&&!pathname.includes("settings");
   const checkForUpdate=useUpdateStore(s=>s.checkForUpdate),lastCheckTime=useUpdateStore(s=>s.lastCheckTime);
   const responsiveConfig = useResponsiveLayout();
+
+  useEffect(()=>{
+    if(!isNativeTV)return;
+    // Native focused controls own Select; the root gesture recognizers must not cancel their touches.
+    TVEventControl.disableGestureHandlersCancelTouches();
+    return ()=>TVEventControl.enableGestureHandlersCancelTouches();
+  },[]);
 
   useEffect(() => {
     const initializeApp = async () => {

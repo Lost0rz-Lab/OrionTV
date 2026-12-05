@@ -27,7 +27,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
   useEffect(()=>()=>onProgressFocus?.(false),[onProgressFocus]);
   const focusProps=(key:string)=>isNativeTV?{
     focusable:true,hasTVPreferredFocus:preferred===key&&!modalOpen,
-    onFocus:()=>{lastFocused.current=key;setPreferred(null);onProgressFocus?.(key==="progress");},
+    onFocus:()=>{if(modalOpen)return;lastFocused.current=key;setPreferred(null);onProgressFocus?.(key==="progress");},
     onBlur:()=>{if(key==="progress")onProgressFocus?.(false);},
   }:{};
   const FocusContainer=isNativeTV?TVFocusGuideView:View;
