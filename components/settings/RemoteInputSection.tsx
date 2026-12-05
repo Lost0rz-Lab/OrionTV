@@ -1,15 +1,16 @@
 import React, { useCallback } from "react";
-import { View, Switch, StyleSheet, Pressable, Animated, Platform, TouchableOpacity } from "react-native";
+import { View, Switch, StyleSheet, Pressable, Animated, Platform } from "react-native";
 import { useTVEventHandler } from "react-native";
 import { ThemedText } from "@/components/ThemedText";
+import { StyledButton } from "@/components/StyledButton";
 import { SettingsSection } from "./SettingsSection";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useRemoteControlStore } from "@/stores/remoteControlStore";
 import { useButtonAnimation } from "@/hooks/useAnimation";
 import { Colors } from "@/constants/Colors";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
-import {isNativeTV} from "@/components/tv/TVFocusGate";
-import {tvSettingsLayout as tv} from "@/utils/tvSettingsLayout";
+import { isNativeTV } from "@/components/tv/TVFocusGate";
+import { tvSettingsLayout as tv } from "@/utils/tvSettingsLayout";
 
 interface RemoteInputSectionProps {
   onChanged: () => void;
@@ -18,11 +19,11 @@ interface RemoteInputSectionProps {
   onPress?: () => void;
 }
 
-export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChanged, onFocus, onBlur, onPress }) => {
+export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChanged, onFocus, onBlur }) => {
   const { remoteInputEnabled, setRemoteInputEnabled } = useSettingsStore();
-  const { isServerRunning, serverUrl, error } = useRemoteControlStore();
+  const { isServerRunning, serverUrl, pairingCode, refreshPairing, error } = useRemoteControlStore();
   const [isFocused, setIsFocused] = React.useState(false);
-  const animationStyle = useButtonAnimation(isFocused, isNativeTV?1.02:1.2);
+  const animationStyle = useButtonAnimation(isFocused, isNativeTV ? 1.02 : 1.2);
   const deviceType = useResponsiveLayout().deviceType;
 
   const handleToggle = useCallback(
@@ -45,9 +46,8 @@ export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChange
 
   const handlePress = () => {
     handleToggle(!remoteInputEnabled);
-  }
+  };
 
-  // TV遥控器事件处理
   const handleTVEvent = React.useCallback(
     (event: any) => {
       if (!isNativeTV && isFocused && event.eventType === "select") {
@@ -59,30 +59,40 @@ export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChange
 
   useTVEventHandler(handleTVEvent);
 
-  const SettingRow=isNativeTV?View:Pressable;
+  const SettingRow = isNativeTV ? View : Pressable;
   return (
-    <SettingsSection focusable onFocus={handleSectionFocus} onBlur={handleSectionBlur}
-      onPress={isNativeTV||(!Platform.isTV&&deviceType==="tv")?handlePress:undefined}
+    <SettingsSection
+      focusable
+      onFocus={handleSectionFocus}
+      onBlur={handleSectionBlur}
+      onPress={isNativeTV || (!Platform.isTV && deviceType === "tv") ? handlePress : undefined}
     >
-      <SettingRow style={styles.settingItem} {...(!isNativeTV?{onFocus:handleSectionFocus,onBlur:handleSectionBlur}:{})}>
+      <SettingRow style={styles.settingItem} {...(!isNativeTV ? { onFocus: handleSectionFocus, onBlur: handleSectionBlur } : {})}>
         <View style={styles.settingInfo}>
           <ThemedText style={styles.settingName}>启用远程输入</ThemedText>
         </View>
         <Animated.View style={animationStyle}>
-          { Platform.OS === 'ios' && Platform.isTV ? (
-            <View style={[styles.tvStatusBadge, remoteInputEnabled && styles.tvStatusBadgeActive, isFocused && styles.tvStatusBadgeFocused]}>
-              <ThemedText style={[styles.statusValue, isFocused && { color: "#0B0D13", fontWeight: "700" }]}>{remoteInputEnabled ? '已启用' : '已停用'}</ThemedText>
+          {Platform.OS === "ios" && Platform.isTV ? (
+            <View
+              style={[
+                styles.tvStatusBadge,
+                remoteInputEnabled && styles.tvStatusBadgeActive,
+                isFocused && styles.tvStatusBadgeFocused,
+              ]}
+            >
+              <ThemedText style={[styles.statusValue, isFocused && { color: "#0B0D13", fontWeight: "700" }]}>
+                {remoteInputEnabled ? "已启用" : "已停用"}
+              </ThemedText>
             </View>
           ) : (
             <Switch
               value={remoteInputEnabled}
-              onValueChange={() => { }} // 禁用Switch的直接交互
+              onValueChange={() => {}}
               trackColor={{ false: "#767577", true: Colors.dark.primary }}
               thumbColor={remoteInputEnabled ? "#ffffff" : "#f4f3f4"}
               pointerEvents="none"
             />
-          )
-          }
+          )}
         </Animated.View>
       </SettingRow>
 
@@ -99,6 +109,21 @@ export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChange
             <View style={styles.statusItem}>
               <ThemedText style={styles.statusLabel}>访问地址：</ThemedText>
               <ThemedText style={styles.statusValue}>{serverUrl}</ThemedText>
+            </View>
+          )}
+
+          {isServerRunning && (
+            <View style={styles.statusItem}>
+              <ThemedText style={styles.statusLabel}>临时配对码：</ThemedText>
+              <ThemedText style={styles.statusValue}>
+                {pairingCode ? `${pairingCode}（5 分钟内有效）` : "已过期，请刷新"}
+              </ThemedText>
+            </View>
+          )}
+
+          {isServerRunning && (
+            <View style={styles.actionButtons}>
+              <StyledButton text="刷新配对码" onPress={() => refreshPairing()} style={styles.actionButton} />
             </View>
           )}
 
@@ -124,18 +149,27 @@ const styles = StyleSheet.create({
   settingInfo: {
     flex: 1,
   },
-  tvStatusBadge:{paddingHorizontal:24,paddingVertical:10,borderRadius:999,backgroundColor:"rgba(255,255,255,0.10)",borderWidth:1,borderColor:"rgba(255,255,255,0.16)"},
-  tvStatusBadgeActive:{backgroundColor:"rgba(52,211,153,0.18)",borderColor:"rgba(52,211,153,0.45)"},
-  tvStatusBadgeFocused:{backgroundColor:"#FFFFFF",borderColor:"#FFFFFF"},
+  tvStatusBadge: {
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 999,
+    backgroundColor: "rgba(255,255,255,0.10)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.16)",
+  },
+  tvStatusBadgeActive: {
+    backgroundColor: "rgba(52,211,153,0.18)",
+    borderColor: "rgba(52,211,153,0.45)",
+  },
+  tvStatusBadgeFocused: {
+    backgroundColor: "#FFFFFF",
+    borderColor: "#FFFFFF",
+  },
   settingName: {
-    fontSize: isNativeTV?tv.title:16,
-    ...(isNativeTV?{lineHeight:38}:{}),
+    fontSize: isNativeTV ? tv.title : 16,
+    ...(isNativeTV ? { lineHeight: 38 } : {}),
     fontWeight: "bold",
     marginBottom: 4,
-  },
-  settingDescription: {
-    fontSize: 14,
-    color: "#888",
   },
   statusContainer: {
     marginTop: 16,
@@ -148,22 +182,23 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   statusLabel: {
-    fontSize: isNativeTV?tv.body:14,
-    ...(isNativeTV?{lineHeight:32}:{}),
+    fontSize: isNativeTV ? tv.body : 14,
+    ...(isNativeTV ? { lineHeight: 32 } : {}),
     color: "#ccc",
-    minWidth: isNativeTV?160:80,
+    minWidth: isNativeTV ? 160 : 85,
   },
   statusValue: {
-    fontSize: isNativeTV?tv.body:14,
-    ...(isNativeTV?{lineHeight:32}:{}),
+    fontSize: isNativeTV ? tv.body : 14,
+    ...(isNativeTV ? { lineHeight: 32 } : {}),
     flex: 1,
   },
   actionButtons: {
     flexDirection: "row",
     gap: 12,
-    marginTop: 12,
+    marginTop: 8,
   },
   actionButton: {
-    flex: 1,
+    alignSelf: "flex-start",
+    paddingHorizontal: 20,
   },
 });

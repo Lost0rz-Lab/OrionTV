@@ -1,11 +1,11 @@
 import { create } from "zustand";
-import { SettingsManager, LoginCredentialsManager } from "@/services/storage";
+import { SettingsManager, LoginCredentialsManager, LegacySessionManager } from "@/services/storage";
 import { api, ServerConfig } from "@/services/api";
 import { storageConfig } from "@/services/storageConfig";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Logger from "@/utils/Logger";
 
-const logger = Logger.withTag('SettingsStore');
+const logger = Logger.withTag("SettingsStore");
 
 // 模块级引用：当前正在进行的 fetchServerConfig Promise。
 // 供 authStore.checkLoginStatus 直接 await，避免用固定超时轮询导致冷启动误判。
@@ -51,7 +51,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   apiBaseUrl: "",
   draftApiBaseUrl: "",
   m3uUrl: "",
-  liveStreamSources: [],
   remoteInputEnabled: false,
   isModalVisible: false,
   serverConfig: null,
@@ -79,7 +78,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       m3uUrl: settings.m3uUrl,
       remoteInputEnabled: settings.remoteInputEnabled || false,
       videoSource: settings.videoSource || { enabledAll: true, sources: {} },
-      ...(changed ? { serverConfig: null, serverConfigError: null, isLoadingServerConfig: false } : {})
+      ...(changed
+        ? {
+            serverConfig: null,
+            serverConfigError: null,
+            isLoadingServerConfig: Boolean(base),
+          }
+        : {}),
     });
     if (base && !get().serverConfig) await get().fetchServerConfig();
   },
@@ -96,10 +101,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         const config = await api.getServerConfig();
         if (config && current()) {
           storageConfig.setStorageType(config.StorageType);
-          set({ serverConfig: config });
+          set({ serverConfig: config, serverConfigError: null });
         }
       } catch (error) {
-        if (current()) set({ serverConfig: null, serverConfigError: error instanceof Error ? error.message : "服务器连接失败" });
+        if (current()) {
+          set({
+            serverConfig: null,
+            serverConfigError: error instanceof Error ? error.message : "服务器连接失败",
+          });
+        }
         logger.error("Failed to fetch server config:", error);
       } finally {
         if (current()) {
@@ -117,7 +127,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setVideoSource: (config) => set({ videoSource: config }),
   saveSettings: async () => {
     const { draftApiBaseUrl, m3uUrl, remoteInputEnabled, videoSource } = get();
-    const currentSettings = await SettingsManager.get()
+    const currentSettings = await SettingsManager.get();
     const currentApiBaseUrl = currentSettings.apiBaseUrl;
     let processedApiBaseUrl = draftApiBaseUrl.trim();
     if (processedApiBaseUrl.endsWith("/")) {
@@ -126,9 +136,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
     if (processedApiBaseUrl && !/^https?:\/\//i.test(processedApiBaseUrl)) {
       const hostPart = processedApiBaseUrl.split("/")[0];
-      // Simple check for IP address format.
       const isIpAddress = /^((\d{1,3}\.){3}\d{1,3})(:\d+)?$/.test(hostPart);
-      // Check if the domain includes a port.
       const hasPort = /:\d+/.test(hostPart);
 
       if (isIpAddress || hasPort) {
@@ -153,7 +161,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     });
     const changed = api.baseURL !== processedApiBaseUrl || currentApiBaseUrl !== processedApiBaseUrl;
     if (changed) {
-      await AsyncStorage.setItem("authCookies", "");
+      await LegacySessionManager?.clear?.();
+      await AsyncStorage.removeItem?.("authCookies");
       await LoginCredentialsManager.clear();
       configGeneration++;
       serverConfigPromise = null;
@@ -162,8 +171,18 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       storageConfig.setScope(api.isLibreTV ? processedApiBaseUrl + ":anonymous" : "");
       storageConfig.setStorageType(undefined);
     }
-    set({ isModalVisible: false, apiBaseUrl: processedApiBaseUrl, draftApiBaseUrl: processedApiBaseUrl,
-      ...(changed ? { serverConfig: null, serverConfigError: null, isLoadingServerConfig: false } : {}) });
+    set({
+      isModalVisible: false,
+      apiBaseUrl: processedApiBaseUrl,
+      draftApiBaseUrl: processedApiBaseUrl,
+      ...(changed
+        ? {
+            serverConfig: null,
+            serverConfigError: null,
+            isLoadingServerConfig: Boolean(processedApiBaseUrl),
+          }
+        : {}),
+    });
     if (processedApiBaseUrl && (changed || !get().serverConfig)) await get().fetchServerConfig();
   },
   showModal: () => set({ isModalVisible: true }),

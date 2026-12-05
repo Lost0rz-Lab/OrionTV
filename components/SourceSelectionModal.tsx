@@ -18,6 +18,7 @@ import {
 import Logger from "@/utils/Logger";
 
 const logger = Logger.withTag("SourceSelectionModal");
+const EMPTY_SOURCES: SearchResultWithResolution[] = [];
 
 export const SourceSelectionModal: React.FC = () => {
   const showSourceModal = usePlayerStore((s) => s.showSourceModal),
@@ -29,7 +30,7 @@ export const SourceSelectionModal: React.FC = () => {
     legacyDetail = useDetailStore((s) => (api.isLibreTV ? null : s.detail));
   const playbackDetail = usePlayerStore((s) => s.playbackDetail),
     playbackSources = usePlayerStore((s) => s.playbackSources);
-  const searchResults = api.isLibreTV ? playbackSources : legacyResults || [],
+  const searchResults = api.isLibreTV ? playbackSources : legacyResults || EMPTY_SOURCES,
     detail = api.isLibreTV ? playbackDetail : legacyDetail;
   const probeEpisode = Math.max(0, currentEpisodeIndex);
 

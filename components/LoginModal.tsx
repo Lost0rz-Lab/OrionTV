@@ -60,10 +60,12 @@ const LoginModal = () => {
     }
   }, [isLoginModalVisible, isSettingsPage, tvOS]);
 
+  const isPasswordOnlyAuth = api.isLibreTV || serverConfig?.StorageType === "localstorage";
+
   // Focus management with better TV remote handling
   useEffect(() => {
     if (isModalReady && isLoginModalVisible && !isSettingsPage && (!tvOS || !initialTVFocus.current)) {
-      const isUsernameVisible = serverConfig?.StorageType !== "localstorage";
+      const isUsernameVisible = !isPasswordOnlyAuth;
 
       // Use a small delay to ensure the modal is fully rendered
       const focusTimeout = setTimeout(() => {
@@ -73,7 +75,7 @@ const LoginModal = () => {
 
       return () => clearTimeout(focusTimeout);
     }
-  }, [isModalReady, isLoginModalVisible, serverConfig, isSettingsPage, tvOS]);
+  }, [isModalReady, isLoginModalVisible, isPasswordOnlyAuth, isSettingsPage, tvOS]);
 
   // 清理 effect - 确保 Modal 关闭时清理所有状态
   useEffect(() => {
@@ -85,7 +87,7 @@ const LoginModal = () => {
 
   const handleLogin = async () => {
     if (submitting.current) return;
-    const isLocalStorage = serverConfig?.StorageType === "localstorage";
+    const isLocalStorage = isPasswordOnlyAuth;
     if (!password || (!isLocalStorage && !username)) {
       setStatus(isLocalStorage ? "请输入密码" : "请输入用户名和密码");
       return;
@@ -134,7 +136,7 @@ const LoginModal = () => {
         <ThemedView style={[styles.container,tvOS&&styles.tvContainer]}>
           <ThemedText style={[styles.title,tvOS&&styles.tvTitle]}>需要登录</ThemedText>
           <ThemedText style={[styles.subtitle,tvOS&&styles.tvSubtitle]}>服务器需要验证您的身份</ThemedText>
-          {serverConfig?.StorageType !== "localstorage" && (
+          {!isPasswordOnlyAuth && (
             <TextInput
               ref={usernameInputRef}
               style={[styles.input,tvOS&&styles.tvInput]}
@@ -172,7 +174,7 @@ const LoginModal = () => {
             onPress={handleLogin}
             disabled={isLoading}
             style={styles.button}
-            hasTVPreferredFocus={!serverConfig || serverConfig.StorageType === "localstorage"}
+            hasTVPreferredFocus={!serverConfig || isPasswordOnlyAuth}
           >
             {isLoading && <ActivityIndicator color="#fff" />}
           </StyledButton>}

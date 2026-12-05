@@ -83,11 +83,12 @@ export default function TVHomeScreen() {
   const [failedLogo, setFailedLogo] = useState("");
   const logo = artwork?.logo && failedLogo !== artwork.logo ? artwork.logo : undefined;
 
+  const heroId = hero?.id;
   useEffect(() => {
     let current = true;
     setFavorited(false);
-    if (hero && heroActive)
-      void FavoriteManager.isFavorited("douban", hero.id)
+    if (heroId && heroActive)
+      void FavoriteManager.isFavorited("douban", heroId)
         .then((value) => {
           if (current) setFavorited(value);
         })
@@ -95,7 +96,7 @@ export default function TVHomeScreen() {
     return () => {
       current = false;
     };
-  }, [heroKey, heroActive]);
+  }, [heroKey, heroId, heroActive]);
 
   useEffect(() => {
     if (!screenFocused || managing || heroPaused || heroOffscreen || heroes.length < 2) return;
@@ -179,8 +180,16 @@ export default function TVHomeScreen() {
   const showRecords = records.length > 0;
   const nav = useTVNav("home", signedIn);
 
-  const isConfiguredValid = Boolean(config.isConfigured && config.isValid);
-  const onboardingCount = !isConfiguredValid ? 1 : !signedIn ? 2 : 0;
+  const onboardingCount =
+    config.state === "unconfigured"
+      ? 1
+      : config.state === "validating"
+        ? 1
+        : config.state === "invalid"
+          ? 2
+          : !signedIn
+            ? 2
+            : 0;
 
   // Single unified Hero CTA row: 2 Down presses from TopNav reach Continue Watching directly.
   const focusRows = useMemo(
@@ -280,7 +289,7 @@ export default function TVHomeScreen() {
   const ratingValue = detail?.rating || hero?.rate;
   const yearValue = detail?.year || hero?.year;
   const genreBadges = (detail?.genres || []).slice(0, 3);
-  const useOverlayNav = isConfiguredValid && signedIn;
+  const useOverlayNav = config.state === "valid" && signedIn;
 
   return (
     <View style={[styles.screen, !useOverlayNav && styles.screenStaticNav]}>
@@ -289,13 +298,31 @@ export default function TVHomeScreen() {
       )}
       <TVFocusScope rows={focusRows}>
         <TVTopNav nav={nav} signedIn={signedIn} overlay={useOverlayNav} scrolled={heroOffscreen} />
-        {!isConfiguredValid ? (
+        {config.state === "unconfigured" ? (
           <TVEmptyStateCard
             focusRowKey="onboarding"
             title="欢迎使用 OrionTV"
             description={getApiConfigErrorMessage(config)}
             actionLabel="前往服务器设置"
             onAction={() => router.push("/settings")}
+          />
+        ) : config.state === "validating" ? (
+          <TVEmptyStateCard
+            focusRowKey="onboarding"
+            title="正在验证服务器配置…"
+            description="正在与服务器建立连接并同步媒体库能力，请稍候。"
+            actionLabel="前往服务器设置"
+            onAction={() => router.push("/settings")}
+          />
+        ) : config.state === "invalid" ? (
+          <TVEmptyStateCard
+            focusRowKey="onboarding"
+            title="服务器配置验证失败"
+            description={getApiConfigErrorMessage(config)}
+            actionLabel="重试连接"
+            onAction={() => void useSettingsStore.getState().fetchServerConfig()}
+            secondaryLabel="前往服务器设置"
+            onSecondary={() => router.push("/settings")}
           />
         ) : !signedIn ? (
           <TVEmptyStateCard

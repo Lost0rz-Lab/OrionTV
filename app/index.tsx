@@ -122,32 +122,28 @@ function LegacyHomeScreen() {
       return;
     }
 
-    // 只有在API配置完成且分类有效时才获取数据
-    if (apiConfigStatus.isConfigured && !apiConfigStatus.needsConfiguration) {
-      // 对于有标签的分类，需要确保有标签才获取数据
+    // 只有在服务器配置已验证有效且分类有效时才获取数据
+    if (apiConfigStatus.state === "valid") {
       if (selectedCategory.tags && selectedCategory.tag) {
         fetchInitialData();
-      }
-      // 对于无标签的分类，直接获取数据
-      else if (!selectedCategory.tags) {
+      } else if (!selectedCategory.tags) {
         fetchInitialData();
       }
     }
   }, [
     selectedCategory,
     selectedCategory?.tag,
-    apiConfigStatus.isConfigured,
-    apiConfigStatus.needsConfiguration,
+    apiConfigStatus.state,
     fetchInitialData,
     selectCategory,
   ]);
 
   // 清除错误状态的逻辑
   useEffect(() => {
-    if (apiConfigStatus.needsConfiguration && error) {
+    if (apiConfigStatus.state === "unconfigured" && error) {
       clearError();
     }
-  }, [apiConfigStatus.needsConfiguration, error, clearError]);
+  }, [apiConfigStatus.state, error, clearError]);
 
   useEffect(() => {
     if (!loading && contentData.length > 0) {
@@ -211,7 +207,7 @@ function LegacyHomeScreen() {
   };
 
   // 检查是否需要显示API配置提示
-  const shouldShowApiConfig = apiConfigStatus.needsConfiguration && selectedCategory && !selectedCategory.tags;
+  const shouldShowApiConfig = apiConfigStatus.state === "unconfigured" && Boolean(selectedCategory && !selectedCategory.tags);
 
   // TV端和平板端的顶部导航
   const renderHeader = () => {
@@ -355,18 +351,19 @@ function LegacyHomeScreen() {
             {getApiConfigErrorMessage(apiConfigStatus)}
           </ThemedText>
         </View>
-      ) : apiConfigStatus.isValidating ? (
+      ) : apiConfigStatus.state === "validating" ? (
         <View style={commonStyles.center}>
           <ActivityIndicator size="large" />
           <ThemedText type="subtitle" style={{ padding: spacing, textAlign: "center" }}>
-            正在验证服务器配置...
+            {getApiConfigErrorMessage(apiConfigStatus)}
           </ThemedText>
         </View>
-      ) : apiConfigStatus.error && !apiConfigStatus.isValid ? (
-        <View style={commonStyles.center}>
-          <ThemedText type="subtitle" style={{ padding: spacing, textAlign: "center" }}>
-            {apiConfigStatus.error}
+      ) : apiConfigStatus.state === "invalid" ? (
+        <View style={[commonStyles.center, { gap: 12 }]}>
+          <ThemedText type="subtitle" style={{ paddingHorizontal: spacing, textAlign: "center" }}>
+            {getApiConfigErrorMessage(apiConfigStatus)}
           </ThemedText>
+          <StyledButton text="重试连接" onPress={() => void useSettingsStore.getState().fetchServerConfig()} />
         </View>
       ) : loading ? (
         <View style={commonStyles.center}>

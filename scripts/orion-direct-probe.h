@@ -4,6 +4,8 @@
 #import <QuartzCore/QuartzCore.h>
 
 static BOOL OrionPublicDirectURL(NSURL *url) {
+  NSString *rawStr = url.absoluteString;
+  if (!rawStr.length || rawStr.length > 4096) return NO;
   NSString *host = url.host.lowercaseString;
 #if TARGET_OS_SIMULATOR
   NSURL *fixture = [NSURL URLWithString:NSProcessInfo.processInfo.environment[@"ORION_HOME_FIXTURE_BASE"] ?: @""];
@@ -17,8 +19,13 @@ static BOOL OrionPublicDirectURL(NSURL *url) {
       (url.port && url.port.integerValue != 443) || ![host containsString:@"."] ||
       [host hasSuffix:@".local"] || [host hasSuffix:@".localhost"] ||
       [host hasSuffix:@".internal"] || [host hasSuffix:@".lan"] ||
+      [host hasSuffix:@".home.arpa"] || [host hasSuffix:@".localdomain"] ||
+      [host hasSuffix:@".intranet"] || [host hasSuffix:@".private"] || [host hasSuffix:@".corp"] ||
       [host hasSuffix:@"."] || [host containsString:@":"] ||
       [host rangeOfString:@"^[0-9.]+$" options:NSRegularExpressionSearch].location != NSNotFound ||
+      [host rangeOfString:@"\\.[0-9]+$" options:NSRegularExpressionSearch].location != NSNotFound ||
+      [host rangeOfString:@"(^|\\.)0x[0-9a-f]+($|\\.)" options:NSRegularExpressionSearch].location != NSNotFound ||
+      [url.path isEqualToString:@"/orion"] || [url.path hasPrefix:@"/orion/"] ||
       [@[@"/orion/api/play", @"/media-proxy"] containsObject:url.path]) return NO;
   return YES;
 }
@@ -83,7 +90,9 @@ static BOOL OrionPublicDirectURL(NSURL *url) {
 }
 
 - (void)handleRedirect:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completionHandler {
-  if (++self.redirects > 3 || !OrionPublicDirectURL(request.URL)) {
+  NSString *method = (request.HTTPMethod ?: @"GET").uppercaseString;
+  if (++self.redirects > 3 || !OrionPublicDirectURL(request.URL) ||
+      (![method isEqualToString:@"GET"] && ![method isEqualToString:@"HEAD"])) {
     completionHandler(nil);
     return;
   }
@@ -91,6 +100,11 @@ static BOOL OrionPublicDirectURL(NSURL *url) {
   next.HTTPShouldHandleCookies = NO;
   [next setValue:nil forHTTPHeaderField:@"Cookie"];
   [next setValue:nil forHTTPHeaderField:@"Authorization"];
+  [next setValue:nil forHTTPHeaderField:@"Proxy-Authorization"];
+  [next setValue:nil forHTTPHeaderField:@"Origin"];
+  [next setValue:nil forHTTPHeaderField:@"Referer"];
+  [next setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
+  if (!self.manifest) [next setValue:@"bytes=0-200703" forHTTPHeaderField:@"Range"];
   completionHandler(next);
 }
 

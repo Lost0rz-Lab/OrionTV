@@ -1,6 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { NativeModules } from "react-native";
 import { sameMediaTitle } from "@/utils/tvMediaIdentity";
+import { decodeMediaArtwork, type MediaArtwork } from "@/utils/tvArtworkContract";
+export type { MediaArtwork, MediaCast } from "@/utils/tvArtworkContract";
 
 // region: --- Interface Definitions ---
 export interface DoubanItem {
@@ -16,8 +18,6 @@ export interface DoubanDetail {
   id:string; title:string; year?:string; rating?:string; ratingCount?:number;
   synopsis?:string; directors?:string[]; actors?:string[]; genres?:string[];
 }
-import {decodeMediaArtwork, type MediaArtwork} from "@/utils/tvArtworkContract";
-export type {MediaArtwork,MediaCast} from "@/utils/tvArtworkContract";
 export interface DoubanResponse {
   code: number;
   message: string;
@@ -425,7 +425,6 @@ export class API {
       body: JSON.stringify({ username, password }),
     });
 
-    // 存储cookie到AsyncStorage
     const cookies = response.headers.get("Set-Cookie");
     if (this.isLibreTV) {
       const match = cookies?.match(/(?:^|,\s*)__Host-lt_session=([\w.-]+)/);
@@ -434,7 +433,17 @@ export class API {
       if (!this.nativeCookie) await this.refreshNativeCookie();
       if (base !== this.baseURL || epoch !== this.authEpoch) throw new Error("STALE_AUTH_REQUEST");
     } else if (cookies) {
-      await AsyncStorage.setItem("authCookies", cookies);
+      // Never persist raw Set-Cookie values in AsyncStorage; record only a secret-free session marker.
+      const marker = JSON.stringify({ active: true, baseURL: base, updatedAt: Date.now() });
+      const keychain = NativeModules?.OrionSessionCookies;
+      if (typeof keychain?.writeSecureItem === "function") {
+        await keychain.writeSecureItem("orion_sec_legacy_session", marker);
+      } else {
+        await AsyncStorage.setItem("mytv_legacy_session_state", marker);
+      }
+      if (typeof AsyncStorage.removeItem === "function") {
+        await AsyncStorage.removeItem("authCookies");
+      }
     }
 
     return response.json();
@@ -453,7 +462,16 @@ export class API {
           this.invalidateSession(base, epoch);
           await this.waitForPersistence(base, this.authEpoch);
         }
-        await AsyncStorage.setItem("authCookies", '');
+        const keychain = NativeModules?.OrionSessionCookies;
+        if (typeof keychain?.deleteSecureItem === "function") {
+          await keychain.deleteSecureItem("orion_sec_legacy_session");
+        }
+        if (typeof AsyncStorage.removeItem === "function") {
+          await AsyncStorage.removeItem("mytv_legacy_session_state");
+          await AsyncStorage.removeItem("authCookies");
+        } else {
+          await AsyncStorage.setItem("authCookies", "");
+        }
       }
     }
   }

@@ -1,5 +1,5 @@
 import { StyleSheet } from 'react-native';
-import { useResponsiveLayout, ResponsiveConfig } from '@/hooks/useResponsiveLayout';
+import { ResponsiveConfig } from '@/hooks/useResponsiveLayout';
 import { DeviceUtils } from '@/utils/DeviceUtils';
 
 // 响应式样式创建器类型
@@ -14,16 +14,6 @@ export const createResponsiveStyles = <T extends Record<string, any>>(
   return (config: ResponsiveConfig): T => {
     return StyleSheet.create(styleCreator(config)) as T;
   };
-};
-
-/**
- * 响应式样式 Hook
- */
-export const useResponsiveStyles = <T extends Record<string, any>>(
-  styleCreator: ResponsiveStyleCreator<T>
-): T => {
-  const config = useResponsiveLayout();
-  return createResponsiveStyles(styleCreator)(config);
 };
 
 /**

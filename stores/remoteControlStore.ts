@@ -1,15 +1,20 @@
-import { create } from 'zustand';
-import { remoteControlService } from '@/services/remoteControlService';
-import Logger from '@/utils/Logger';
+import { create } from "zustand";
+import { remoteControlService, PAIRING_TTL_MS } from "@/services/remoteControlService";
+import Logger from "@/utils/Logger";
 
-const logger = Logger.withTag('RemoteControlStore');
+const logger = Logger.withTag("RemoteControlStore");
 
 interface RemoteControlState {
   isServerRunning: boolean;
   serverUrl: string | null;
+  pairingUrl: string | null;
+  pairingCode: string | null;
+  pairingExpiresAt: number | null;
   error: string | null;
   startServer: () => Promise<void>;
   stopServer: () => void;
+  refreshPairing: (ttlMs?: number) => void;
+  invalidatePairing: () => void;
   isModalVisible: boolean;
   showModal: (targetPage?: string) => void;
   hideModal: () => void;
@@ -20,9 +25,15 @@ interface RemoteControlState {
   clearMessage: () => void;
 }
 
+let storeLifecycleEpoch = 0;
+let storeStartInflight: Promise<void> | null = null;
+
 export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
   isServerRunning: false,
   serverUrl: null,
+  pairingUrl: null,
+  pairingCode: null,
+  pairingExpiresAt: null,
   error: null,
   isModalVisible: false,
   lastMessage: null,
@@ -30,12 +41,21 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
   targetPage: null,
 
   startServer: async () => {
-    if (get().isServerRunning) {
+    if (get().isServerRunning && remoteControlService.isRunning()) {
+      if (!remoteControlService.getPairingInfo()) {
+        get().refreshPairing();
+      }
       return;
     }
+    if (storeStartInflight) {
+      return storeStartInflight;
+    }
+
+    const epoch = ++storeLifecycleEpoch;
     remoteControlService.init({
       onMessage: (message: string) => {
-        logger.debug('Received message:', message);
+        // Never log remote input message plaintext.
+        logger.debug("Received paired remote message", { length: message.length });
         const currentState = get();
         set({
           lastMessage: message,
@@ -44,29 +64,102 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
         });
       },
       onHandshake: () => {
-        logger.debug('Handshake successful');
+        logger.debug("Paired handshake completed");
         set({ isModalVisible: false });
       },
     });
+
+    const run = (async () => {
+      try {
+        const url = await remoteControlService.startServer();
+        if (epoch !== storeLifecycleEpoch || !remoteControlService.isRunning()) {
+          return;
+        }
+        const pairing = remoteControlService.getPairingInfo() ?? remoteControlService.issuePairing(PAIRING_TTL_MS);
+        logger.info("Remote control server active");
+        set({
+          isServerRunning: true,
+          serverUrl: url,
+          pairingUrl: pairing?.pairingUrl ?? null,
+          pairingCode: pairing?.pairingCode ?? null,
+          pairingExpiresAt: pairing?.expiresAt ?? null,
+          error: null,
+        });
+      } catch (err) {
+        if (epoch !== storeLifecycleEpoch || (err instanceof Error && err.message === "SERVER_STOPPED")) {
+          return;
+        }
+        const errorMessage = "启动失败，请确认设备已连接局域网后重试。";
+        logger.error("Failed to start server:", errorMessage);
+        set({
+          isServerRunning: false,
+          serverUrl: null,
+          pairingUrl: null,
+          pairingCode: null,
+          pairingExpiresAt: null,
+          error: errorMessage,
+        });
+      }
+    })();
+
+    storeStartInflight = run;
     try {
-      const url = await remoteControlService.startServer();
-      logger.info('Server started, URL:', url);
-      set({ isServerRunning: true, serverUrl: url, error: null });
-    } catch {
-      const errorMessage = '启动失败，请强制退应用后重试。';
-      logger.error('Failed to start server:', errorMessage);
-      set({ error: errorMessage });
+      await run;
+    } finally {
+      if (storeStartInflight === run) {
+        storeStartInflight = null;
+      }
     }
   },
 
   stopServer: () => {
-    if (get().isServerRunning) {
-      remoteControlService.stopServer();
-      set({ isServerRunning: false, serverUrl: null });
+    storeLifecycleEpoch++;
+    storeStartInflight = null;
+    remoteControlService.stopServer();
+    set({
+      isServerRunning: false,
+      serverUrl: null,
+      pairingUrl: null,
+      pairingCode: null,
+      pairingExpiresAt: null,
+      isModalVisible: false,
+    });
+  },
+
+  refreshPairing: (ttlMs = PAIRING_TTL_MS) => {
+    const info = remoteControlService.issuePairing(ttlMs);
+    set({
+      pairingUrl: info?.pairingUrl ?? null,
+      pairingCode: info?.pairingCode ?? null,
+      pairingExpiresAt: info?.expiresAt ?? null,
+    });
+  },
+
+  invalidatePairing: () => {
+    remoteControlService.invalidatePairing();
+    set({
+      pairingUrl: null,
+      pairingCode: null,
+      pairingExpiresAt: null,
+    });
+  },
+
+  showModal: (targetPage?: string) => {
+    if (remoteControlService.isRunning()) {
+      const info = remoteControlService.issuePairing(PAIRING_TTL_MS);
+      set({
+        isModalVisible: true,
+        targetPage,
+        pairingUrl: info?.pairingUrl ?? null,
+        pairingCode: info?.pairingCode ?? null,
+        pairingExpiresAt: info?.expiresAt ?? null,
+      });
+    } else {
+      set({ isModalVisible: true, targetPage });
+      void get().startServer();
     }
   },
 
-  showModal: (targetPage?: string) => set({ isModalVisible: true, targetPage }),
   hideModal: () => set({ isModalVisible: false, targetPage: null }),
 
   setMessage: (message: string, targetPage?: string) => {

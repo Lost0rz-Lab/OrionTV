@@ -145,6 +145,7 @@ av_player.write_text(av_source)
 
 app = delegate.read_text()
 bridge_block = """#if TARGET_OS_TV
+#import <Security/Security.h>
 #import <React/RCTBridgeModule.h>
 #import "OrionMediaAuth.h"
 #import "OrionDirectProbe.h"
@@ -385,6 +386,91 @@ RCT_EXPORT_METHOD(readSessionCookie:(NSString *)baseURL
   resolve([NSNull null]);
 }
 
+static BOOL OrionValidSecureKey(NSString *key)
+{
+  return [key isKindOfClass:[NSString class]] && key.length >= 10 && key.length <= 128 &&
+      [key rangeOfString:@"^orion_sec_[A-Za-z0-9_.:-]+$" options:NSRegularExpressionSearch].location != NSNotFound;
+}
+
+RCT_EXPORT_METHOD(readSecureItem:(NSString *)key
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  if (!OrionValidSecureKey(key)) {
+    reject(@"ORION_SECURE_KEY", @"Invalid secure storage key", nil);
+    return;
+  }
+  NSDictionary *query = @{
+    (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+    (__bridge id)kSecAttrService: @"com.oriontv.credentials.v1",
+    (__bridge id)kSecAttrAccount: key,
+    (__bridge id)kSecReturnData: @YES,
+    (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne,
+  };
+  CFTypeRef item = NULL;
+  OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &item);
+  if (status == errSecItemNotFound) {
+    resolve([NSNull null]);
+    return;
+  }
+  if (status != errSecSuccess || !item) {
+    reject(@"ORION_KEYCHAIN_READ", @"Keychain read failed", nil);
+    return;
+  }
+  NSData *data = (__bridge_transfer NSData *)item;
+  NSString *value = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+  resolve(value ?: [NSNull null]);
+}
+
+RCT_EXPORT_METHOD(writeSecureItem:(NSString *)key
+                  value:(NSString *)value
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  if (!OrionValidSecureKey(key) || ![value isKindOfClass:[NSString class]] || value.length > 8192) {
+    reject(@"ORION_SECURE_WRITE", @"Invalid secure storage item", nil);
+    return;
+  }
+  NSData *encoded = [value dataUsingEncoding:NSUTF8StringEncoding];
+  if (!encoded) {
+    reject(@"ORION_SECURE_ENCODING", @"Invalid UTF-8 payload", nil);
+    return;
+  }
+  NSDictionary *lookup = @{
+    (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+    (__bridge id)kSecAttrService: @"com.oriontv.credentials.v1",
+    (__bridge id)kSecAttrAccount: key,
+  };
+  NSDictionary *attributes = @{
+    (__bridge id)kSecValueData: encoded,
+    (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+  };
+  OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)lookup, (__bridge CFDictionaryRef)attributes);
+  if (status == errSecItemNotFound) {
+    NSMutableDictionary *addQuery = [lookup mutableCopy];
+    [addQuery addEntriesFromDictionary:attributes];
+    status = SecItemAdd((__bridge CFDictionaryRef)addQuery, NULL);
+  }
+  resolve(@(status == errSecSuccess));
+}
+
+RCT_EXPORT_METHOD(deleteSecureItem:(NSString *)key
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  if (!OrionValidSecureKey(key)) {
+    reject(@"ORION_SECURE_KEY", @"Invalid secure storage key", nil);
+    return;
+  }
+  NSDictionary *query = @{
+    (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+    (__bridge id)kSecAttrService: @"com.oriontv.credentials.v1",
+    (__bridge id)kSecAttrAccount: key,
+  };
+  OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
+  resolve(@(status == errSecSuccess || status == errSecItemNotFound));
+}
+
 #if TARGET_OS_SIMULATOR
 // Drive AVPlayer through the same AVURLAsset options as the patched Expo AV.
 static void OrionRunMediaFixture(NSString *base, NSString *cookie, void (^completion)(BOOL))
@@ -514,6 +600,14 @@ static void OrionRunMediaFixture(NSString *base, NSString *cookie, void (^comple
 @implementation AppDelegate""".replace("__ORION_APP_VERSION__", app_version)
 
 if "@interface OrionSessionCookies" in app:
+    if "readSecureItem:" not in app:
+        app = re.sub(
+            r"#if TARGET_OS_TV\n.*?\n#endif\n\n@implementation AppDelegate",
+            lambda _m: bridge_block,
+            app,
+            count=1,
+            flags=re.DOTALL,
+        )
     app = re.sub(r'@"OrionTV/[0-9A-Za-z._-]+"', f'@"OrionTV/{app_version}"', app)
 else:
     app = patch_once(app, "@implementation AppDelegate", bridge_block, marker="@interface OrionSessionCookies")

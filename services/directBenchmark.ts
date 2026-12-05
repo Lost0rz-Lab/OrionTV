@@ -35,7 +35,7 @@ export const directBenchmarkAvailable = () => Platform.isTV && !!native()?.sampl
 
 export function safeDirectURL(raw?: string | null): string | undefined {
   try {
-    if (!raw) return;
+    if (!raw || raw.length > 4096) return;
     const u = new URL(raw);
     const host = u.hostname.toLowerCase();
     if (
@@ -46,12 +46,24 @@ export function safeDirectURL(raw?: string | null): string | undefined {
       (u.port && u.port !== "443") ||
       !host.includes(".") ||
       /^[0-9.]+$/.test(host) ||
+      /\.[0-9]+$/.test(host) ||
+      /(?:^|\.)0x[0-9a-f]+(?:$|\.)/.test(host) ||
       host.includes(":") ||
-      /\.(local|localhost|internal|lan)$/.test(host) ||
+      /\.(local|localhost|internal|lan|home\.arpa|localdomain|intranet|private|corp)$/.test(host) ||
       host.endsWith(".") ||
+      u.pathname === "/orion" ||
+      u.pathname.startsWith("/orion/") ||
       ["/orion/api/play", "/media-proxy"].includes(u.pathname)
     )
       return;
+    if (api.baseURL) {
+      try {
+        const configured = new URL(api.baseURL);
+        if (u.origin === configured.origin) return;
+      } catch {
+        // Ignore malformed configured base URL during pure URL check.
+      }
+    }
     return u.href;
   } catch {
     return undefined;

@@ -2,12 +2,12 @@ import { create } from "zustand";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api } from "@/services/api";
 import { storageConfig } from "@/services/storageConfig";
-import { LoginCredentialsManager } from "@/services/storage";
+import { LoginCredentialsManager, LegacySessionManager } from "@/services/storage";
 import { useSettingsStore, getServerConfigPromise } from "./settingsStore";
 import Toast from "react-native-toast-message";
 import Logger from "@/utils/Logger";
 
-const logger = Logger.withTag('AuthStore');
+const logger = Logger.withTag("AuthStore");
 
 interface AuthState {
   isLoggedIn: boolean;
@@ -29,6 +29,22 @@ let verifiedBase = "";
 let observedBase = "";
 let sessionCheck: { base: string; generation: number; promise: Promise<void> } | null = null;
 
+async function hasLegacyAuthSession(baseURL: string): Promise<boolean> {
+  if (typeof LegacySessionManager?.hasActiveSession === "function") {
+    return LegacySessionManager.hasActiveSession(baseURL);
+  }
+  const raw = await AsyncStorage.getItem("authCookies");
+  return Boolean(raw && raw.trim() !== "");
+}
+
+async function clearLegacyAuthSession(): Promise<void> {
+  if (typeof LegacySessionManager?.clear === "function") {
+    await LegacySessionManager.clear();
+    return;
+  }
+  await AsyncStorage.removeItem?.("authCookies");
+}
+
 const useAuthStore = create<AuthState>((set, get) => ({
   isLoggedIn: false,
   isLoginModalVisible: false,
@@ -36,7 +52,8 @@ const useAuthStore = create<AuthState>((set, get) => ({
   hideLoginModal: () => set({ isLoginModalVisible: false }),
   loginLibreTV: async (password, onSession) => {
     if (manualLogin) throw new Error("登录正在进行");
-    const base = api.baseURL, generation = ++authGeneration;
+    const base = api.baseURL,
+      generation = ++authGeneration;
     observedBase = base;
     manualLogin = true;
     verifiedBase = "";
@@ -47,7 +64,7 @@ const useAuthStore = create<AuthState>((set, get) => ({
       if (!current()) throw new Error("服务器已变更");
       if (!result.ok) throw new Error("服务器未确认登录");
       onSession();
-      const session = await api.getSession().catch(error => {
+      const session = await api.getSession().catch((error) => {
         if (error instanceof Error && error.message === "UNAUTHORIZED")
           throw new Error("密码验证成功，但服务器拒绝会话（HTTP 401）");
         throw error;
@@ -86,24 +103,18 @@ const useAuthStore = create<AuthState>((set, get) => ({
       return;
     }
     try {
-      // 确保拿到服务器配置。冷启动时第一次 getServerConfig 请求常因网络栈未就绪而失败，
-      // 因此最多重试几次（每次间隔短暂等待），拿到 StorageType 才继续；全部失败才提示。
-      // 直接 await 真实请求（不用固定超时轮询），既处理"慢"也处理"第一次失败"。
       let serverConfig = useSettingsStore.getState().serverConfig;
       const maxAttempts = 3;
       for (let attempt = 0; attempt < maxAttempts && !serverConfig?.StorageType; attempt++) {
         if (attempt > 0) {
-          // 重试前短暂等待，给冷启动的网络/服务器一点时间就绪
           await new Promise((resolve) => setTimeout(resolve, 1000));
         }
         if (useSettingsStore.getState().isLoadingServerConfig) {
-          // 已在加载：直接 await 正在进行的请求 Promise，等它真正完成
           const pending = getServerConfigPromise();
           if (pending) {
             await pending;
           }
         } else {
-          // 尚未开始拉取（或上次失败）：主动拉取并等待结果
           await useSettingsStore.getState().fetchServerConfig();
         }
         serverConfig = useSettingsStore.getState().serverConfig;
@@ -111,7 +122,6 @@ const useAuthStore = create<AuthState>((set, get) => ({
 
       if (manualLogin || generation !== authGeneration) return;
       if (!serverConfig?.StorageType) {
-        // 到这里说明配置确实拉取失败（网络不通/地址错误/接口异常）
         Toast.show({ type: "error", text1: "请检查网络或者服务器地址是否可用" });
         return;
       }
@@ -134,20 +144,24 @@ const useAuthStore = create<AuthState>((set, get) => ({
             storageConfig.setScope(base + ":" + session.role);
             verifiedBase = base;
             set({ isLoggedIn: true, isLoginModalVisible: false });
-          } catch (error) {
+          } catch {
             if (!current()) return;
             verifiedBase = "";
             storageConfig.setScope(base + ":anonymous");
-            // Keep an existing prompt visible on transient errors.
             set({ isLoggedIn: false, isLoginModalVisible: true });
           }
         })();
         sessionCheck = { base, generation, promise };
-        try { await promise; } finally { if (sessionCheck?.promise === promise) sessionCheck = null; }
+        try {
+          await promise;
+        } finally {
+          if (sessionCheck?.promise === promise) sessionCheck = null;
+        }
         return;
       }
-      const authToken = await AsyncStorage.getItem('authCookies');
-      if (!authToken || authToken.trim() === '') {
+
+      const sessionActive = await hasLegacyAuthSession(apiBaseUrl);
+      if (!sessionActive) {
         if (serverConfig && serverConfig.StorageType === "localstorage") {
           const loginResult = await api.login().catch(() => {
             set({ isLoggedIn: false, isLoginModalVisible: true });
@@ -156,8 +170,6 @@ const useAuthStore = create<AuthState>((set, get) => ({
             set({ isLoggedIn: true });
           }
         } else {
-          // 非 localstorage：需要账号密码。优先用已保存凭据自动重新登录，
-          // 会话超时(401)时也能静默续期，只有重登失败才弹登录框。
           await get().restoreSession();
         }
       } else {
@@ -166,7 +178,6 @@ const useAuthStore = create<AuthState>((set, get) => ({
     } catch (error) {
       logger.error("Failed to check login status:", error);
       if (error instanceof Error && error.message === "UNAUTHORIZED") {
-        // 会话已过期：用保存的凭据尝试自动重连，失败再弹登录框。
         await get().restoreSession();
       } else {
         set({ isLoggedIn: false });
@@ -182,17 +193,14 @@ const useAuthStore = create<AuthState>((set, get) => ({
       set({ isLoggedIn: false, isLoginModalVisible: true });
       return;
     }
-    // 并发去重：多个 401 同时触发时只执行一次自动登录
     if (!restorePromise) {
       restorePromise = (async () => {
         const creds = await LoginCredentialsManager.get();
-        if (!creds || !creds.username) {
-          // 无可用凭据，需要用户手动登录。
+        if (!creds || !creds.username || !creds.password) {
           set({ isLoggedIn: false, isLoginModalVisible: true });
           return;
         }
         try {
-          // 用保存的用户名/密码自动登录，服务器会在成功时刷新 authCookies。
           const result = await api.login(creds.username, creds.password);
           if (result && result.ok) {
             set({ isLoggedIn: true, isLoginModalVisible: false });
@@ -200,9 +208,8 @@ const useAuthStore = create<AuthState>((set, get) => ({
             throw new Error("UNAUTHORIZED");
           }
         } catch (error) {
-          // 自动登录失败，仍需用户手动输入。
           logger.warn("restoreSession auto-login failed, showing login modal.", error);
-          await AsyncStorage.removeItem("authCookies");
+          await clearLegacyAuthSession();
           set({ isLoggedIn: false, isLoginModalVisible: true });
         }
       })().finally(() => {
@@ -212,11 +219,14 @@ const useAuthStore = create<AuthState>((set, get) => ({
     return restorePromise;
   },
   logout: async () => {
-    const base = api.baseURL, generation = ++authGeneration;
+    const base = api.baseURL,
+      generation = ++authGeneration;
     verifiedBase = "";
-    try { await api.logout(); }
-    catch (error) { logger.error("Failed to logout:", error); }
-    finally {
+    try {
+      await api.logout();
+    } catch (error) {
+      logger.error("Failed to logout:", error);
+    } finally {
       if (base === api.baseURL && generation === authGeneration) {
         if (api.isLibreTV) storageConfig.setScope(base + ":anonymous");
         set({ isLoggedIn: false, isLoginModalVisible: true });
@@ -225,7 +235,6 @@ const useAuthStore = create<AuthState>((set, get) => ({
   },
 }));
 
-// 注册会话恢复回调：API 层遇到 401 时自动重登并重试
 api.setSessionRestorer(async () => {
   await useAuthStore.getState().restoreSession();
   return useAuthStore.getState().isLoggedIn;

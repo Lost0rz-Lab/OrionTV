@@ -196,7 +196,7 @@ export default function SearchScreen() {
 
   useEffect(() => {
     if (lastMessage && targetPage === "search") {
-      logger.debug("Received remote input:", lastMessage);
+      logger.debug("Received remote search input", { length: lastMessage.length });
       setKeyword(lastMessage);
       void handleSearch(lastMessage);
       clearMessage();

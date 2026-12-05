@@ -1,6 +1,6 @@
 /**
  * 统一日志管理器
- * 在开发环境输出完整日志，生产环境移除所有日志代码
+ * 在开发环境输出经过敏感字段脱敏的日志，生产环境不输出业务日志
  */
 
 export enum LogLevel {
@@ -15,122 +15,178 @@ interface LoggerOptions {
   level?: LogLevel;
 }
 
+const SENSITIVE_KEY_PATTERN =
+  /^(?:password|passwd|pwd|secret|cookie|cookies|set-cookie|authcookies|sessioncookie|token|pair|pairing|pairingurl|pairingcode|authorization|x-orion-token|api[_-]?key|access[_-]?token)$/i;
+
+const SENSITIVE_QUERY_PARAM_PATTERN =
+  /([?&](?:password|passwd|pwd|secret|cookie|session|token|pair|pairing|key|ticket|auth|sig|signature|access_token)=)[^&#\s"'<>]*/gi;
+
+const COOKIE_VALUE_PATTERN =
+  /((?:__Host-lt_session|session|auth|token)\s*=\s*)[A-Za-z0-9_./+=-]+/gi;
+
+const HEADER_SECRET_PATTERN =
+  /((?:Set-Cookie|Cookie|Authorization|X-Orion-Token)\s*:\s*)[^\r\n,;]+/gi;
+
+const JSON_SECRET_PATTERN =
+  /("(?:password|passwd|pwd|secret|cookie|sessionCookie|authCookies|token|pair|pairingUrl)"\s*:\s*)"[^"]*"/gi;
+
+const URL_IN_TEXT_PATTERN = /https?:\/\/[^\s"'<>)+]+/gi;
+
+export function redactUrlForLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const hasAuth = Boolean(parsed.username || parsed.password);
+    const hasQuery = Boolean(parsed.search);
+    const hasHash = Boolean(parsed.hash);
+    const sensitivePath =
+      parsed.pathname.includes("/api/play") ||
+      parsed.pathname.includes("/media-proxy") ||
+      parsed.pathname.includes("/image-proxy") ||
+      /\.(?:m3u8|m3u|ts)$/i.test(parsed.pathname);
+
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
+
+    let safe = parsed.toString().replace(/\/$/, parsed.pathname === "/" ? "/" : "");
+    if (hasAuth) {
+      safe = safe.replace("://", "://[REDACTED]@");
+    }
+    if (sensitivePath) {
+      return `${parsed.origin}/[REDACTED_MEDIA_PATH]`;
+    }
+    if (hasQuery || hasHash) {
+      return `${safe}?[REDACTED]`;
+    }
+    return safe;
+  } catch {
+    return rawUrl
+      .replace(/https?:\/\/[^/\s@]+@/gi, "https://[REDACTED]@")
+      .replace(SENSITIVE_QUERY_PARAM_PATTERN, "$1[REDACTED]");
+  }
+}
+
+export function redactSensitiveString(input: string): string {
+  if (!input) return input;
+  return input
+    .replace(JSON_SECRET_PATTERN, '$1"[REDACTED]"')
+    .replace(HEADER_SECRET_PATTERN, "$1[REDACTED]")
+    .replace(COOKIE_VALUE_PATTERN, "$1[REDACTED]")
+    .replace(SENSITIVE_QUERY_PARAM_PATTERN, "$1[REDACTED]")
+    .replace(URL_IN_TEXT_PATTERN, (matched) => redactUrlForLog(matched));
+}
+
+export function sanitizeLogArg(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === "string") return redactSensitiveString(value);
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (value instanceof Error) {
+    return `${value.name}: ${redactSensitiveString(value.message)}`;
+  }
+  if (depth >= 4) return "[Object]";
+  if (Array.isArray(value)) {
+    return value.slice(0, 20).map((item) => sanitizeLogArg(item, depth + 1));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_KEY_PATTERN.test(k)) {
+        out[k] = "[REDACTED]";
+      } else {
+        out[k] = sanitizeLogArg(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return String(value);
+}
+
 class LoggerClass {
   private minLevel: LogLevel = LogLevel.DEBUG;
 
-  /**
-   * 设置最小日志级别
-   */
   setMinLevel(level: LogLevel): void {
     if (__DEV__) {
       this.minLevel = level;
     }
   }
 
-  /**
-   * 格式化日志输出
-   */
   private formatMessage(level: string, tag: string | undefined, message: any, ...args: any[]): void {
     if (!__DEV__) return;
 
-    const timestamp = new Date().toISOString().substr(11, 12);
+    const timestamp = new Date().toISOString().slice(11, 23);
     const prefix = tag ? `[${timestamp}][${level}][${tag}]` : `[${timestamp}][${level}]`;
-    
+    const safeMessage = sanitizeLogArg(message);
+    const safeArgs = args.map((arg) => sanitizeLogArg(arg));
+
     switch (level) {
-      case 'DEBUG':
-        console.log(prefix, message, ...args);
+      case "DEBUG":
+        console.log(prefix, safeMessage, ...safeArgs);
         break;
-      case 'INFO':
-        console.info(prefix, message, ...args);
+      case "INFO":
+        console.info(prefix, safeMessage, ...safeArgs);
         break;
-      case 'WARN':
-        console.warn(prefix, message, ...args);
+      case "WARN":
+        console.warn(prefix, safeMessage, ...safeArgs);
         break;
-      case 'ERROR':
-        console.error(prefix, message, ...args);
+      case "ERROR":
+        console.error(prefix, safeMessage, ...safeArgs);
         break;
     }
   }
 
-  /**
-   * 调试级别日志
-   */
   debug(message: any, ...args: any[]): void;
   debug(options: LoggerOptions, message: any, ...args: any[]): void;
   debug(optionsOrMessage: LoggerOptions | any, message?: any, ...args: any[]): void {
-    if (!__DEV__) return;
-
-    if (this.minLevel > LogLevel.DEBUG) return;
-
-    if (typeof optionsOrMessage === 'object' && optionsOrMessage.tag !== undefined) {
+    if (!__DEV__ || this.minLevel > LogLevel.DEBUG) return;
+    if (typeof optionsOrMessage === "object" && optionsOrMessage !== null && optionsOrMessage.tag !== undefined) {
       const options = optionsOrMessage as LoggerOptions;
-      this.formatMessage('DEBUG', options.tag, message, ...args);
+      this.formatMessage("DEBUG", options.tag, message, ...args);
     } else {
-      this.formatMessage('DEBUG', undefined, optionsOrMessage, message, ...args);
+      this.formatMessage("DEBUG", undefined, optionsOrMessage, message, ...args);
     }
   }
 
-  /**
-   * 信息级别日志
-   */
   info(message: any, ...args: any[]): void;
   info(options: LoggerOptions, message: any, ...args: any[]): void;
   info(optionsOrMessage: LoggerOptions | any, message?: any, ...args: any[]): void {
-    if (!__DEV__) return;
-
-    if (this.minLevel > LogLevel.INFO) return;
-
-    if (typeof optionsOrMessage === 'object' && optionsOrMessage.tag !== undefined) {
+    if (!__DEV__ || this.minLevel > LogLevel.INFO) return;
+    if (typeof optionsOrMessage === "object" && optionsOrMessage !== null && optionsOrMessage.tag !== undefined) {
       const options = optionsOrMessage as LoggerOptions;
-      this.formatMessage('INFO', options.tag, message, ...args);
+      this.formatMessage("INFO", options.tag, message, ...args);
     } else {
-      this.formatMessage('INFO', undefined, optionsOrMessage, message, ...args);
+      this.formatMessage("INFO", undefined, optionsOrMessage, message, ...args);
     }
   }
 
-  /**
-   * 警告级别日志
-   */
   warn(message: any, ...args: any[]): void;
   warn(options: LoggerOptions, message: any, ...args: any[]): void;
   warn(optionsOrMessage: LoggerOptions | any, message?: any, ...args: any[]): void {
-    if (!__DEV__) return;
-
-    if (this.minLevel > LogLevel.WARN) return;
-
-    if (typeof optionsOrMessage === 'object' && optionsOrMessage.tag !== undefined) {
+    if (!__DEV__ || this.minLevel > LogLevel.WARN) return;
+    if (typeof optionsOrMessage === "object" && optionsOrMessage !== null && optionsOrMessage.tag !== undefined) {
       const options = optionsOrMessage as LoggerOptions;
-      this.formatMessage('WARN', options.tag, message, ...args);
+      this.formatMessage("WARN", options.tag, message, ...args);
     } else {
-      this.formatMessage('WARN', undefined, optionsOrMessage, message, ...args);
+      this.formatMessage("WARN", undefined, optionsOrMessage, message, ...args);
     }
   }
 
-  /**
-   * 错误级别日志
-   */
   error(message: any, ...args: any[]): void;
   error(options: LoggerOptions, message: any, ...args: any[]): void;
   error(optionsOrMessage: LoggerOptions | any, message?: any, ...args: any[]): void {
-    if (!__DEV__) return;
-
-    if (this.minLevel > LogLevel.ERROR) return;
-
-    if (typeof optionsOrMessage === 'object' && optionsOrMessage.tag !== undefined) {
+    if (!__DEV__ || this.minLevel > LogLevel.ERROR) return;
+    if (typeof optionsOrMessage === "object" && optionsOrMessage !== null && optionsOrMessage.tag !== undefined) {
       const options = optionsOrMessage as LoggerOptions;
-      this.formatMessage('ERROR', options.tag, message, ...args);
+      this.formatMessage("ERROR", options.tag, message, ...args);
     } else {
-      this.formatMessage('ERROR', undefined, optionsOrMessage, message, ...args);
+      this.formatMessage("ERROR", undefined, optionsOrMessage, message, ...args);
     }
   }
 
-  /**
-   * 创建带标签的日志实例
-   */
   withTag(tag: string): LoggerClass {
     const taggedLogger = new LoggerClass();
     taggedLogger.minLevel = this.minLevel;
-    
+
     const originalDebug = taggedLogger.debug.bind(taggedLogger);
     const originalInfo = taggedLogger.info.bind(taggedLogger);
     const originalWarn = taggedLogger.warn.bind(taggedLogger);

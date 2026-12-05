@@ -9,7 +9,8 @@ import { TVPlayerModal } from "./tv/TVPlayerModal";
 import { isNativeTV } from "./tv/TVFocusGate";
 
 export const RemoteControlModal: React.FC = () => {
-  const { isModalVisible, hideModal, serverUrl, error } = useRemoteControlStore();
+  const { isModalVisible, hideModal, serverUrl, pairingUrl, pairingCode, refreshPairing, error } =
+    useRemoteControlStore();
 
   if (!isModalVisible) {
     return null;
@@ -18,24 +19,34 @@ export const RemoteControlModal: React.FC = () => {
   const body = (
     <View style={styles.modalContainer}>
       <ThemedView style={styles.modalContent}>
-        <ThemedText style={styles.title}>手机扫码</ThemedText>
+        <ThemedText style={styles.title}>手机扫码配对输入</ThemedText>
         <View style={styles.qrContainer}>
-          {serverUrl ? (
-            <QRCode value={serverUrl} size={200} backgroundColor="white" color="black" />
+          {pairingUrl ? (
+            <QRCode value={pairingUrl} size={200} backgroundColor="white" color="black" />
           ) : (
-            <ThemedText style={styles.statusText}>{error ? `错误: ${error}` : "正在生成二维码..."}</ThemedText>
+            <ThemedText style={styles.statusText}>{error ? `错误: ${error}` : "正在生成临时配对码..."}</ThemedText>
           )}
         </View>
+        {pairingCode ? (
+          <View style={styles.pinBadge}>
+            <ThemedText style={styles.pinText}>临时配对码：{pairingCode}（5 分钟内有效）</ThemedText>
+          </View>
+        ) : null}
         <ThemedText style={styles.instructions}>
-          使用手机扫描上方二维码，即可在浏览器中向 TV 发送消息。或者访问 {serverUrl}
+          使用手机扫描上方二维码即可直接配对发送文本；或访问 {serverUrl || "局域网地址"} 输入上方 6 位临时配对码。
         </ThemedText>
-        <StyledButton
-          text="关闭"
-          onPress={hideModal}
-          hasTVPreferredFocus={isNativeTV}
-          style={styles.button}
-          variant="primary"
-        />
+        <View style={styles.buttonRow}>
+          {serverUrl ? (
+            <StyledButton text="刷新配对码" onPress={() => refreshPairing()} style={styles.secondaryButton} />
+          ) : null}
+          <StyledButton
+            text="关闭"
+            onPress={hideModal}
+            hasTVPreferredFocus={isNativeTV}
+            style={styles.button}
+            variant="primary"
+          />
+        </View>
       </ThemedView>
     </View>
   );
@@ -60,16 +71,16 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     width: "85%",
-    maxWidth: 440,
+    maxWidth: 460,
     padding: 24,
-    borderRadius: 12,
+    borderRadius: 16,
     alignItems: "center",
   },
   title: {
     fontSize: 24,
     fontWeight: "bold",
-    marginBottom: 10,
-    paddingTop: 10,
+    marginBottom: 12,
+    paddingTop: 6,
   },
   qrContainer: {
     width: 220,
@@ -77,24 +88,44 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     backgroundColor: "#f0f0f0",
-    borderRadius: 8,
-    marginBottom: 20,
+    borderRadius: 10,
+    marginBottom: 14,
   },
   statusText: {
     textAlign: "center",
     fontSize: 16,
+    color: "#111827",
+    paddingHorizontal: 12,
   },
-  serverUrlText: {
-    marginTop: 10,
-    fontSize: 12,
+  pinBadge: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(96, 165, 250, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(96, 165, 250, 0.36)",
+    marginBottom: 12,
+  },
+  pinText: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#93C5FD",
   },
   instructions: {
     textAlign: "center",
-    marginBottom: 24,
-    fontSize: 16,
+    marginBottom: 20,
+    fontSize: 15,
     color: "#ccc",
   },
-  button: {
+  buttonRow: {
+    flexDirection: "row",
     width: "100%",
+    gap: 12,
+  },
+  secondaryButton: {
+    flex: 1,
+  },
+  button: {
+    flex: 1,
   },
 });

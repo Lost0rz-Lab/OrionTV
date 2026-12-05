@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import { useIsFocused } from "@react-navigation/native";
 import useAuthStore from "@/stores/authStore";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { useApiConfig, getApiConfigErrorMessage } from "@/hooks/useApiConfig";
 import { storageConfig } from "@/services/storageConfig";
 import { Favorite, FavoriteManager } from "@/services/storage";
 import { api } from "@/services/api";
@@ -19,6 +20,7 @@ export default function TVFavoritesScreen() {
   const router = useRouter();
   const signedIn = useAuthStore((s) => s.isLoggedIn),
     base = useSettingsStore((s) => s.apiBaseUrl),
+    config = useApiConfig(),
     focused = useIsFocused(),
     { width } = useWindowDimensions();
   const scope = JSON.stringify([base, storageConfig.scope, signedIn]);
@@ -62,20 +64,26 @@ export default function TVFavoritesScreen() {
     [current.items, cols]
   );
 
-  const isEmptyConfirmed = signedIn && !current.loading && !current.error && current.items.length === 0;
+  const isEmptyConfirmed = config.state === "valid" && signedIn && !current.loading && !current.error && current.items.length === 0;
   const focusRows = useMemo(
     () => [
       { key: "nav", count: nav.count },
-      ...(!signedIn
-        ? [{ key: "empty-guide", count: 2 }]
-        : isEmptyConfirmed
-          ? [{ key: "empty-guide", count: 2 }]
-          : [
-              ...rows.map((row, i) => ({ key: "favorites" + i, count: row.length })),
-              { key: "retry", count: current.error ? 1 : 0 },
-            ]),
+      ...(config.state === "unconfigured"
+        ? [{ key: "empty-guide", count: 1 }]
+        : config.state === "validating"
+          ? []
+          : config.state === "invalid"
+            ? [{ key: "empty-guide", count: 2 }]
+            : !signedIn
+              ? [{ key: "empty-guide", count: 2 }]
+              : isEmptyConfirmed
+                ? [{ key: "empty-guide", count: 2 }]
+                : [
+                    ...rows.map((row, i) => ({ key: "favorites" + i, count: row.length })),
+                    { key: "retry", count: current.error ? 1 : 0 },
+                  ]),
     ],
-    [nav.count, signedIn, isEmptyConfirmed, rows, current.error]
+    [nav.count, config.state, signedIn, isEmptyConfirmed, rows, current.error]
   );
 
   return (
@@ -86,7 +94,27 @@ export default function TVFavoritesScreen() {
           <Text style={s.title}>我的收藏</Text>
           {current.items.length > 0 && <Text style={s.countBadge}>{current.items.length} 部影片</Text>}
         </View>
-        {!signedIn ? (
+        {config.state === "unconfigured" ? (
+          <TVEmptyStateCard
+            focusRowKey="empty-guide"
+            title="尚未配置服务器"
+            description={getApiConfigErrorMessage(config)}
+            actionLabel="前往服务器设置"
+            onAction={() => router.push("/settings")}
+          />
+        ) : config.state === "validating" ? (
+          <TVPosterSkeletonGrid columns={cols} rows={2} />
+        ) : config.state === "invalid" ? (
+          <TVEmptyStateCard
+            focusRowKey="empty-guide"
+            title="服务器配置验证失败"
+            description={getApiConfigErrorMessage(config)}
+            actionLabel="重试连接"
+            onAction={() => void useSettingsStore.getState().fetchServerConfig()}
+            secondaryLabel="服务器设置"
+            onSecondary={() => router.push("/settings")}
+          />
+        ) : !signedIn ? (
           <TVEmptyStateCard
             focusRowKey="empty-guide"
             title="登录查看云端收藏"

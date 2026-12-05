@@ -15,7 +15,7 @@ export const getResolutionFromM3U8 = async (
   signal?: AbortSignal
 ): Promise<string | null> => {
   const perfStart = performance.now();
-  logger.info(`[PERF] M3U8 resolution detection START - url: ${url.substring(0, 100)}...`);
+  logger.info("[PERF] M3U8 resolution detection START");
   
   // 1. Check cache first
   const cachedEntry = resolutionCache[url];

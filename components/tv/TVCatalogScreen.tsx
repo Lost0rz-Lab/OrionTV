@@ -19,6 +19,7 @@ import { catalogOnFocus } from "@/utils/tvPresentationPolicy";
 import { storageConfig } from "@/services/storageConfig";
 import useAuthStore from "@/stores/authStore";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { useApiConfig, getApiConfigErrorMessage } from "@/hooks/useApiConfig";
 import VideoCard, { TV_POSTER_PITCH } from "@/components/VideoCard.tv";
 import { TVFocusCell, TVFocusRow, TVFocusScope } from "./TVFocusScope";
 
@@ -33,6 +34,7 @@ export default function TVCatalogScreen({ type }: { type: "movie" | "tv" }) {
     { width } = useWindowDimensions();
   const signedIn = useAuthStore((s) => s.isLoggedIn),
     base = useSettingsStore((s) => s.apiBaseUrl);
+  const config = useApiConfig();
   const categories = useSettingsStore((s) => s.serverConfig?.Categories);
   const channel = channelForFeed(type, params.tag),
     feed = channelFeed(channel);
@@ -44,13 +46,15 @@ export default function TVCatalogScreen({ type }: { type: "movie" | "tv" }) {
   useEffect(() => {
     if (typeof params.tag === "string" && filterTags.includes(params.tag)) {
       setSelectedTag(params.tag);
-    } else if (!filterTags.includes(selectedTag)) {
-      setSelectedTag(feed.tag);
+    } else {
+      setSelectedTag((prev) => (filterTags.includes(prev) ? prev : feed.tag));
     }
   }, [channel, params.tag, filterTags, feed.tag]);
 
   const tag = filterTags.includes(selectedTag) ? selectedTag : feed.tag;
-  const available = channelAvailable(channel, categories) || (Array.isArray(categories?.[feed.type]) && categories![feed.type].includes(tag));
+  const available =
+    config.state === "valid" &&
+    (channelAvailable(channel, categories) || (Array.isArray(categories?.[feed.type]) && categories![feed.type].includes(tag)));
   const nav = useTVNav(channel, signedIn);
   const key = JSON.stringify([base, storageConfig.scope, signedIn, channel, tag, available]);
   const [state, setState] = useState<CatalogState>(() => initial(key));
@@ -151,21 +155,34 @@ export default function TVCatalogScreen({ type }: { type: "movie" | "tv" }) {
     () => Array.from({ length: Math.ceil(current.items.length / columns) }, (_, i) => current.items.slice(i * columns, (i + 1) * columns)),
     [current.items, columns]
   );
-  const showFilterRail = signedIn && available && filterTags.length > 1;
-  const emptyGuideCount = !signedIn ? 2 : !available ? 1 : 0;
+  const showFilterRail = config.state === "valid" && signedIn && available && filterTags.length > 1;
+  const emptyGuideCount =
+    config.state === "unconfigured"
+      ? 1
+      : config.state === "validating"
+        ? 0
+        : config.state === "invalid"
+          ? 2
+          : !signedIn
+            ? 2
+            : !available
+              ? 1
+              : 0;
 
   const focusRows = useMemo(
     () => [
       { key: "nav", count: nav.count },
       ...(emptyGuideCount > 0
         ? [{ key: "empty-guide", count: emptyGuideCount }]
-        : [
-            ...(showFilterRail ? [{ key: "filters", count: filterTags.length }] : []),
-            ...rows.map((r, i) => ({ key: "grid" + i, count: r.length })),
-            { key: "more", count: available && signedIn && (current.more || current.error) && (current.items.length > 0 || current.error) ? 1 : 0 },
-          ]),
+        : config.state === "validating"
+          ? []
+          : [
+              ...(showFilterRail ? [{ key: "filters", count: filterTags.length }] : []),
+              ...rows.map((r, i) => ({ key: "grid" + i, count: r.length })),
+              { key: "more", count: available && signedIn && (current.more || current.error) && (current.items.length > 0 || current.error) ? 1 : 0 },
+            ]),
     ],
-    [nav.count, emptyGuideCount, showFilterRail, filterTags.length, rows, available, signedIn, current.more, current.error, current.items.length]
+    [nav.count, emptyGuideCount, config.state, showFilterRail, filterTags.length, rows, available, signedIn, current.more, current.error, current.items.length]
   );
 
   const next = () => {
@@ -214,7 +231,27 @@ export default function TVCatalogScreen({ type }: { type: "movie" | "tv" }) {
           </TVFocusRow>
         )}
 
-        {!signedIn ? (
+        {config.state === "unconfigured" ? (
+          <TVEmptyStateCard
+            focusRowKey="empty-guide"
+            title="尚未配置服务器"
+            description={getApiConfigErrorMessage(config)}
+            actionLabel="前往服务器设置"
+            onAction={() => router.push("/settings")}
+          />
+        ) : config.state === "validating" ? (
+          <TVPosterSkeletonGrid columns={columns} rows={2} />
+        ) : config.state === "invalid" ? (
+          <TVEmptyStateCard
+            focusRowKey="empty-guide"
+            title="服务器配置验证失败"
+            description={getApiConfigErrorMessage(config)}
+            actionLabel="重试连接"
+            onAction={() => void useSettingsStore.getState().fetchServerConfig()}
+            secondaryLabel="服务器设置"
+            onSecondary={() => router.push("/settings")}
+          />
+        ) : !signedIn ? (
           <TVEmptyStateCard
             focusRowKey="empty-guide"
             title="请先登录媒体库"
