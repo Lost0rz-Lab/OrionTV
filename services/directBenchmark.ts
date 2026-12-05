@@ -54,20 +54,38 @@ const cleaned=new Set<string>();
 const memory=new Map<string,DirectSample>();
 let active=0;
 const waiting:(()=>void)[]=[];
-async function withSlot<T>(fn:()=>Promise<T>):Promise<T>{
-  if(active>=2)await new Promise<void>(resolve=>waiting.push(resolve));
-  else active++;
+async function withSlot<T>(fn:()=>Promise<T>,signal?:AbortSignal):Promise<T>{
+  if(signal?.aborted)throw Error("PROBE_CANCELLED");
+  if(active>=2)await new Promise<void>((resolve,reject)=>{
+    const grant=()=>{signal?.removeEventListener("abort",cancel);resolve();};
+    const cancel=()=>{const i=waiting.indexOf(grant);if(i>=0){waiting.splice(i,1);reject(Error("PROBE_CANCELLED"));}};
+    waiting.push(grant);signal?.addEventListener("abort",cancel,{once:true});if(signal?.aborted)cancel();
+  });else active++;
   try{return await fn();}finally{const next=waiting.shift();if(next)next();else active--;}
 }
+let probeSequence=0;
+async function nativeSample(url:string,manifest:boolean,signal?:AbortSignal):Promise<NativeSample>{
+  if(signal?.aborted)throw Error("PROBE_CANCELLED");
+  const bridge=native(),token="probe-"+(++probeSequence);
+  if(!bridge?.sampleCancelable||!bridge?.cancelSample)return bridge.sample(url,manifest);
+  const cancel=()=>{try{bridge.cancelSample(token);}catch{}};
+  const pending=bridge.sampleCancelable(url,manifest,token);
+  signal?.addEventListener("abort",cancel,{once:true});if(signal?.aborted)cancel();
+  try{return await pending;}finally{signal?.removeEventListener("abort",cancel);}
+}
 const inflight=new Map<string,Promise<DirectSample>>();
-export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSignal):Promise<DirectSample>{
+// Each detail visit/manual refresh owns a bounded independent cache and inflight set.
+export type DirectBenchmarkSession={memory:Map<string,DirectSample>;inflight:Map<string,Promise<DirectSample>>};
+export function createDirectBenchmarkSession():DirectBenchmarkSession{return {memory:new Map(),inflight:new Map()};}
+export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSignal,session?:DirectBenchmarkSession):Promise<DirectSample>{
+  const cache=session?.memory||memory, pending=session?.inflight||inflight;
   const direct=directEpisode(item,index),id=sourceSampleKey(item,index),table=storageConfig.scopedKey("orion_direct_speed_table_v1"),key=table+":"+id;
   if(!direct||!directBenchmarkAvailable())return {status:"unavailable",at:Date.now()};
   if(!cleaned.has(table)){cleaned.add(table);if(cleaned.size>32)cleaned.delete(cleaned.values().next().value!);void AsyncStorage.removeItem(table).catch(()=>{cleaned.delete(table);});}
-  for(const [k,v] of memory)if(!freshSample(v))memory.delete(k);
-  const cached=memory.get(key);
+  for(const [k,v] of cache)if(!freshSample(v))cache.delete(k);
+  const cached=cache.get(key);
   if(cached)return cached;
-  const existing=inflight.get(key);if(existing)return existing;
+  const existing=pending.get(key);if(existing){const prior=await existing;if(signal?.aborted)return {status:"unavailable",at:Date.now()};if(prior.status!=="unavailable")return prior; if(pending.get(key)===existing)pending.delete(key);return benchmarkDirect(item,index,signal,session);}
   const run=withSlot<DirectSample>(async()=>{
     if(signal?.aborted)return {status:"unavailable",at:Date.now()};
     let result:DirectSample;
@@ -77,7 +95,7 @@ export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSig
         let segment=false;
         for(let depth=0;depth<3;depth++){
           if(signal?.aborted)return {status:"unavailable",at:Date.now()};
-          const response:NativeSample=await native().sample(url,true);
+          const response:NativeSample=await nativeSample(url,true,signal);
           const parsed=parsePlaylist(response.text||"",response.url||url);
           manifestMs+=response.elapsedMs;
           resolution=parsed.resolution||resolution;url=parsed.url;
@@ -86,19 +104,19 @@ export async function benchmarkDirect(item:SearchResult,index=0,signal?:AbortSig
         if(!segment)throw Error("PLAYLIST_DEPTH");
       }
       if(signal?.aborted)return {status:"unavailable",at:Date.now()};
-      const sample:NativeSample=await native().sample(url,false);
+      const sample:NativeSample=await nativeSample(url,false,signal);
       if(sample.bytes<1||!Number.isFinite(sample.elapsedMs)||sample.elapsedMs<=0)throw Error("EMPTY_SAMPLE");
       result={status:"ok",responseMs:Math.round(manifestMs+sample.responseMs),
         speedMBps:sample.bytes>=32768?sample.bytes/1000/sample.elapsedMs:undefined,resolution,at:Date.now()};
-    }catch{result={status:"failed",at:Date.now()};}
+    }catch{result={status:signal?.aborted?"unavailable":"failed",at:Date.now()};}
     if(!signal?.aborted){
-      memory.set(key,result);if(memory.size>250)memory.delete(memory.keys().next().value!);
+      cache.set(key,result);if(cache.size>250)cache.delete(cache.keys().next().value!);
 
     }
-    return result;
-  });
-  inflight.set(key,run);
-  try{return await run;}finally{if(inflight.get(key)===run)inflight.delete(key);}
+    return signal?.aborted?{status:"unavailable",at:Date.now()}:result;
+  },signal).catch(()=>({status:signal?.aborted?"unavailable":"failed",at:Date.now()} as DirectSample));
+  pending.set(key,run);
+  try{return await run;}finally{if(pending.get(key)===run)pending.delete(key);}
 }
 export function sampleLabel(sample?:DirectSample){
   if(!sample)return "直连测速中";

@@ -1,15 +1,18 @@
-import React, { useState } from "react";
-import { View, Text, StyleSheet, Modal, FlatList } from "react-native";
+import React, { useState,useEffect } from "react";
+import { View, Text, StyleSheet, FlatList } from "react-native";
 import { StyledButton } from "./StyledButton";
+import {TVPlayerModal} from "./tv/TVPlayerModal";
+import {isNativeTV} from "./tv/TVFocusGate";
 import usePlayerStore from "@/stores/playerStore";
 
 interface EpisodeSelectionModalProps {}
 
 export const EpisodeSelectionModal: React.FC<EpisodeSelectionModalProps> = () => {
-  const { showEpisodeModal, episodes, currentEpisodeIndex, playEpisode, setShowEpisodeModal } = usePlayerStore();
+  const showEpisodeModal=usePlayerStore(s=>s.showEpisodeModal),episodes=usePlayerStore(s=>s.episodes),currentEpisodeIndex=usePlayerStore(s=>s.currentEpisodeIndex),playEpisode=usePlayerStore(s=>s.playEpisode),setShowEpisodeModal=usePlayerStore(s=>s.setShowEpisodeModal);
 
   const [episodeGroupSize] = useState(30);
-  const [selectedEpisodeGroup, setSelectedEpisodeGroup] = useState(Math.floor(currentEpisodeIndex / episodeGroupSize));
+  const [selectedEpisodeGroup, setSelectedEpisodeGroup] = useState(0);
+  useEffect(()=>{if(showEpisodeModal)setSelectedEpisodeGroup(Math.max(0,Math.floor(currentEpisodeIndex/episodeGroupSize)));},[showEpisodeModal,currentEpisodeIndex,episodeGroupSize]);
 
   const onSelectEpisode = (index: number) => {
     playEpisode(index);
@@ -20,8 +23,11 @@ export const EpisodeSelectionModal: React.FC<EpisodeSelectionModalProps> = () =>
     setShowEpisodeModal(false);
   };
 
+  const [initialFocus,setInitialFocus]=React.useState(true);
+  React.useEffect(()=>{if(!showEpisodeModal)setInitialFocus(true);},[showEpisodeModal]);
+  if(!showEpisodeModal)return null;
   return (
-    <Modal visible={showEpisodeModal} transparent={true} animationType="slide" onRequestClose={onClose}>
+    <TVPlayerModal onClose={onClose}>
       <View style={styles.modalContainer}>
         <View style={styles.modalContent}>
           <Text style={styles.modalTitle}>选择剧集</Text>
@@ -58,16 +64,18 @@ export const EpisodeSelectionModal: React.FC<EpisodeSelectionModalProps> = () =>
                   text={item.title || `第 ${absoluteIndex + 1} 集`}
                   onPress={() => onSelectEpisode(absoluteIndex)}
                   isSelected={currentEpisodeIndex === absoluteIndex}
-                  hasTVPreferredFocus={currentEpisodeIndex === absoluteIndex}
+                  hasTVPreferredFocus={(!isNativeTV||initialFocus)&&(currentEpisodeIndex === absoluteIndex)}
+                  onFocus={()=>{if(isNativeTV)setInitialFocus(false);}}
                   style={styles.episodeItem}
                   textStyle={styles.episodeItemText}
                 />
               );
             }}
           />
+          {isNativeTV&&<StyledButton text="返回" onPress={onClose} textStyle={{fontSize:26,lineHeight:34}}/>}
         </View>
       </View>
-    </Modal>
+    </TVPlayerModal>
   );
 };
 
@@ -79,16 +87,16 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
   modalContent: {
-    width: 600,
+    width: isNativeTV?820:600,
     height: "100%",
     backgroundColor: "rgba(0, 0, 0, 0.85)",
-    padding: 20,
+    padding: isNativeTV?40:20,
   },
   modalTitle: {
     color: "white",
     marginBottom: 12,
     textAlign: "center",
-    fontSize: 18,
+    fontSize: isNativeTV?30:18,
     fontWeight: "bold",
   },
   episodeList: {
@@ -100,7 +108,7 @@ const styles = StyleSheet.create({
     width: "18%",
   },
   episodeItemText: {
-    fontSize: 14,
+    fontSize: isNativeTV?22:14,
   },
   episodeGroupContainer: {
     flexDirection: "row",
@@ -113,6 +121,6 @@ const styles = StyleSheet.create({
     margin: 8,
   },
   episodeGroupButtonText: {
-    fontSize: 12,
+    fontSize: isNativeTV?22:12,
   },
 });

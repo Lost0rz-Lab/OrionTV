@@ -8,6 +8,8 @@ import { useRemoteControlStore } from "@/stores/remoteControlStore";
 import { useButtonAnimation } from "@/hooks/useAnimation";
 import { Colors } from "@/constants/Colors";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
+import {isNativeTV} from "@/components/tv/TVFocusGate";
+import {tvSettingsLayout as tv} from "@/utils/tvSettingsLayout";
 
 interface RemoteInputSectionProps {
   onChanged: () => void;
@@ -20,7 +22,7 @@ export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChange
   const { remoteInputEnabled, setRemoteInputEnabled } = useSettingsStore();
   const { isServerRunning, serverUrl, error } = useRemoteControlStore();
   const [isFocused, setIsFocused] = React.useState(false);
-  const animationStyle = useButtonAnimation(isFocused, 1.2);
+  const animationStyle = useButtonAnimation(isFocused, isNativeTV?1.02:1.2);
   const deviceType = useResponsiveLayout().deviceType;
 
   const handleToggle = useCallback(
@@ -48,7 +50,7 @@ export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChange
   // TV遥控器事件处理
   const handleTVEvent = React.useCallback(
     (event: any) => {
-      if (isFocused && event.eventType === "select") {
+      if (!isNativeTV && isFocused && event.eventType === "select") {
         handleToggle(!remoteInputEnabled);
       }
     },
@@ -57,23 +59,20 @@ export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChange
 
   useTVEventHandler(handleTVEvent);
 
+  const SettingRow=isNativeTV?View:Pressable;
   return (
     <SettingsSection focusable onFocus={handleSectionFocus} onBlur={handleSectionBlur}
-      {...Platform.isTV || deviceType !== 'tv' ? undefined : { onPress: handlePress }}
+      onPress={isNativeTV||(!Platform.isTV&&deviceType==="tv")?handlePress:undefined}
     >
-      <Pressable style={styles.settingItem} onFocus={handleSectionFocus} onBlur={handleSectionBlur}>
+      <SettingRow style={styles.settingItem} {...(!isNativeTV?{onFocus:handleSectionFocus,onBlur:handleSectionBlur}:{})}>
         <View style={styles.settingInfo}>
           <ThemedText style={styles.settingName}>启用远程输入</ThemedText>
         </View>
         <Animated.View style={animationStyle}>
           { Platform.OS === 'ios' && Platform.isTV ? (
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => handlePress()}
-              style={styles.statusLabel}
-            >
+            <View style={styles.tvStatusBadge}>
               <ThemedText style={styles.statusValue}>{remoteInputEnabled ? '已启用' : '已禁用'}</ThemedText>
-            </TouchableOpacity>
+            </View>
           ) : (
             <Switch
               value={remoteInputEnabled}
@@ -85,7 +84,7 @@ export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChange
           )
           }
         </Animated.View>
-      </Pressable>
+      </SettingRow>
 
       {remoteInputEnabled && (
         <View style={styles.statusContainer}>
@@ -125,8 +124,10 @@ const styles = StyleSheet.create({
   settingInfo: {
     flex: 1,
   },
+  tvStatusBadge:{paddingHorizontal:24,paddingVertical:12,borderRadius:12,backgroundColor:"#2a2a2c"},
   settingName: {
-    fontSize: 16,
+    fontSize: isNativeTV?tv.title:16,
+    ...(isNativeTV?{lineHeight:38}:{}),
     fontWeight: "bold",
     marginBottom: 4,
   },
@@ -145,12 +146,14 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   statusLabel: {
-    fontSize: 14,
+    fontSize: isNativeTV?tv.body:14,
+    ...(isNativeTV?{lineHeight:32}:{}),
     color: "#ccc",
-    minWidth: 80,
+    minWidth: isNativeTV?160:80,
   },
   statusValue: {
-    fontSize: 14,
+    fontSize: isNativeTV?tv.body:14,
+    ...(isNativeTV?{lineHeight:32}:{}),
     flex: 1,
   },
   actionButtons: {

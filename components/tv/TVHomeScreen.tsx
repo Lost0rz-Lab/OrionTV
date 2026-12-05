@@ -1,7 +1,8 @@
-import React,{useEffect,useRef,useState} from "react";
-import {ActivityIndicator,Image,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
+import React,{useEffect,useRef,useState,useMemo} from "react";
+import {ActivityIndicator,FlatList,Image,NativeModules,ScrollView,StyleSheet,Text,View,useWindowDimensions} from "react-native";
 import {useRouter} from "expo-router";
 import {useTVDoubanDetail} from "@/hooks/useTVDoubanDetail";
+import {normalizedMediaYear} from "@/utils/tvMediaIdentity";
 
 import {api} from "@/services/api";
 import {useTVArtwork} from "@/hooks/useTVArtwork";
@@ -51,10 +52,11 @@ export default function TVHomeScreen(){
   },[signedIn]);
   const [favorited,setFavorited]=useState(false);
   const category=definitions.find(s=>s.key===heroCategory)||definitions[0];
-  const pool=(category?rows[category.key]?.items||[]:[]).filter(item=>item.poster);
-  const heroes=pool.slice(heroBatch*10,heroBatch*10+10);
+  const heroItems=category?rows[category.key]?.items:undefined;
+  const heroes=useMemo(()=>(heroItems||[]).filter(item=>item.poster).slice(heroBatch*10,heroBatch*10+10),[heroItems,heroBatch]);
+  const pool=(heroItems||[]).filter(item=>item.poster);
   const hero=heroes[heroIndex%Math.max(1,heroes.length)];
-  const heroKey=hero?storageConfig.scope+"|"+hero.mediaType+"|"+hero.id:"";
+  const heroKey=hero?JSON.stringify([api.sessionScopeKey,storageConfig.scope,hero.mediaType,hero.id]):"";
   const meta=useTVDoubanDetail(hero?.doubanId,hero?.mediaType||"movie",hero?.title||"",hero?.year||"",signedIn&&screenFocused&&!managing);
   const detail=meta?.data;
   const artwork=useTVArtwork({type:hero?.mediaType||"movie",title:hero?.title||"",year:detail?.year||hero?.year||"",active:signedIn&&screenFocused&&!managing&&!!hero});
@@ -62,9 +64,9 @@ export default function TVHomeScreen(){
   const logo=artwork?.logo&&failedLogo!==artwork.logo?artwork.logo:undefined;
   useEffect(()=>{
     let current=true;setFavorited(false);
-    if(hero&&signedIn)void FavoriteManager.isFavorited("douban",hero.id).then(value=>{if(current)setFavorited(value);}).catch(()=>{});
+    if(hero&&signedIn&&screenFocused&&!managing)void FavoriteManager.isFavorited("douban",hero.id).then(value=>{if(current)setFavorited(value);}).catch(()=>{});
     return ()=>{current=false;};
-  },[heroKey,signedIn,screenFocused]);
+  },[heroKey,signedIn,screenFocused,managing]);
   useEffect(()=>{
     if(!screenFocused||managing||heroPaused||heroes.length<2)return;
     const timer=setInterval(()=>setHeroIndex(i=>(i+1)%heroes.length),7500);
@@ -81,7 +83,7 @@ export default function TVHomeScreen(){
     const key=heroKey;
     try {
       const result=await FavoriteManager.toggle("douban",hero.id,{title:hero.title,cover:hero.poster,source_name:"豆瓣",
-        total_episodes:0,search_title:hero.title,year:detail?.year||hero.year||""});
+        total_episodes:0,search_title:hero.title,year:detail?.year||hero.year||"",mediaType:hero.mediaType,doubanId:hero.doubanId||hero.id});
       if(key===activeHero.current)setFavorited(result);
     }catch{/* retain the last confirmed favorite state */}
   };
@@ -119,11 +121,10 @@ export default function TVHomeScreen(){
     <View key={key} style={styles.shelf}>
       {key!=="resume"&&<Text style={styles.sectionTitle}>{title}</Text>}
       <TVFocusRow style={styles.shelfGuide}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} removeClippedSubviews={false}
-          contentContainerStyle={[styles.shelfContent,key==="resume"&&{paddingTop:12,paddingBottom:16}]}>
-          {items.map((item,index)=>card(item,index,key))}
-          {extra}
-        </ScrollView>
+        <FlatList horizontal data={items} keyExtractor={item=>item.source+":"+item.id} renderItem={({item,index})=>card(item,index,key)}
+          initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5} showsHorizontalScrollIndicator={false} removeClippedSubviews={false}
+          contentContainerStyle={[styles.shelfContent,key==="resume"&&{paddingTop:12,paddingBottom:16}]}
+          ListFooterComponent={extra?<>{extra}</>:null}/>
       </TVFocusRow>
     </View>
   );
@@ -157,7 +158,7 @@ export default function TVHomeScreen(){
                     detail?.actors?.length?"主演："+detail.actors.slice(0,5).join(" / "):null].filter(Boolean).join("   ")}</Text>}
                   <Text numberOfLines={backdrop.landscape?4:3} style={styles.description}>{detail?.synopsis||artwork?.synopsis||(!metadataSupported||!hero.doubanId?"暂无豆瓣详情":meta?.error?"豆瓣详情暂不可用，可直接搜索播放":"正在读取剧情简介…")}</Text>
                   <TVFocusRow style={styles.heroChoices}>
-                    <TVFocusCell row="hero-actions" index={0}><StyledButton {...heroFocus} text="查看详情与播放" onPress={()=>open(hero)} textStyle={styles.navText}/></TVFocusCell>
+                    <TVFocusCell row="hero-actions" index={0}><StyledButton {...heroFocus} text="查看详情与播放" onPress={()=>open({...hero,year:normalizedMediaYear(hero.year)||normalizedMediaYear(detail?.year)||hero.year})} textStyle={styles.navText}/></TVFocusCell>
                     <TVFocusCell row="hero-actions" index={1}><StyledButton {...heroFocus} text={favorited?"★ 已收藏":"☆ 收藏"} onPress={()=>void favoriteHero()} textStyle={styles.navText}/></TVFocusCell>
                   </TVFocusRow>
                 </View>

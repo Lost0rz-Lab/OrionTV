@@ -8,6 +8,8 @@ import { useRemoteControlStore } from "@/stores/remoteControlStore";
 import { useButtonAnimation } from "@/hooks/useAnimation";
 import { Colors } from "@/constants/Colors";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
+import {isNativeTV} from "@/components/tv/TVFocusGate";
+import {tvSettingsLayout as tv} from "@/utils/tvSettingsLayout";
 
 interface LiveStreamSectionProps {
   onChanged: () => void;
@@ -59,7 +61,7 @@ export const LiveStreamSection = forwardRef<LiveStreamSectionRef, LiveStreamSect
 
     const handleTVEvent = React.useCallback(
       (event: any) => {
-        if (isSectionFocused && event.eventType === "select") {
+        if (!isNativeTV && isSectionFocused && event.eventType === "select") {
           inputRef.current?.focus();
         }
       },
@@ -81,7 +83,7 @@ export const LiveStreamSection = forwardRef<LiveStreamSectionRef, LiveStreamSect
         };
 
     return (
-      <SettingsSection focusable onFocus={handleSectionFocus} onBlur={handleSectionBlur}
+      <SettingsSection focusable={!isNativeTV} onFocus={handleSectionFocus} onBlur={handleSectionBlur}
         onPress={Platform.isTV || deviceType !== 'tv' ? undefined : handlePress}
       >
         <View style={styles.inputContainer}>
@@ -103,6 +105,7 @@ export const LiveStreamSection = forwardRef<LiveStreamSectionRef, LiveStreamSect
               autoCorrect={false}
               onFocus={() => {
                 setIsInputFocused(true);
+                if(isNativeTV)handleSectionFocus();
                 // 将光标移动到文本末尾
                 const end = m3uUrl.length;
                 setSelection({ start: end, end: end });
@@ -116,7 +119,7 @@ export const LiveStreamSection = forwardRef<LiveStreamSectionRef, LiveStreamSect
               selection={selection}
               onSelectionChange={onSelectionChange} // 可选
 
-              onBlur={() => setIsInputFocused(false)}
+              onBlur={() => {setIsInputFocused(false);if(isNativeTV)handleSectionBlur();}}
             // onPress={handlePress}
             />
           </Animated.View>
@@ -130,29 +133,31 @@ LiveStreamSection.displayName = "LiveStreamSection";
 
 const styles = StyleSheet.create({
   titleContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 8,
+    flexDirection: isNativeTV?"column":"row",
+    alignItems: isNativeTV?"flex-start":"center",
+    marginBottom: isNativeTV?16:8,
   },
   sectionTitle: {
-    fontSize: 16,
+    fontSize: isNativeTV?tv.title:16,
+    ...(isNativeTV?{lineHeight:38}:{}),
     fontWeight: "bold",
     marginRight: 12,
   },
   subtitle: {
-    fontSize: 12,
-    color: "#888",
+    fontSize: isNativeTV?tv.description:12,
+    ...(isNativeTV?{lineHeight:30}:{}),
+    color: "#aaa",
     fontStyle: "italic",
   },
   inputContainer: {
     marginBottom: 12,
   },
   input: {
-    height: 50,
+    height: isNativeTV?tv.fieldHeight:50,
     borderWidth: 2,
     borderRadius: 8,
-    paddingHorizontal: 15,
-    fontSize: 16,
+    paddingHorizontal: isNativeTV?24:15,
+    fontSize: isNativeTV?tv.input:16,
     backgroundColor: "#3a3a3c",
     color: "white",
     borderColor: "transparent",

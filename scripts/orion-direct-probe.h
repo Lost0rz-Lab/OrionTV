@@ -25,6 +25,7 @@ static BOOL OrionPublicDirectURL(NSURL *url) {
 
 @interface OrionSampleTask : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic,strong) NSURLSession *session;
+@property(nonatomic,strong) NSURLSessionDataTask *task;
 @property(nonatomic,strong) NSMutableData *bytes;
 @property(nonatomic,strong) NSURL *finalURL;
 @property(nonatomic,copy) RCTPromiseResolveBlock resolve;
@@ -37,12 +38,15 @@ static BOOL OrionPublicDirectURL(NSURL *url) {
 @property(nonatomic,assign) CFTimeInterval start;
 @property(nonatomic,assign) CFTimeInterval headers;
 @property(nonatomic,assign) NSInteger status;
+- (void)cancelProbeTask;
 @end
 
 @implementation OrionSampleTask
 - (void)finish:(NSError *)error {
-  if (self.finished) return;
-  self.finished=YES;
+  @synchronized(self) {
+    if (self.finished) return;
+    self.finished=YES;
+  }
   const double elapsed=MAX(1,(CACurrentMediaTime()-self.start)*1000);
   if ((error && !self.capped) || self.status<200 || self.status>=300 ||
       !self.bytes.length || (self.manifest && self.capped)) {
@@ -58,6 +62,11 @@ static BOOL OrionPublicDirectURL(NSURL *url) {
     self.resolve(result);
   }
   [self.session finishTasksAndInvalidate];
+}
+- (void)cancelProbeTask {
+  [self finish:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]];
+  [self.task cancel];
+  [self.session invalidateAndCancel];
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
 willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
@@ -94,16 +103,48 @@ didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSe
 @end
 
 @interface OrionDirectProbe : NSObject <RCTBridgeModule>
+@property(nonatomic,strong) NSMutableDictionary<NSString *,OrionSampleTask *> *tasks;
+- (void)performSample:(NSString *)raw manifest:(BOOL)manifest token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject;
 @end
 @implementation OrionDirectProbe
 RCT_EXPORT_MODULE(OrionDirectProbe)
 + (BOOL)requiresMainQueueSetup { return NO; }
 RCT_EXPORT_METHOD(sample:(NSString *)raw manifest:(BOOL)manifest
   resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  [self performSample:raw manifest:manifest token:NSUUID.UUID.UUIDString resolver:resolve rejecter:reject];
+}
+RCT_EXPORT_METHOD(sampleCancelable:(NSString *)raw manifest:(BOOL)manifest token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  [self performSample:raw manifest:manifest token:token resolver:resolve rejecter:reject];
+}
+RCT_EXPORT_METHOD(cancelSample:(NSString *)token) {
+  OrionSampleTask *probe=nil;
+  @synchronized(self) {
+    probe=self.tasks[token];
+    if(probe)[self.tasks removeObjectForKey:token];
+  }
+  [probe cancelProbeTask];
+}
+- (void)invalidate {
+  NSArray<OrionSampleTask *> *active=nil;
+  @synchronized(self) {
+    active=self.tasks.allValues;
+    [self.tasks removeAllObjects];
+  }
+  for (OrionSampleTask *probe in active) [probe cancelProbeTask];
+}
+- (void)dealloc {
+  for (OrionSampleTask *probe in _tasks.allValues) [probe cancelProbeTask];
+}
+- (void)performSample:(NSString *)raw manifest:(BOOL)manifest token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject {
   NSURL *url=[NSURL URLWithString:raw];
   if (!OrionPublicDirectURL(url)) { reject(@"DIRECT_URL",@"Unsupported direct HTTPS URL",nil); return; }
   OrionSampleTask *probe=[OrionSampleTask new];
-  probe.resolve=resolve; probe.reject=reject; probe.manifest=manifest;
+  @synchronized(self) {
+  if(!self.tasks)self.tasks=[NSMutableDictionary new];
+  if(!token.length||self.tasks[token]){reject(@"DIRECT_TOKEN",@"Invalid probe token",nil);return;}
+  __weak OrionDirectProbe *weakSelf=self;
+  void (^cleanup)(void)=^{ OrionDirectProbe *owner=weakSelf; if(owner) @synchronized(owner){[owner.tasks removeObjectForKey:token];} };
+  probe.resolve=^(id value){cleanup();resolve(value);}; probe.reject=^(NSString *code,NSString *message,NSError *error){cleanup();reject(code,message,error);}; probe.manifest=manifest;
   probe.limit=manifest?256*1024:196*1024;
   probe.bytes=[NSMutableData data];
   NSURLSessionConfiguration *config=[NSURLSessionConfiguration ephemeralSessionConfiguration];
@@ -118,6 +159,10 @@ RCT_EXPORT_METHOD(sample:(NSString *)raw manifest:(BOOL)manifest
   [request setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
   if(!manifest)[request setValue:@"bytes=0-200703" forHTTPHeaderField:@"Range"];
   probe.start=CACurrentMediaTime();
-  [[probe.session dataTaskWithRequest:request] resume];
+  NSURLSessionDataTask *task=[probe.session dataTaskWithRequest:request];
+  probe.task=task;
+  self.tasks[token]=probe;
+  [task resume];
+  }
 }
 @end

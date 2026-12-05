@@ -1,6 +1,11 @@
+import { StyledButton } from "@/components/StyledButton";
+import {api} from "@/services/api";
+import useAuthStore from "@/stores/authStore";
+import {useSettingsStore} from "@/stores/settingsStore";
 import React, { useEffect, useRef, useCallback, memo, useMemo } from "react";
-import { StyleSheet, TouchableOpacity, BackHandler, AppState, AppStateStatus, View } from "react-native";
+import { StyleSheet, TouchableOpacity, BackHandler, AppState, AppStateStatus, View, Pressable, TVEventControl } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import {useIsFocused} from "@react-navigation/native";
 import { Video } from "expo-av";
 import { useKeepAwake } from "expo-keep-awake";
 import { ThemedView } from "@/components/ThemedView";
@@ -13,6 +18,7 @@ import { SeekingBar } from "@/components/SeekingBar";
 import VideoLoadingAnimation from "@/components/VideoLoadingAnimation";
 import useDetailStore from "@/stores/detailStore";
 import { useTVRemoteHandler } from "@/hooks/useTVRemoteHandler";
+import {TVFocusGate,isNativeTV} from "@/components/tv/TVFocusGate";
 import Toast from "react-native-toast-message";
 import usePlayerStore, { selectCurrentEpisode } from "@/stores/playerStore";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
@@ -72,6 +78,7 @@ const createResponsiveStyles = (deviceType: string) => {
 export default function PlayScreen() {
   const videoRef = useRef<Video>(null);
   const router = useRouter();
+  const routeFocused=useIsFocused();
   useKeepAwake();
 
   // 响应式布局配置
@@ -82,35 +89,28 @@ export default function PlayScreen() {
     position: positionStr,
     source: sourceStr,
     id: videoId,
-    title: videoTitle,
+    title: videoTitle,playbackToken,
   } = useLocalSearchParams<{
     episodeIndex: string;
     position?: string;
     source?: string;
     id?: string;
-    title?: string;
+    title?: string;playbackToken?:string;
   }>();
   const episodeIndex = parseInt(episodeIndexStr || "0", 10);
   const position = positionStr ? parseInt(positionStr, 10) : undefined;
 
-  const { detail } = useDetailStore();
-  const source = sourceStr || detail?.source;
-  const id = videoId || detail?.id.toString();
-  const title = videoTitle || detail?.title;
-  const {
-    isLoading,
-    showControls,
-    // showNextEpisodeOverlay,
-    initialPosition,
-    introEndTime,
-    playbackRate,
-    setVideoRef,
-    handlePlaybackStatusUpdate,
-    setShowControls,
-    // setShowNextEpisodeOverlay,
-    reset,
-    loadVideo,
-  } = usePlayerStore();
+  const routeDetail = useDetailStore(s=>s.detail);
+  const detail=usePlayerStore(s=>s.playbackDetail);
+  const playbackError=usePlayerStore(s=>s.playbackError);
+  const playbackGeneration=usePlayerStore(s=>s.playbackGeneration),currentEpisodeIndex=usePlayerStore(s=>s.currentEpisodeIndex);
+  const base=useSettingsStore(s=>s.apiBaseUrl),signedIn=useAuthStore(s=>s.isLoggedIn);
+  const sessionKey=api.sessionScopeKey;
+  const source = sourceStr || (!api.isLibreTV?routeDetail?.source:undefined);
+  const id = videoId || (!api.isLibreTV?routeDetail?.id.toString():undefined);
+  const title = videoTitle || (!api.isLibreTV?routeDetail?.title:undefined);
+  const isLoading=usePlayerStore(s=>s.isLoading),showControls=usePlayerStore(s=>s.showControls),initialPosition=usePlayerStore(s=>s.initialPosition),introEndTime=usePlayerStore(s=>s.introEndTime),playbackRate=usePlayerStore(s=>s.playbackRate);
+  const setVideoRef=usePlayerStore(s=>s.setVideoRef),handlePlaybackStatusUpdate=usePlayerStore(s=>s.handlePlaybackStatusUpdate),setShowControls=usePlayerStore(s=>s.setShowControls),reset=usePlayerStore(s=>s.reset),loadVideo=usePlayerStore(s=>s.loadVideo);
   const currentEpisode = usePlayerStore(selectCurrentEpisode);
 
   // 使用Video事件处理hook
@@ -126,7 +126,10 @@ export default function PlayScreen() {
   });
 
   // TV遥控器处理 - 总是调用hook，但根据设备类型决定是否使用结果
-  const tvRemoteHandler = useTVRemoteHandler();
+  const progressFocused=useRef(false);
+  const modalOpen=usePlayerStore(s=>s.showEpisodeModal||s.showSourceModal||s.showSpeedModal);
+  const tvRemoteHandler = useTVRemoteHandler(progressFocused,routeFocused);
+  const onProgressFocus=useCallback((focused:boolean)=>{progressFocused.current=focused;},[]);
 
   // 优化的动态样式 - 使用useMemo避免重复计算
   const dynamicStyles = useMemo(() => createResponsiveStyles(deviceType), [deviceType]);
@@ -138,7 +141,7 @@ export default function PlayScreen() {
     setVideoRef(videoRef);
     if (source && id && title) {
       logger.info(`[PERF] Calling loadVideo with episodeIndex: ${episodeIndex}, position: ${position}`);
-      loadVideo({ source, id, episodeIndex, position, title });
+      loadVideo({ source, id, episodeIndex, position, title,playbackToken });
     } else {
       logger.info(`[PERF] Missing required params - source: ${!!source}, id: ${!!id}, title: ${!!title}`);
     }
@@ -150,7 +153,7 @@ export default function PlayScreen() {
       logger.info(`[PERF] PlayScreen unmounting - calling reset()`);
       reset(); // Reset state when component unmounts
     };
-  }, [episodeIndex, source, position, setVideoRef, reset, loadVideo, id, title]);
+  }, [episodeIndex, source, position, setVideoRef, reset, loadVideo, id, title,playbackToken]);
 
   // 优化的屏幕点击处理
   const onScreenPress = useCallback(() => {
@@ -161,10 +164,18 @@ export default function PlayScreen() {
     }
   }, [deviceType, tvRemoteHandler, setShowControls, showControls]);
 
+  useEffect(()=>{
+    const state=usePlayerStore.getState();
+    if((state.playbackScope&&!state.isPlaybackScopeCurrent())||(api.isLibreTV&&!signedIn)){
+      void videoRef.current?.unloadAsync().catch(()=>{});reset();router.back();
+    }
+  },[base,signedIn,sessionKey,reset,router]);
+
   useEffect(() => {
     const handleAppStateChange = (nextAppState: AppStateStatus) => {
       if (nextAppState === "background" || nextAppState === "inactive") {
-        videoRef.current?.pauseAsync();
+        usePlayerStore.getState()._savePlayRecord({}, {immediate:true});
+        void videoRef.current?.pauseAsync().catch(()=>{});
       }
     };
 
@@ -176,8 +187,18 @@ export default function PlayScreen() {
   }, []);
 
   useEffect(() => {
+    if(!routeFocused)return;
+    if(isNativeTV)TVEventControl.enableTVMenuKey();
     const backAction = () => {
+      if(isNativeTV&&useAuthStore.getState().isLoginModalVisible)return true;
+      if(isNativeTV){
+        const state=usePlayerStore.getState();
+        if(state.showEpisodeModal){state.setShowEpisodeModal(false);return true;}
+        if(state.showSourceModal){state.setShowSourceModal(false);return true;}
+        if(state.showSpeedModal){state.setShowSpeedModal(false);return true;}
+      }
       if (showControls) {
+        progressFocused.current=false;
         setShowControls(false);
         return true;
       }
@@ -187,19 +208,21 @@ export default function PlayScreen() {
 
     const backHandler = BackHandler.addEventListener("hardwareBackPress", backAction);
 
-    return () => backHandler.remove();
-  }, [showControls, setShowControls, router]);
+    return () => {backHandler.remove();if(isNativeTV)TVEventControl.disableTVMenuKey();};
+  }, [showControls, setShowControls, router,routeFocused]);
 
   useEffect(() => {
     let timeoutId: NodeJS.Timeout | null = null;
 
     if (isLoading) {
+      const generation=playbackGeneration;
       timeoutId = setTimeout(() => {
-        if (usePlayerStore.getState().isLoading) {
-          usePlayerStore.setState({ isLoading: false });
-          Toast.show({ type: "error", text1: "播放超时，请重试" });
+        const state=usePlayerStore.getState();
+        if(state.isLoading&&state.playbackGeneration===generation){
+          state.failPlayback(generation,"播放超时，请重试");
+          void videoRef.current?.unloadAsync().catch(()=>{});
         }
-      }, 60000); // 1 minute
+      },60000);
     }
 
     return () => {
@@ -207,28 +230,23 @@ export default function PlayScreen() {
         clearTimeout(timeoutId);
       }
     };
-  }, [isLoading]);
+  }, [isLoading,playbackGeneration]);
 
-  if (!detail) {
+  if (!detail && !playbackError) {
     return <VideoLoadingAnimation showProgressBar />;
   }
 
-  return (
-    <ThemedView focusable style={dynamicStyles.container}>
-      <TouchableOpacity
-        activeOpacity={1}
-        style={dynamicStyles.videoContainer}
-        onPress={onScreenPress}
-        disabled={deviceType !== "tv" && showControls} // 移动端和平板端在显示控制条时禁用触摸
-      >
+  const videoContent=(
+    <>
+
         {/* 条件渲染Video组件：只有在有有效URL时才渲染 */}
-        {currentEpisode?.url ? (
-          <Video ref={videoRef} style={dynamicStyles.videoPlayer} {...videoProps} />
+        {playbackError ? <View style={dynamicStyles.loadingContainer}><StyledButton text={playbackError+" · 返回"} onPress={()=>router.back()} />{detail&&usePlayerStore.getState().playbackSources.length>1&&<StyledButton text="选择其他片源" onPress={()=>usePlayerStore.getState().setShowSourceModal(true)} />}<StyledButton text="重试" onPress={()=>{const state=usePlayerStore.getState();if(api.isLibreTV){if(state.playbackTarget)void state.retryPlayback();else router.back();}else if(source&&id&&title)void loadVideo({source,id,title,episodeIndex,position});}} /></View> : currentEpisode?.url ? (
+          <TVFocusGate blocked={isNativeTV} style={dynamicStyles.videoPlayer}><Video key={JSON.stringify([playbackGeneration,currentEpisodeIndex,currentEpisode.url])} ref={videoRef} style={dynamicStyles.videoPlayer} {...videoProps} /></TVFocusGate>
         ) : (
           <LoadingContainer style={dynamicStyles.loadingContainer} currentEpisode={currentEpisode} />
         )}
 
-        {showControls && deviceType === "tv" && (
+        {!isNativeTV && showControls && deviceType === "tv" && (
           <PlayerControls showControls={showControls} setShowControls={setShowControls} />
         )}
 
@@ -242,7 +260,17 @@ export default function PlayScreen() {
         )}
 
         {/* <NextEpisodeOverlay visible={showNextEpisodeOverlay} onCancel={() => setShowNextEpisodeOverlay(false)} /> */}
-      </TouchableOpacity>
+    </>
+  );
+  return (
+    <ThemedView focusable={!isNativeTV} style={dynamicStyles.container}>
+      <TVFocusGate blocked={modalOpen} style={StyleSheet.absoluteFillObject}>
+      {isNativeTV
+        ? <View style={dynamicStyles.videoContainer}>{videoContent}</View>
+        : <TouchableOpacity style={dynamicStyles.videoContainer} activeOpacity={1} onPress={onScreenPress} disabled={deviceType!=="tv"&&showControls}>{videoContent}</TouchableOpacity>}
+      {isNativeTV&&!showControls&&!modalOpen&&!playbackError&&<Pressable style={StyleSheet.absoluteFillObject} focusable hasTVPreferredFocus onPress={onScreenPress} accessibilityLabel="播放或暂停，显示控制栏" />}
+      {isNativeTV&&showControls&&!playbackError&&<PlayerControls showControls={showControls} setShowControls={setShowControls} onProgressFocus={onProgressFocus}/>}
+      </TVFocusGate>
 
       <EpisodeSelectionModal />
       <SourceSelectionModal />

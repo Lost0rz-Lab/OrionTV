@@ -28,7 +28,7 @@ const getRemotePageHTML = () => {
     </div>
     <script>
       window.addEventListener('DOMContentLoaded', () => {
-        fetch('/handshake', { method: 'POST' }).catch(err => logger.info('Handshake failed:', err));
+        fetch('/handshake', { method: 'POST' }).catch(err => console.warn('Handshake failed:', err));
       });
       function send() {
         const input = document.getElementById("text");
@@ -39,7 +39,7 @@ const getRemotePageHTML = () => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ message: value })
           })
-          .catch(err => logger.info('Message send failed:', err));
+          .catch(err => console.warn('Message send failed:', err));
           input.value = '';
         }
       }

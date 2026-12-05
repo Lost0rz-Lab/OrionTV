@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { NativeModules } from "react-native";
+import { sameMediaTitle } from "@/utils/tvMediaIdentity";
 
 // region: --- Interface Definitions ---
 export interface DoubanItem {
@@ -36,6 +37,8 @@ export interface VideoDetail {
   source_name: string;
   desc?: string;
   type?: string;
+  type_name?: string;
+  directEpisodes?: (string|null)[];
   year?: string;
   area?: string;
   director?: string;
@@ -64,6 +67,8 @@ export interface Favorite {
   total_episodes: number;
   search_title: string;
   year: string;
+  mediaType?: "movie" | "tv";
+  doubanId?: string;
   save_time?: number;
 }
 
@@ -96,6 +101,10 @@ export interface ServerConfig {
   Capabilities?: {doubanDetail?:boolean;directEpisodes?:boolean;mediaArtwork?:boolean};
 }
 
+export const ORION_APP_VERSION = "1.3.14";
+export const ORION_USER_AGENT = `OrionTV/${ORION_APP_VERSION}`;
+
+let nativeRequestSequence=0;
 export class API {
   public baseURL: string = "";
 
@@ -118,7 +127,17 @@ export class API {
   private notifiedEpoch = -1;
   private get nativeTransport() { return this.isLibreTV ? NativeModules.OrionSessionCookies : undefined; }
   private authEpoch = 0;
-  private readonly libreTVUserAgent = "OrionTV/1.3.14";
+  public get sessionScopeKey(){return JSON.stringify([this.baseURL,this.authEpoch]);}
+  private searchSnapshots=new Map<string,{at:number;results:SearchResult[]}>();
+  private searchGeneration=0;
+  private pendingNativeCancels=new Set<()=>void>();
+  private cancelNativeRequests(){for(const cancel of this.pendingNativeCancels)cancel();this.pendingNativeCancels.clear();}
+  public readSearchSnapshot(query:string):SearchResult[]|undefined{
+    const key=JSON.stringify([this.sessionScopeKey,query.trim()]),hit=this.searchSnapshots.get(key);
+    if(!hit||Date.now()-hit.at>=45000){this.searchSnapshots.delete(key);return;}
+    return hit.results.map(x=>({...x,episodes:[...x.episodes],directEpisodes:x.directEpisodes?[...x.directEpisodes]:undefined}));
+  }
+  private readonly libreTVUserAgent = ORION_USER_AGENT;
   public get isLibreTV(): boolean {
     try { return new URL(this.baseURL).pathname.replace(/\/$/, "") === "/orion"; }
     catch { return false; }
@@ -127,7 +146,7 @@ export class API {
   public setBaseUrl(url: string) {
     if (this.baseURL !== url) {
       this.nativeCookie = ""; this.cookieLoaded = false; this.persistedCookie = "";
-      this.persistenceStatus = "unknown"; this.authEpoch++;
+      this.persistenceStatus = "unknown"; this.authEpoch++;this.searchSnapshots.clear();this.cancelNativeRequests();
     }
     this.baseURL = url;
   }
@@ -209,7 +228,7 @@ export class API {
     this.nativeCookie = "";
     this.cookieLoaded = true;
     this.persistedCookie = "";
-    const nextEpoch = ++this.authEpoch;
+    this.searchSnapshots.clear();this.cancelNativeRequests();const nextEpoch = ++this.authEpoch;
     void this.persist(base, "", nextEpoch);
     return true;
   }
@@ -269,16 +288,20 @@ export class API {
     const signal = options.signal;
     if (signal?.aborted) throw new Error("REQUEST_CANCELLED");
     const cookie = path === "/api/login" || path === "/api/server-config" ? "" : this.nativeCookie;
-    const pending = bridge.requestJSON(base, path, options.method || "GET",
-      typeof options.body === "string" ? options.body : "", cookie);
+    const token="api-"+(++nativeRequestSequence);
+    const cancellable=typeof bridge.requestJSONCancelable==="function"&&typeof bridge.cancelJSON==="function";
+    const args:[string,string,string,string,string]=[base,path,options.method||"GET",typeof options.body==="string"?options.body:"",cookie];
+    const pending = cancellable?bridge.requestJSONCancelable(...args,token):bridge.requestJSON(...args);
     const abort = () => {};
     let onAbort = abort;
     try {
       const raw = await Promise.race([
         pending,
         new Promise<never>((_, reject) => {
-          onAbort = () => reject(new Error("REQUEST_CANCELLED"));
-          signal?.addEventListener("abort", onAbort);
+          onAbort = () => {if(cancellable)try{bridge.cancelJSON(token);}catch{} reject(new Error("REQUEST_CANCELLED"));};
+          this.pendingNativeCancels.add(onAbort);
+          signal?.addEventListener("abort", onAbort,{once:true});
+          if(signal?.aborted)onAbort();
         }),
       ]);
       if (signal?.aborted) throw new Error("REQUEST_CANCELLED");
@@ -289,7 +312,7 @@ export class API {
         headers: { get: (name: string) => name.toLowerCase() === "set-cookie" ? raw.sessionCookie || null : null },
         json: async () => JSON.parse(raw.body),
       } as Response;
-    } finally { signal?.removeEventListener("abort", onAbort); }
+    } finally { this.pendingNativeCancels.delete(onAbort);signal?.removeEventListener("abort", onAbort); }
   }
 
   public setSessionRestorer(restorer: (() => Promise<boolean>) | null) {
@@ -316,21 +339,26 @@ export class API {
     }
     // Bound authentication requests, including stalled native network operations.
     const authRequest = this.isLibreTV && ["/api/login", "/api/session", "/api/server-config"].includes(url);
+    const nativeRequest = this.isLibreTV && Boolean(this.nativeTransport?.requestJSON);
     let response: Response;
-    if (authRequest) {
+    if (authRequest || nativeRequest) {
+      const timeoutMs = authRequest ? 15000 : 20000;
+      const timeoutMessage = authRequest ? "认证请求超时（15 秒），请检查网络后重试" : "请求超时（20 秒），请检查网络后重试";
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const cancel=()=>controller.abort();options.signal?.addEventListener("abort",cancel,{once:true});if(options.signal?.aborted)cancel();
       try {
         response = await Promise.race([
           this.send(base, url, { ...options, signal: controller.signal }),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
-              reject(new Error("认证请求超时（15 秒），请检查网络后重试"));
+              reject(new Error(timeoutMessage));
               controller.abort();
-            }, 15000);
+            }, timeoutMs);
           })
         ]);
       } finally {
+        options.signal?.removeEventListener("abort",cancel);
         if (timer !== undefined) clearTimeout(timer);
       }
     } else {
@@ -389,7 +417,7 @@ export class API {
   }
 
   async login(username?: string | undefined, password?: string): Promise<{ ok: boolean }> {
-    if (this.isLibreTV) { this.authEpoch++; this.nativeCookie = ""; this.cookieLoaded = true; this.persistedCookie = ""; }
+    if (this.isLibreTV) { this.authEpoch++;this.searchSnapshots.clear();this.cancelNativeRequests(); this.nativeCookie = ""; this.cookieLoaded = true; this.persistedCookie = ""; }
     const base = this.baseURL, epoch = this.authEpoch;
     const response = await this._fetch("/api/login", {
       method: "POST",
@@ -414,7 +442,7 @@ export class API {
 
   async logout(): Promise<{ ok: boolean }> {
     const base = this.baseURL;
-    if (this.isLibreTV) this.authEpoch++;
+    if (this.isLibreTV) {this.authEpoch++;this.searchSnapshots.clear();this.cancelNativeRequests();}
     const epoch = this.authEpoch;
     try {
       const response = await this._fetch("/api/logout", { method: "POST" });
@@ -539,7 +567,9 @@ export class API {
     onProgress?: (items: SearchResult[]) => void): Promise<{ results: SearchResult[]; partial?: boolean }> {
     const url = `/api/search?q=${encodeURIComponent(query)}`;
     if (!this.isLibreTV) return (await this._fetch(url, { signal })).json();
-    const base = this.baseURL;
+    const base = this.baseURL,session=this.sessionScopeKey;
+    const snapshotKey=JSON.stringify([session,query.trim()]),generation=++this.searchGeneration;
+    this.searchSnapshots.delete(snapshotKey);
     const results = new Map<string, SearchResult>();
     const cursors = new Set<string>();
     const pending: { source: string; page: number }[] = [];
@@ -547,7 +577,7 @@ export class API {
     let cursor: string | null = "0", partial = false;
     const assertActive = () => {
       if (signal?.aborted) throw new Error("SEARCH_CANCELLED");
-      if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
+      if (base !== this.baseURL||session!==this.sessionScopeKey) throw new Error("SERVER_CHANGED");
     };
     const append = (items: SearchResult[]) => {
       assertActive();
@@ -584,39 +614,44 @@ export class API {
       cursor = typeof page.nextCursor === "string" ? page.nextCursor : null;
       if (cursors.size >= 84 && cursor) { partial = true; break; }
     } while (cursor !== null);
-    while (pending.length) {
-      assertActive();
-      const batch = pending.splice(0, 3);
-      const pages = await Promise.all(batch.map(async task => {
-        try {
-          const path = "/api/search/one?q=" + encodeURIComponent(query) +
-            "&resourceId=" + encodeURIComponent(task.source) + "&page=" + task.page;
-          const page = await (await this._fetch(path, { signal })).json();
-          return { task, page };
-        } catch (error) {
-          assertActive();
-          if (error instanceof Error && error.message === "UNAUTHORIZED") throw error;
-          return { task, page: null };
+    // Independent workers publish completed pages immediately and refill their own slots.
+    // Fatal failures stop the whole pagination phase, including already running requests.
+    const pageController=new AbortController();
+    const abortPages=()=>pageController.abort();
+    signal?.addEventListener("abort",abortPages,{once:true});if(signal?.aborted)abortPages();
+    const worker=async()=>{
+      try{
+        while(pending.length&&!pageController.signal.aborted){
+          assertActive();const task=pending.shift()!;
+          let page;
+          try{
+            const path="/api/search/one?q="+encodeURIComponent(query)+"&resourceId="+encodeURIComponent(task.source)+"&page="+task.page;
+            page=await (await this._fetch(path,{signal:pageController.signal})).json();
+            if(!Array.isArray(page.results))throw Error("INVALID_SEARCH_RESPONSE");
+          }catch(error){
+            assertActive();if(pageController.signal.aborted)return;
+            if(error instanceof Error&&error.message==="UNAUTHORIZED")throw error;
+            partial=true;continue;
+          }
+          if(pageController.signal.aborted)return;
+          append(page.results as SearchResult[]);partial||=Boolean(page.truncated);
+          if(page.nextPage!=null){if(page.nextPage<=task.page)partial=true;else enqueue(task.source,page.nextPage);}
         }
-      }));
-      for (const { task, page } of pages) {
-        if (!page) { partial = true; continue; }
-        append(page.results as SearchResult[]);
-        partial ||= Boolean(page.truncated);
-        if (page.nextPage != null) {
-          if (page.nextPage <= task.page) partial = true;
-          else enqueue(task.source, page.nextPage);
-        }
-      }
-    }
-    return { results: Array.from(results.values()), partial };
+      }catch(error){abortPages();throw error;}
+    };
+    try{await Promise.all([worker(),worker(),worker()]);}
+    finally{abortPages();signal?.removeEventListener("abort",abortPages);}
+    assertActive();
+    const found=Array.from(results.values());
+    if(generation===this.searchGeneration&&!partial&&found.length<=1000&&found.every(x=>Array.isArray(x.episodes))){this.searchSnapshots.set(snapshotKey,{at:Date.now(),results:found.map(x=>({...x,episodes:[...x.episodes],directEpisodes:x.directEpisodes?[...x.directEpisodes]:undefined}))});while(this.searchSnapshots.size>6)this.searchSnapshots.delete(this.searchSnapshots.keys().next().value!);}
+    return { results:found, partial };
   }
 
   async searchVideo(query: string, resourceId: string, signal?: AbortSignal): Promise<{ results: SearchResult[] }> {
     const url = `/api/search/one?q=${encodeURIComponent(query)}&resourceId=${encodeURIComponent(resourceId)}`;
     const response = await this._fetch(url, { signal });
     const { results } = await response.json();
-    return { results: results.filter((item: any) => item.title === query )};
+    return { results: results.filter((item: any) => sameMediaTitle(item?.title, query)) };
   }
 
   async getResources(signal?: AbortSignal): Promise<ApiSite[]> {

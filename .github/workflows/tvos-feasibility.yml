@@ -2,7 +2,7 @@ name: tvOS feasibility
 
 on:
   push:
-    branches: [ci/tvos-feasibility]
+    branches: [ci/tvos-feasibility, feat/cinematic-ui-v2, fix/tvos-v25-stability-performance, fix/tvos-catalog-recovery-layout, fix/tvos-association-multiple-sources, fix/tvos-focus-ux-v26]
   workflow_dispatch:
 
 permissions:
@@ -13,6 +13,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Draft-branch code gate uses only GitHub-hosted infrastructure; no secrets or private runner access.
+  static-regression:
+    if: github.repository == 'Lost0rz-Lab/OrionTV' && (github.ref == 'refs/heads/feat/cinematic-ui-v2' || github.ref == 'refs/heads/fix/tvos-v25-stability-performance' || github.ref == 'refs/heads/fix/tvos-catalog-recovery-layout' || github.ref == 'refs/heads/fix/tvos-association-multiple-sources' || github.ref == 'refs/heads/fix/tvos-focus-ux-v26') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: corepack enable && corepack prepare yarn@1.22.22 --activate
+      - run: yarn install --frozen-lockfile --non-interactive
+      - run: ./node_modules/.bin/tsc --noEmit
+      - run: ./node_modules/.bin/jest --ci --runInBand --no-cache
+      - run: python3 -m py_compile scripts/patch-tvos-scene.py scripts/tvos-auth-fixture.py
   tvos:
     if: github.repository == 'Lost0rz-Lab/OrionTV' && github.ref == 'refs/heads/ci/tvos-feasibility' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on:
@@ -64,8 +82,10 @@ jobs:
           python3 -c 'import json; d=json.load(open("evidence/available-devices.json"))["devices"]; assert any("tvOS" in k and any(x.get("isAvailable") and "Apple TV" in x["name"] for x in v) for k,v in d.items()), "No available Apple TV simulator"'
       - name: Install locked JavaScript dependencies
         run: yarn install --frozen-lockfile --non-interactive
-      - name: Verify LibreTV client contract
-        run: ./node_modules/.bin/jest --ci --runInBand --no-cache services/__tests__/libretv-api.test.ts stores/__tests__/settingsStore.test.ts stores/__tests__/detailStore.test.ts utils/__tests__/tvNavigation.test.ts services/__tests__/directBenchmark.test.ts
+      - name: TypeScript full repository
+        run: ./node_modules/.bin/tsc --noEmit
+      - name: Verify LibreTV client contract and full regression
+        run: ./node_modules/.bin/jest --ci --runInBand --no-cache
       - name: Generate native project
         run: |
           set -euo pipefail

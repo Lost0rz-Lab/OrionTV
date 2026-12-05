@@ -11,6 +11,14 @@ export function verticalTarget(rows: FocusRow[], slot: FocusSlot, direction: -1 
   return undefined;
 }
 export const slotKey = (slot: FocusSlot) => slot.row + ":" + slot.index;
+// Prefer the intended column, otherwise a mounted cell in the adjacent row.
+// If the entire row is virtualized, leave native focus traversal in control.
+export function verticalMountedTarget(rows:FocusRow[],slot:FocusSlot,direction:-1|1,nodes:Record<string,number>):number|undefined{
+ const next=verticalTarget(rows,slot,direction);if(!next)return;
+ const exact=nodes[slotKey(next)];if(exact!==undefined)return exact;
+ const count=rows.find(r=>r.key===next.row)?.count||0;
+ for(let i=0;i<count;i++){const tag=nodes[slotKey({row:next.row,index:i})];if(tag!==undefined)return tag;}
+}
 
 export type Shelf = { key: string; title: string; type: "movie" | "tv"; tag: string };
 export const SHELVES: Shelf[] = [

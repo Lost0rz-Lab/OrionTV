@@ -14,6 +14,7 @@ interface RemoteControlState {
   showModal: (targetPage?: string) => void;
   hideModal: () => void;
   lastMessage: string | null;
+  messageNonce: number;
   targetPage: string | null;
   setMessage: (message: string, targetPage?: string) => void;
   clearMessage: () => void;
@@ -25,6 +26,7 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
   error: null,
   isModalVisible: false,
   lastMessage: null,
+  messageNonce: 0,
   targetPage: null,
 
   startServer: async () => {
@@ -35,12 +37,15 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
       onMessage: (message: string) => {
         logger.debug('Received message:', message);
         const currentState = get();
-        // Use the current targetPage from the store
-        set({ lastMessage: message, targetPage: currentState.targetPage });
+        set({
+          lastMessage: message,
+          messageNonce: currentState.messageNonce + 1,
+          targetPage: currentState.targetPage,
+        });
       },
       onHandshake: () => {
         logger.debug('Handshake successful');
-        set({ isModalVisible: false })
+        set({ isModalVisible: false });
       },
     });
     try {
@@ -65,7 +70,11 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
   hideModal: () => set({ isModalVisible: false, targetPage: null }),
 
   setMessage: (message: string, targetPage?: string) => {
-    set({ lastMessage: `${message}_${Date.now()}`, targetPage });
+    set((state) => ({
+      lastMessage: message,
+      messageNonce: state.messageNonce + 1,
+      targetPage: targetPage ?? state.targetPage,
+    }));
   },
 
   clearMessage: () => {

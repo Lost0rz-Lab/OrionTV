@@ -25,6 +25,10 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   mediaType?: "movie"|"tv";
   doubanId?: string;
   sourceName?: string;
+  searchWork?: boolean;
+  createHandoff?:()=>string;
+  onWorkSelect?:()=>void;
+  workSummary?: string;
   progress?: number; // 播放进度，0-1之间的小数
   playTime?: number; // 播放时间 in ms
   episodeIndex?: number; // 剧集索引
@@ -46,6 +50,10 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       mediaType,
       doubanId,
       sourceName,
+      searchWork,
+      createHandoff,
+      onWorkSelect,
+      workSummary,
       progress,
       episodeIndex,
       totalEpisodes,
@@ -59,7 +67,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
     const router = useRouter();
     const focusTarget = useTVFocusTarget(ref);
     const [isFocused, setIsFocused] = useState(false);
-    const [fadeAnim] = useState(new Animated.Value(0));
+    const fadeAnim = useRef(new Animated.Value(1)).current;
 
     const longPressTriggered = useRef(false);
 
@@ -76,6 +84,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
         longPressTriggered.current = false;
         return;
       }
+      if(onWorkSelect){onWorkSelect();return;}
       // 如果有播放进度，直接转到播放页面
       if (progress !== undefined && episodeIndex !== undefined) {
         router.push({
@@ -85,7 +94,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
       } else {
         router.push({
           pathname: "/detail",
-          params: { source, q: title, ...(source !== "douban" ? { id } : {doubanId:doubanId||"",mediaType:mediaType||"",year:year||"",catalogPoster:poster}) },
+          params: { source, q: title, ...(source !== "douban" ? { id, ...(searchWork?{workSelection:"1",mediaType:mediaType||"",year:year||"",catalogPoster:poster,...(createHandoff?{candidateToken:createHandoff()}:{})}:{}) } : {doubanId:doubanId||"",mediaType:mediaType||"",year:year||"",catalogPoster:poster}) },
         });
       }
     };
@@ -110,13 +119,10 @@ const VideoCard = forwardRef<View, VideoCardProps>(
     }, [scale]);
 
     useEffect(() => {
-      Animated.timing(fadeAnim, {
-        toValue: 1,
-        duration: 400,
-        delay: Math.random() * 200, // 随机延迟创造交错效果
-        useNativeDriver: true,
-      }).start();
-    }, [fadeAnim]);
+      // Do not delay every poster by a random entrance animation on tvOS.
+      fadeAnim.setValue(1);
+      return ()=>{fadeAnim.stopAnimation();scale.stopAnimation();};
+    }, [fadeAnim,scale]);
 
     const handleLongPress = () => {
       // Only allow long press for items with progress (play records)
@@ -184,7 +190,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           delayLongPress={1000}
         >
           <View style={styles.card}>
-            <Image source={api.getImageSource(poster)} resizeMode="contain" style={styles.poster}/>
+            <Image source={api.getImageSource(poster)} resizeMode="cover" style={styles.poster}/>
             {isFocused && (
               <View style={styles.overlay}>
                 {isContinueWatching && (
@@ -222,6 +228,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           </View>
           <View style={styles.infoContainer}>
             <ThemedText numberOfLines={1}>{title}</ThemedText>
+            {workSummary&&<ThemedText numberOfLines={2} style={styles.continueLabel}>{workSummary}</ThemedText>}
             {isContinueWatching && (
               <View style={styles.infoRow}>
                 <ThemedText style={styles.continueLabel}>

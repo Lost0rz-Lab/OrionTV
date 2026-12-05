@@ -1,8 +1,12 @@
 jest.mock("@react-native-async-storage/async-storage",()=>({getItem:jest.fn(async()=>null),setItem:jest.fn(async()=>{}),removeItem:jest.fn(async()=>{})}));
 jest.mock("../storageConfig",()=>({storageConfig:{scope:"test",scopedKey:(key:string)=>"test:"+key}}));
 jest.mock("../api",()=>({api:{isLibreTV:true}}));
+jest.mock("react-native",()=>({Platform:{isTV:true},NativeModules:{OrionDirectProbe:{sample:jest.fn()}}}));
 
-import {parsePlaylist,safeDirectURL,sampleLabel} from "../directBenchmark";
+import {benchmarkDirect,createDirectBenchmarkSession,parsePlaylist,safeDirectURL,sampleLabel,sourceSampleKey} from "../directBenchmark";
+import {NativeModules} from "react-native";
+import {rankDirect} from "../../hooks/useDirectSamples";
+import type {SearchResult} from "../api";
 test("direct samples never use the proxy endpoint or a private literal address",()=>{
   for(const url of ["http://cdn.example.com/a.m3u8","https://127.0.0.1/a.m3u8",
     "https://10.0.0.3/a.m3u8","https://user:pass@cdn.example.com/a.m3u8",
@@ -26,4 +30,41 @@ test("speed display distinguishes actual sampled throughput from failure and sma
   expect(sampleLabel({status:"ok",responseMs:120,at:1})).toBe("120ms · 样本过小");
   expect(sampleLabel({status:"failed",at:1})).toBe("直连失败");
   expect(sampleLabel({status:"unavailable",at:1})).toBe("无 HTTPS 直连");
+});
+
+const directItem=(id:string)=>({source:"test",id,title:"fixture",episodes:["https://cdn.example.com/"+id+".mp4"],directEpisodes:["https://cdn.example.com/"+id+".mp4"]} as SearchResult);
+test("new visit or manual refresh samples again; discovery updates reuse same session",async()=>{
+ const native=NativeModules.OrionDirectProbe.sample as jest.Mock;
+ native.mockReset().mockResolvedValue({bytes:196608,elapsedMs:100,responseMs:20,url:"https://cdn.example.com/a.mp4"});
+ const item=directItem("a"),first=createDirectBenchmarkSession();
+ await Promise.all([benchmarkDirect(item,0,undefined,first),benchmarkDirect(item,0,undefined,first)]);
+ await benchmarkDirect(item,0,undefined,first);
+ expect(native).toHaveBeenCalledTimes(1);
+ await benchmarkDirect(item,0,undefined,createDirectBenchmarkSession());
+ expect(native).toHaveBeenCalledTimes(2);
+});
+test("direct sorting updates with fresh results and leaves unsampled and failed sources behind",()=>{
+ const a=directItem("a"),b=directItem("b"),c=directItem("c"),d=directItem("d"),e=directItem("e");
+ const at=Date.now(),samples={
+  [sourceSampleKey(a)]:{status:"ok" as const,speedMBps:1,responseMs:20,at},
+  [sourceSampleKey(b)]:{status:"ok" as const,speedMBps:5,responseMs:40,at},
+  [sourceSampleKey(d)]:{status:"failed" as const,at},
+  [sourceSampleKey(e)]:{status:"ok" as const,responseMs:10,at}};
+ expect(rankDirect([a,c,d,e,b],samples,0)).toEqual([b,a,e,c,d]);
+ expect(rankDirect([a,c,d,e,b],{...samples,[sourceSampleKey(c)]:{status:"ok",speedMBps:8,at}},0)).toEqual([c,b,a,e,d]);
+});
+
+test("cancelled native probe releases the slot and is not cached",async()=>{
+ const bridge=NativeModules.OrionDirectProbe;
+ let rejectPending!:(e:Error)=>void;
+ bridge.sampleCancelable=jest.fn(()=>new Promise((_resolve,reject)=>{rejectPending=reject;}));
+ bridge.cancelSample=jest.fn(()=>rejectPending(Error("cancelled")));
+ const c=new AbortController(),session=createDirectBenchmarkSession(),item=directItem("cancel");
+ try{
+   const pending=benchmarkDirect(item,0,c.signal,session);
+   c.abort();
+   await expect(pending).resolves.toMatchObject({status:"unavailable"});
+   expect(bridge.cancelSample).toHaveBeenCalledTimes(1);
+   expect(session.memory.size).toBe(0);expect(session.inflight.size).toBe(0);
+ }finally{delete bridge.sampleCancelable;delete bridge.cancelSample;}
 });

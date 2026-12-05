@@ -2,40 +2,61 @@
 """Version-scoped tvOS 27 scene bridge for the locked Expo 51/RN 0.74 stack.
 
 Run after clean Expo prebuild, before CocoaPods. Never patch Android or iOS.
+Idempotent across both node_modules and ios/OrionTV so local repeat builds work.
 The React/Expo delegate still creates the bridge, root view and controller once.
 The scene owns the actual UIWindow and attaches that existing controller.
 """
 import json
 from pathlib import Path
 import plistlib
+import re
+import runpy
 
-rn = Path("node_modules/react-native")
+root = Path(__file__).resolve().parent.parent
+pkg_version = json.loads((root / "package.json").read_text())["version"]
+app_json_version = json.loads((root / "app.json").read_text())["expo"].get("version", pkg_version)
+assert pkg_version == app_json_version, f"Version mismatch: package.json={pkg_version} vs app.json={app_json_version}"
+app_version = pkg_version
+
+rn = root / "node_modules/react-native"
 assert json.loads((rn / "package.json").read_text())["version"] == "0.74.2-0"
-native = Path("ios/OrionTV")
+native = root / "ios/OrionTV"
 delegate = native / "AppDelegate.mm"
 plist = native / "Info.plist"
 rn_delegate = rn / "Libraries/AppDelegate/RCTAppDelegate.mm"
 
-def once(text, old, new):
+
+def patch_once(text, old, new, marker=None):
+    check = marker if marker is not None else new
+    if check in text:
+        return text
     if text.count(old) != 1:
         raise RuntimeError("Unexpected locked native source: " + old[:100])
     return text.replace(old, new, 1)
 
+
 source = rn_delegate.read_text()
 # Retain the native setup and Expo customizations, but never create a legacy
 # UIWindow for tvOS. The application-level root controller survives reconnect.
-source = once(source,
+source = patch_once(
+    source,
     "  self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];",
-    "#if !TARGET_OS_TV\n  self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];\n#endif")
-source = once(source,
+    "#if !TARGET_OS_TV\n  self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];\n#endif",
+)
+source = patch_once(
+    source,
     "  self.window.rootViewController = rootViewController;",
     "#if TARGET_OS_TV\n"
     "  objc_setAssociatedObject(self, @selector(orionAttachWindowScene:), rootViewController, OBJC_ASSOCIATION_RETAIN_NONATOMIC);\n"
-    "#else\n  self.window.rootViewController = rootViewController;\n#endif")
-source = once(source,
+    "#else\n  self.window.rootViewController = rootViewController;\n#endif",
+)
+source = patch_once(
+    source,
     "  self.window.windowScene.delegate = self;\n  [self.window makeKeyAndVisible];",
-    "#if !TARGET_OS_TV\n  self.window.windowScene.delegate = self;\n  [self.window makeKeyAndVisible];\n#endif")
-source = once(source,
+    "#if !TARGET_OS_TV\n  self.window.windowScene.delegate = self;\n  [self.window makeKeyAndVisible];\n#endif",
+)
+source = patch_once(
+    source,
     "- (void)applicationDidEnterBackground:(UIApplication *)application",
     """#if TARGET_OS_TV
 - (UIWindow *)orionAttachWindowScene:(UIWindowScene *)scene
@@ -54,12 +75,14 @@ source = once(source,
 }
 #endif
 
-- (void)applicationDidEnterBackground:(UIApplication *)application""")
+- (void)applicationDidEnterBackground:(UIApplication *)application""",
+    marker="- (UIWindow *)orionAttachWindowScene:(UIWindowScene *)scene",
+)
 
 # The locked Expo AV implementation supplies all shared cookies and arbitrary HTTP
 # headers to AVURLAsset. For the LibreTV adapter, use the public scoped cookie
 # option instead of an unscoped Cookie header, including HLS child requests.
-expo_av = Path("node_modules/expo-av")
+expo_av = root / "node_modules/expo-av"
 assert json.loads((expo_av / "package.json").read_text())["version"] == "14.0.7"
 av_dir = expo_av / "ios/EXAV"
 media_header = r"""#pragma once
@@ -79,7 +102,7 @@ static inline NSDictionary *OrionMediaAssetOptions(NSURL *url, NSDictionary *ori
       [scopedHeaders removeObjectForKey:key];
     }
   }
-  if (![identity isEqualToString:@"OrionTV/1.3.14"])
+  if (![identity isKindOfClass:[NSString class]] || ![identity hasPrefix:@"OrionTV/"])
     return @{ AVURLAssetHTTPCookiesKey: allCookies, @"AVURLAssetHTTPHeaderFieldsKey": headers };
 
   NSArray *scopedCookies = @[];
@@ -103,26 +126,38 @@ static inline NSDictionary *OrionMediaAssetOptions(NSURL *url, NSDictionary *ori
 """
 (av_dir / "OrionMediaAuth.h").write_text(media_header)
 (native / "OrionMediaAuth.h").write_text(media_header)
-(native / "OrionDirectProbe.h").write_text(Path("scripts/orion-direct-probe.h").read_text())
+(native / "OrionDirectProbe.h").write_text((root / "scripts/orion-direct-probe.h").read_text())
 av_player = av_dir / "EXAVPlayerData.m"
 av_source = av_player.read_text()
-av_source = once(av_source,
+av_source = patch_once(
+    av_source,
     '  AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:assetUrl options:@{AVURLAssetHTTPCookiesKey : cookies, @"AVURLAssetHTTPHeaderFieldsKey": _headers}];',
     """#if TARGET_OS_TV
   AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:assetUrl options:OrionMediaAssetOptions(assetUrl, _headers)];
 #else
   AVURLAsset *avAsset = [AVURLAsset URLAssetWithURL:assetUrl options:@{AVURLAssetHTTPCookiesKey : cookies, @"AVURLAssetHTTPHeaderFieldsKey": _headers}];
-#endif""")
-av_source = '#import "OrionMediaAuth.h"\n' + av_source
+#endif""",
+    marker="OrionMediaAssetOptions(assetUrl, _headers)",
+)
+if '#import "OrionMediaAuth.h"' not in av_source:
+    av_source = '#import "OrionMediaAuth.h"\n' + av_source
 av_player.write_text(av_source)
 
 app = delegate.read_text()
-app = once(app, "@implementation AppDelegate", """#if TARGET_OS_TV
+bridge_block = """#if TARGET_OS_TV
 #import <React/RCTBridgeModule.h>
 #import "OrionMediaAuth.h"
 #import "OrionDirectProbe.h"
 
+@interface OrionNoRedirectDelegate : NSObject <NSURLSessionTaskDelegate>
+@end
+@implementation OrionNoRedirectDelegate
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completionHandler { completionHandler(nil); }
+@end
 @interface OrionSessionCookies : NSObject <RCTBridgeModule, NSURLSessionTaskDelegate>
+@property(nonatomic,strong) NSURLSession *apiSession;
+@property(nonatomic,strong) NSMutableDictionary<NSString *,NSURLSessionDataTask *> *apiTasks;
+- (void)performJSON:(NSString *)baseURL path:(NSString *)path method:(NSString *)method body:(NSString *)body cookie:(NSString *)cookie token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject;
 @end
 
 @implementation OrionSessionCookies
@@ -164,6 +199,30 @@ RCT_EXPORT_METHOD(requestJSON:(NSString *)baseURL
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
+  [self performJSON:baseURL path:path method:method body:body cookie:cookie token:NSUUID.UUID.UUIDString resolver:resolve rejecter:reject];
+}
+RCT_EXPORT_METHOD(requestJSONCancelable:(NSString *)baseURL path:(NSString *)path method:(NSString *)method body:(NSString *)body cookie:(NSString *)cookie token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  [self performJSON:baseURL path:path method:method body:body cookie:cookie token:token resolver:resolve rejecter:reject];
+}
+RCT_EXPORT_METHOD(cancelJSON:(NSString *)token) {
+  NSURLSessionDataTask *task = nil;
+  @synchronized(self) {
+    task = self.apiTasks[token];
+    if (task) [self.apiTasks removeObjectForKey:token];
+  }
+  [task cancel];
+}
+- (void)invalidate {
+  NSURLSession *session = nil;
+  @synchronized(self) {
+    session = self.apiSession;
+    self.apiSession = nil;
+    [self.apiTasks removeAllObjects];
+  }
+  [session invalidateAndCancel];
+}
+- (void)dealloc { [_apiSession invalidateAndCancel]; }
+- (void)performJSON:(NSString *)baseURL path:(NSString *)path method:(NSString *)method body:(NSString *)body cookie:(NSString *)cookie token:(NSString *)token resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject {
   NSURLComponents *base = [NSURLComponents componentsWithString:baseURL];
   NSURLComponents *target = [NSURLComponents componentsWithString:[baseURL stringByAppendingString:path]];
   if (![base.scheme.lowercaseString isEqualToString:@"https"] || !base.host.length ||
@@ -183,7 +242,7 @@ RCT_EXPORT_METHOD(requestJSON:(NSString *)baseURL
   request.HTTPMethod = method;
   request.timeoutInterval = 15;
   request.HTTPShouldHandleCookies = NO;
-  [request setValue:@"OrionTV/1.3.14" forHTTPHeaderField:@"User-Agent"];
+  [request setValue:@"OrionTV/__ORION_APP_VERSION__" forHTTPHeaderField:@"User-Agent"];
   [request setValue:origin.string forHTTPHeaderField:@"Origin"];
   [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
   if (body.length) {
@@ -198,17 +257,26 @@ RCT_EXPORT_METHOD(requestJSON:(NSString *)baseURL
     }
     [request setValue:cookie forHTTPHeaderField:@"Cookie"];
   }
-  NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
-  config.HTTPCookieStorage = nil;
-  config.HTTPShouldSetCookies = NO;
-  config.timeoutIntervalForRequest = 15;
-  config.timeoutIntervalForResource = 20;
-  NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
-  NSURLSessionDataTask *task = [session dataTaskWithRequest:request
+  @synchronized(self) {
+  if (!self.apiSession) {
+    NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    config.HTTPCookieStorage = nil; config.HTTPShouldSetCookies = NO; config.URLCredentialStorage=nil; config.URLCache=nil;
+    config.timeoutIntervalForRequest = 15; config.timeoutIntervalForResource = 20; config.HTTPMaximumConnectionsPerHost=4;
+    self.apiSession = [NSURLSession sessionWithConfiguration:config delegate:[OrionNoRedirectDelegate new] delegateQueue:nil];
+    self.apiTasks=[NSMutableDictionary new];
+  }
+  if (!token.length || self.apiTasks[token]) { reject(@"ORION_TOKEN",@"Invalid request token",nil); return; }
+  __weak OrionSessionCookies *weakSelf=self;
+  NSURLSessionDataTask *task = [self.apiSession dataTaskWithRequest:request
     completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-      [session finishTasksAndInvalidate];
+      OrionSessionCookies *owner=weakSelf;
+      if(owner) @synchronized(owner) { [owner.apiTasks removeObjectForKey:token]; }
       if (error || ![response isKindOfClass:[NSHTTPURLResponse class]]) {
-        reject(@"ORION_NETWORK", @"LibreTV native network request failed", nil);
+        if (error.code == NSURLErrorCancelled) {
+          reject(@"ORION_CANCELLED", @"LibreTV native network request cancelled", error);
+          return;
+        }
+        reject(@"ORION_NETWORK", @"LibreTV native network request failed", error);
         return;
       }
       NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
@@ -229,7 +297,9 @@ RCT_EXPORT_METHOD(requestJSON:(NSString *)baseURL
       // Status and body are returned only to the app; never log headers or credentials.
       resolve(@{@"status": @(http.statusCode), @"body": text ?: @"", @"sessionCookie": setCookie});
     }];
+  self.apiTasks[token]=task;
   [task resume];
+  }
 }
 
 RCT_EXPORT_METHOD(writeSessionCookie:(NSString *)baseURL
@@ -322,7 +392,7 @@ static void OrionRunMediaFixture(NSString *base, NSString *cookie, void (^comple
   dispatch_async(dispatch_get_main_queue(), ^{
     NSURL *url = [NSURL URLWithString:[base stringByAppendingString:@"/api/play"]];
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url
-      options:OrionMediaAssetOptions(url, @{@"User-Agent":@"OrionTV/1.3.14", @"Cookie":cookie})];
+      options:OrionMediaAssetOptions(url, @{@"User-Agent":@"OrionTV/__ORION_APP_VERSION__", @"Cookie":cookie})];
     AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
     AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
     player.muted = YES;
@@ -422,9 +492,10 @@ static void OrionRunMediaFixture(NSString *base, NSString *cookie, void (^comple
   NSString *fixtureBase = NSProcessInfo.processInfo.environment[@"ORION_NATIVE_AUTH_TEST_BASE"];
   if (fixtureBase.length) {
     static dispatch_once_t fixtureOnce;
+    static OrionSessionCookies *fixtureProbe;
     dispatch_once(&fixtureOnce, ^{
-      OrionSessionCookies *probe = [OrionSessionCookies new];
-      [probe runNativeAuthFixture:fixtureBase];
+      fixtureProbe = [OrionSessionCookies new];
+      [fixtureProbe runNativeAuthFixture:fixtureBase];
     });
   }
 #endif
@@ -440,10 +511,15 @@ static void OrionRunMediaFixture(NSString *base, NSString *cookie, void (^comple
 @end
 #endif
 
-@implementation AppDelegate""")
+@implementation AppDelegate""".replace("__ORION_APP_VERSION__", app_version)
+
+if "@interface OrionSessionCookies" in app:
+    app = re.sub(r'@"OrionTV/[0-9A-Za-z._-]+"', f'@"OrionTV/{app_version}"', app)
+else:
+    app = patch_once(app, "@implementation AppDelegate", bridge_block, marker="@interface OrionSessionCookies")
+
 data = plistlib.loads(plist.read_bytes())
-assert "UIApplicationSceneManifest" not in data, "Native template already declares scenes"
-data["UIApplicationSceneManifest"] = {
+expected_manifest = {
     "UIApplicationSupportsMultipleScenes": False,
     "UISceneConfigurations": {
         "UIWindowSceneSessionRoleApplication": [{
@@ -453,10 +529,12 @@ data["UIApplicationSceneManifest"] = {
         }]
     },
 }
+if "UIApplicationSceneManifest" in data and data["UIApplicationSceneManifest"] != expected_manifest:
+    raise AssertionError("Native template declares conflicting UIApplicationSceneManifest")
+data["UIApplicationSceneManifest"] = expected_manifest
 rn_delegate.write_text(source)
 delegate.write_text(app)
 plist.write_bytes(plistlib.dumps(data, sort_keys=False))
 print("TVOS_SCENE_BRIDGE=APPLIED")
 
-import runpy
-runpy.run_path("scripts/install-tvos-palette.py", run_name="__main__")
+runpy.run_path(str(root / "scripts/install-tvos-palette.py"), run_name="__main__")
