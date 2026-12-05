@@ -1,5 +1,6 @@
-import React from "react";
-import { View, Text, StyleSheet, Pressable } from "react-native";
+import React,{useEffect,useRef,useState} from "react";
+import {isNativeTV} from "@/components/tv/TVFocusGate";
+import { View, Text, StyleSheet, Pressable, TVFocusGuideView } from "react-native";
 import { Pause, Play, SkipForward, List, Tv, ArrowDownToDot, ArrowUpFromDot, Gauge } from "lucide-react-native";
 import { ThemedText } from "@/components/ThemedText";
 import { MediaButton } from "@/components/MediaButton";
@@ -10,9 +11,26 @@ import usePlayerStore from "@/stores/playerStore";
 interface PlayerControlsProps {
   showControls: boolean;
   setShowControls: (show: boolean) => void;
+  onProgressFocus?: (focused:boolean)=>void;
 }
 
-export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, setShowControls }) => {
+export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, setShowControls, onProgressFocus }) => {
+  const modalOpen=usePlayerStore(s=>s.showEpisodeModal||s.showSourceModal||s.showSpeedModal);
+  const [preferred,setPreferred]=useState<string|null>("play");
+  const lastFocused=useRef("play"),wasModal=useRef(false),modalReturn=useRef("play");
+  useEffect(()=>{
+    if(!wasModal.current&&modalOpen){modalReturn.current=lastFocused.current;setPreferred(null);}
+    if(wasModal.current&&!modalOpen)setPreferred(modalReturn.current);
+    if(modalOpen)onProgressFocus?.(false);
+    wasModal.current=modalOpen;
+  },[modalOpen,onProgressFocus]);
+  useEffect(()=>()=>onProgressFocus?.(false),[onProgressFocus]);
+  const focusProps=(key:string)=>isNativeTV?{
+    focusable:true,hasTVPreferredFocus:preferred===key&&!modalOpen,
+    onFocus:()=>{if(modalOpen)return;lastFocused.current=key;setPreferred(null);onProgressFocus?.(key==="progress");},
+    onBlur:()=>{if(key==="progress")onProgressFocus?.(false);},
+  }:{};
+  const FocusContainer=isNativeTV?TVFocusGuideView:View;
   const currentEpisodeIndex=usePlayerStore(s=>s.currentEpisodeIndex);
   const episodes=usePlayerStore(s=>s.episodes);
   const status=usePlayerStore(s=>s.status);
@@ -53,16 +71,16 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
   };
 
   return (
-    <View style={styles.controlsOverlay}>
+    <FocusContainer style={[styles.controlsOverlay,isNativeTV&&styles.tvOverlay]} {...(isNativeTV?{autoFocus:true,trapFocusUp:true,trapFocusDown:true,trapFocusLeft:true,trapFocusRight:true}:{})}>
       <View style={styles.topControls}>
-        <Text style={styles.controlTitle}>
+        <Text style={[styles.controlTitle,isNativeTV&&styles.tvTitle]}>
           {videoTitle} {currentEpisodeTitle ? `- ${currentEpisodeTitle}` : ""}{" "}
           {currentSourceName ? `(${currentSourceName})` : ""}
         </Text>
       </View>
 
       <View style={styles.bottomControlsContainer}>
-        <View style={styles.progressBarContainer}>
+        <FocusContainer style={[styles.progressBarContainer,isNativeTV&&styles.tvProgress]} {...(isNativeTV?{autoFocus:true,trapFocusLeft:true,trapFocusRight:true}:{})}>
           <View style={styles.progressBarBackground} />
           <View
             style={[
@@ -72,50 +90,50 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
               },
             ]}
           />
-          <Pressable style={styles.progressBarTouchable} />
-        </View>
+          <Pressable {...focusProps("progress")} accessibilityLabel="播放进度，左右键调整" style={({focused})=>[styles.progressBarTouchable,isNativeTV&&styles.tvProgressTarget,isNativeTV&&focused&&styles.tvProgressFocused]} />
+        </FocusContainer>
 
-        <ThemedText style={{ color: "white", marginTop: 5 }}>
+        <ThemedText style={{ color: "white", marginTop: 5,...(isNativeTV?{fontSize:24,lineHeight:30}:{}) }}>
           {status?.isLoaded
             ? `${formatTime(status.positionMillis)} / ${formatTime(status.durationMillis || 0)}`
             : "00:00 / 00:00"}
         </ThemedText>
 
-        <View style={styles.bottomControls}>
-          <MediaButton onPress={setIntroEndTime} timeLabel={introEndTime ? formatTime(introEndTime) : undefined}>
-            <ArrowDownToDot color="white" size={24} />
+        <FocusContainer style={[styles.bottomControls,isNativeTV&&styles.tvButtons]} {...(isNativeTV?{autoFocus:true,trapFocusLeft:true,trapFocusRight:true}:{})}>
+          <MediaButton {...focusProps("intro")} label="片头" onPress={setIntroEndTime} timeLabel={introEndTime ? formatTime(introEndTime) : undefined}>
+            <ArrowDownToDot color="white" size={isNativeTV?32:24} />
           </MediaButton>
 
-          <MediaButton onPress={togglePlayPause} hasTVPreferredFocus={showControls}>
+          <MediaButton hasTVPreferredFocus={!isNativeTV&&showControls} {...focusProps("play")} label={status?.isLoaded&&status.isPlaying?"暂停":"播放"} onPress={togglePlayPause}>
             {status?.isLoaded && status.isPlaying ? (
-              <Pause color="white" size={24} />
+              <Pause color="white" size={isNativeTV?32:24} />
             ) : (
-              <Play color="white" size={24} />
+              <Play color="white" size={isNativeTV?32:24} />
             )}
           </MediaButton>
 
-          <MediaButton onPress={onPlayNextEpisode} disabled={!hasNextEpisode}>
-            <SkipForward color={hasNextEpisode ? "white" : "#666"} size={24} />
+          <MediaButton {...focusProps("next")} label="下一集" onPress={onPlayNextEpisode} disabled={!hasNextEpisode}>
+            <SkipForward color={hasNextEpisode ? "white" : "#666"} size={isNativeTV?32:24} />
           </MediaButton>
 
-          <MediaButton onPress={setOutroStartTime} timeLabel={outroStartTime ? formatTime(outroStartTime) : undefined}>
-            <ArrowUpFromDot color="white" size={24} />
+          <MediaButton {...focusProps("outro")} label="片尾" onPress={setOutroStartTime} timeLabel={outroStartTime ? formatTime(outroStartTime) : undefined}>
+            <ArrowUpFromDot color="white" size={isNativeTV?32:24} />
           </MediaButton>
 
-          <MediaButton onPress={() => setShowEpisodeModal(true)}>
-            <List color="white" size={24} />
+          <MediaButton {...focusProps("episodes")} label="选集" onPress={() => setShowEpisodeModal(true)}>
+            <List color="white" size={isNativeTV?32:24} />
           </MediaButton>
 
-          <MediaButton onPress={() => setShowSpeedModal(true)} timeLabel={playbackRate !== 1.0 ? `${playbackRate}x` : undefined}>
-            <Gauge color="white" size={24} />
+          <MediaButton {...focusProps("speed")} label="倍速" onPress={() => setShowSpeedModal(true)} timeLabel={playbackRate !== 1.0 ? `${playbackRate}x` : undefined}>
+            <Gauge color="white" size={isNativeTV?32:24} />
           </MediaButton>
 
-          <MediaButton onPress={() => setShowSourceModal(true)}>
-            <Tv color="white" size={24} />
+          <MediaButton {...focusProps("source")} label="换源" onPress={() => setShowSourceModal(true)}>
+            <Tv color="white" size={isNativeTV?32:24} />
           </MediaButton>
-        </View>
+        </FocusContainer>
       </View>
-    </View>
+    </FocusContainer>
   );
 };
 
@@ -126,6 +144,12 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     padding: 20,
   },
+  tvOverlay:{paddingHorizontal:"5%",paddingVertical:48,zIndex:20},
+  tvTitle:{fontSize:30},
+  tvProgress:{height:32,justifyContent:"center"},
+  tvProgressTarget:{height:48,top:-8,borderWidth:2,borderColor:"transparent",borderRadius:8},
+  tvProgressFocused:{borderColor:"#fff",backgroundColor:"rgba(255,255,255,0.15)"},
+  tvButtons:{flexWrap:"nowrap",gap:16,marginTop:24},
   topControls: {
     flexDirection: "row",
     justifyContent: "space-between",

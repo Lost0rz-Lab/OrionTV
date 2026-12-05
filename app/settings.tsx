@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { View, StyleSheet, Alert, Platform } from "react-native";
+import {isNativeTV} from "@/components/tv/TVFocusGate";
+import {tvSettingsLayout as tv} from "@/utils/tvSettingsLayout";
 import { useTVEventHandler } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/ThemedText";
@@ -210,7 +212,7 @@ export default function SettingsScreen() {
   // TV遥控器事件处理 - 仅在TV设备上启用
   const handleTVEvent = React.useCallback(
     (event: any) => {
-      if (deviceType !== "tv") return;
+      if (isNativeTV || deviceType !== "tv") return;
 
       if (event.eventType === "down") {
         const nextIndex = Math.min(currentFocusIndex + 1, sections.length);
@@ -239,13 +241,14 @@ export default function SettingsScreen() {
       keyboardOpeningTime={0}
       keyboardShouldPersistTaps="always"
       scrollEnabled={true}
+      contentContainerStyle={isNativeTV?dynamicStyles.tvScrollContent:undefined}
       style={{ flex: 1, backgroundColor }}
     >
 
-      <ThemedView style={[commonStyles.container, dynamicStyles.container]}>
+      <ThemedView style={[commonStyles.container, dynamicStyles.container,isNativeTV&&dynamicStyles.tvContainer]}>
         {deviceType === "tv" && (
           <View style={dynamicStyles.header}>
-            <ThemedText style={dynamicStyles.title}>设置</ThemedText>
+            <ThemedText style={[dynamicStyles.title,isNativeTV&&dynamicStyles.tvTitle]}>设置</ThemedText>
           </View>
         )}
 
@@ -277,6 +280,7 @@ export default function SettingsScreen() {
             text={isLoading ? "保存中..." : "保存设置"}
             onPress={handleSave}
             variant="primary"
+            textStyle={isNativeTV?dynamicStyles.tvSaveText:undefined}
             disabled={!hasChanges || isLoading}
             style={[dynamicStyles.saveButton, (!hasChanges || isLoading) && dynamicStyles.disabledButton]}
           />
@@ -311,6 +315,10 @@ const createResponsiveStyles = (deviceType: string, spacing: number, insets: any
       padding: spacing,
       paddingTop: isTV ? spacing * 2 : isMobile ? insets.top + spacing : insets.top + spacing * 1.5,
     },
+    tvScrollContent:{flexGrow:1},
+    tvContainer:{flexGrow:1,flexShrink:0,width:tv.width,maxWidth:tv.maxWidth,alignSelf:"center",paddingHorizontal:0,paddingTop:tv.top,paddingBottom:tv.bottom},
+    tvTitle:{fontSize:tv.pageTitle,lineHeight:56,paddingTop:0},
+    tvSaveText:{fontSize:tv.input,lineHeight:36},
     header: {
       flexDirection: "row",
       justifyContent: "space-between",
@@ -334,8 +342,8 @@ const createResponsiveStyles = (deviceType: string, spacing: number, insets: any
       alignItems: isMobile ? "center" : "flex-end",
     },
     saveButton: {
-      minHeight: isMobile ? minTouchTarget : isTablet ? 50 : 50,
-      width: isMobile ? "100%" : isTablet ? 140 : 120,
+      minHeight: isNativeTV ? tv.fieldHeight : isMobile ? minTouchTarget : isTablet ? 50 : 50,
+      width: isNativeTV?220:isMobile ? "100%" : isTablet ? 140 : 120,
       maxWidth: isMobile ? 280 : undefined,
     },
     disabledButton: {

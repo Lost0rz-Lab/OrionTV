@@ -1,9 +1,10 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from "@react-navigation/native";
 import { useFonts } from "expo-font";
-import { Stack } from "expo-router";
+import { Stack, usePathname } from "expo-router";
+import { TVFocusGate, isNativeTV } from "@/components/tv/TVFocusGate";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
-import { Platform, View, StyleSheet, NativeModules } from "react-native";
+import { Platform, StyleSheet, NativeModules, TVEventControl } from "react-native";
 import Toast from "react-native-toast-message";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -31,8 +32,18 @@ export default function RootLayout() {
   const loadSettings=useSettingsStore(s=>s.loadSettings),remoteInputEnabled=useSettingsStore(s=>s.remoteInputEnabled),apiBaseUrl=useSettingsStore(s=>s.apiBaseUrl);
   const startServer=useRemoteControlStore(s=>s.startServer),stopServer=useRemoteControlStore(s=>s.stopServer);
   const checkLoginStatus=useAuthStore(s=>s.checkLoginStatus);
+  const loginVisible=useAuthStore(s=>s.isLoginModalVisible);
+  const pathname=usePathname();
+  const loginBlocksFocus=isNativeTV&&loginVisible&&!pathname.includes("settings");
   const checkForUpdate=useUpdateStore(s=>s.checkForUpdate),lastCheckTime=useUpdateStore(s=>s.lastCheckTime);
   const responsiveConfig = useResponsiveLayout();
+
+  useEffect(()=>{
+    if(!isNativeTV)return;
+    // Native focused controls own Select; the root gesture recognizers must not cancel their touches.
+    TVEventControl.disableGestureHandlersCancelTouches();
+    return ()=>TVEventControl.enableGestureHandlersCancelTouches();
+  },[]);
 
   useEffect(() => {
     const initializeApp = async () => {
@@ -88,7 +99,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
-        <View style={styles.container}>
+        <TVFocusGate style={styles.container} blocked={loginBlocksFocus}>
           <Stack>
             <Stack.Screen name="index" options={{ headerShown: false }} />
             <Stack.Screen name="movies" options={{ headerShown: false }} />
@@ -101,7 +112,7 @@ export default function RootLayout() {
             <Stack.Screen name="favorites" options={{ headerShown: false }} />
             <Stack.Screen name="+not-found" />
           </Stack>
-        </View>
+        </TVFocusGate>
         <Toast />
         <LoginModal />
         <UpdateModal />

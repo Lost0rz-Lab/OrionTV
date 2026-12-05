@@ -1,5 +1,8 @@
 import { useEffect, useRef, useCallback } from "react";
 import { useTVEventHandler, HWEvent } from "react-native";
+import {isNativeTV} from "@/components/tv/TVFocusGate";
+import {nativePlayerAction} from "@/utils/tvPlayerRemotePolicy";
+import useAuthStore from "@/stores/authStore";
 import usePlayerStore from "@/stores/playerStore";
 
 const SEEK_STEP = 20 * 1000; // 快进/快退的时间步长（毫秒）
@@ -11,7 +14,7 @@ const CONTROLS_TIMEOUT = 5000;
  * 管理播放器控件的显示/隐藏、遥控器事件和自动隐藏定时器。
  * @returns onScreenPress - 一个函数，用于处理屏幕点击事件，以显示控件并重置定时器。
  */
-export const useTVRemoteHandler = () => {
+export const useTVRemoteHandler = (progressFocused?:{current:boolean},routeFocused=true) => {
   const showControls=usePlayerStore(s=>s.showControls),setShowControls=usePlayerStore(s=>s.setShowControls),showEpisodeModal=usePlayerStore(s=>s.showEpisodeModal),showSourceModal=usePlayerStore(s=>s.showSourceModal),showSpeedModal=usePlayerStore(s=>s.showSpeedModal),generation=usePlayerStore(s=>s.playbackGeneration),togglePlayPause=usePlayerStore(s=>s.togglePlayPause),seek=usePlayerStore(s=>s.seek);
 
   const controlsTimer = useRef<NodeJS.Timeout | null>(null);
@@ -19,6 +22,8 @@ export const useTVRemoteHandler = () => {
 
   // 重置或启动隐藏控件的定时器
   const resetTimer = useCallback(() => {
+    // Keep the tvOS controls available while the user navigates; Menu hides them.
+    if(isNativeTV)return;
     // 清除之前的定时器
     if (controlsTimer.current) {
       clearTimeout(controlsTimer.current);
@@ -62,6 +67,17 @@ export const useTVRemoteHandler = () => {
   // 处理遥控器事件
   const handleTVEvent = useCallback(
     (event: HWEvent) => {
+      if(isNativeTV){
+        if(!routeFocused)return;
+        const state=usePlayerStore.getState();
+        if(useAuthStore.getState().isLoginModalVisible||!state.isPlaybackCurrent()||state.playbackError)return;
+        const action=nativePlayerAction(event.eventType,event.eventKeyAction,state.showControls,!!progressFocused?.current,state.showEpisodeModal||state.showSourceModal||state.showSpeedModal);
+        if(action==="show")state.setShowControls(true);
+        else if(action==="toggle"){state.togglePlayPause();state.setShowControls(true);}
+        else if(action==="seekBackward")state.seek(-SEEK_STEP);
+        else if(action==="seekForward")state.seek(SEEK_STEP);
+        return;
+      }
       if (showEpisodeModal||showSourceModal||showSpeedModal||!usePlayerStore.getState().isPlaybackCurrent())return;
 
       if (event.eventType === "longRight" || event.eventType === "longLeft") {
@@ -112,13 +128,20 @@ export const useTVRemoteHandler = () => {
           break;
       }
     },
-    [showControls, showEpisodeModal, showSourceModal,showSpeedModal,setShowControls, resetTimer, togglePlayPause, seek]
+    [showControls, showEpisodeModal, showSourceModal,showSpeedModal,setShowControls, resetTimer, togglePlayPause, seek,progressFocused,routeFocused]
   );
 
   useTVEventHandler(handleTVEvent);
 
   // 处理屏幕点击事件
   const onScreenPress = () => {
+    if(isNativeTV){
+      const state=usePlayerStore.getState();
+      if(!useAuthStore.getState().isLoginModalVisible&&!state.showControls&&!state.showEpisodeModal&&!state.showSpeedModal&&!state.showSourceModal&&!state.playbackError&&state.isPlaybackCurrent()){
+        state.togglePlayPause();state.setShowControls(true);
+      }
+      return;
+    }
     // 切换控件的显示状态
     const newShowControls = !showControls;
     setShowControls(newShowControls);

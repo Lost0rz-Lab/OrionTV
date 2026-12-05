@@ -1,6 +1,8 @@
 import React from "react";
-import { View, Text, StyleSheet, Modal, FlatList } from "react-native";
+import { View, Text, StyleSheet, FlatList } from "react-native";
 import { StyledButton } from "./StyledButton";
+import {TVPlayerModal} from "./tv/TVPlayerModal";
+import {isNativeTV} from "./tv/TVFocusGate";
 import useDetailStore from "@/stores/detailStore";
 import usePlayerStore from "@/stores/playerStore";
 import {api} from "@/services/api";
@@ -43,9 +45,11 @@ export const SourceSelectionModal: React.FC = () => {
     setShowSourceModal(false);
   };
 
+  const [initialFocus,setInitialFocus]=React.useState(true);
+  React.useEffect(()=>{if(!showSourceModal)setInitialFocus(true);},[showSourceModal]);
   if(!showSourceModal)return null;
   return (
-    <Modal visible={showSourceModal} transparent={true} animationType="slide" onRequestClose={onClose}>
+    <TVPlayerModal onClose={onClose}>
       <View style={styles.modalContainer}>
         <View style={styles.modalContent}>
           <Text style={styles.modalTitle}>选择播放源</Text>
@@ -59,16 +63,18 @@ export const SourceSelectionModal: React.FC = () => {
               <StyledButton
                 text={api.isLibreTV?item.source_name+"\n"+(!directEpisode(item,Math.max(0,currentEpisodeIndex))?"无 HTTPS 直连":!directBenchmarkAvailable()?"测速不可用":sampleLabel(samples[sourceSampleKey(item,Math.max(0,currentEpisodeIndex))])):item.source_name}
                 onPress={() => onSelectSource(index)}
-                isSelected={detail?.source === item.source}
-                hasTVPreferredFocus={detail?.source === item.source}
+                isSelected={detail?.source === item.source&&String(detail?.id)===String(item.id)}
+                hasTVPreferredFocus={(!isNativeTV||initialFocus)&&(detail?.source === item.source&&String(detail?.id)===String(item.id))}
+                  onFocus={()=>{if(isNativeTV)setInitialFocus(false);}}
                 style={styles.sourceItem}
                 textStyle={styles.sourceItemText}
               />
             )}
           />
+          {isNativeTV&&<StyledButton text="返回" onPress={onClose} textStyle={{fontSize:26,lineHeight:34}}/>}
         </View>
       </View>
-    </Modal>
+    </TVPlayerModal>
   );
 };
 
@@ -80,16 +86,16 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
   modalContent: {
-    width: 600,
+    width: isNativeTV?820:600,
     height: "100%",
     backgroundColor: "rgba(0, 0, 0, 0.85)",
-    padding: 20,
+    padding: isNativeTV?40:20,
   },
   modalTitle: {
     color: "white",
     marginBottom: 12,
     textAlign: "center",
-    fontSize: 18,
+    fontSize: isNativeTV?30:18,
     fontWeight: "bold",
   },
   sourceList: {
@@ -103,6 +109,6 @@ const styles = StyleSheet.create({
     width: "46%",
   },
   sourceItemText: {
-    fontSize: 14,
+    fontSize: isNativeTV?22:14,
   },
 });

@@ -1,6 +1,8 @@
 import React from "react";
-import { View, Text, StyleSheet, Modal, FlatList } from "react-native";
+import { View, Text, StyleSheet, FlatList } from "react-native";
 import { StyledButton } from "./StyledButton";
+import {TVPlayerModal} from "./tv/TVPlayerModal";
+import {isNativeTV} from "./tv/TVFocusGate";
 import usePlayerStore from "@/stores/playerStore";
 
 interface SpeedOption {
@@ -30,9 +32,11 @@ export const SpeedSelectionModal: React.FC = () => {
     setShowSpeedModal(false);
   };
 
+  const [initialFocus,setInitialFocus]=React.useState(true);
+  React.useEffect(()=>{if(!showSpeedModal)setInitialFocus(true);},[showSpeedModal]);
   if(!showSpeedModal)return null;
   return (
-    <Modal visible={showSpeedModal} transparent={true} animationType="slide" onRequestClose={onClose}>
+    <TVPlayerModal onClose={onClose}>
       <View style={styles.modalContainer}>
         <View style={styles.modalContent}>
           <Text style={styles.modalTitle}>播放速度</Text>
@@ -46,15 +50,17 @@ export const SpeedSelectionModal: React.FC = () => {
                 text={item.label}
                 onPress={() => onSelectSpeed(item.rate)}
                 isSelected={playbackRate === item.rate}
-                hasTVPreferredFocus={playbackRate === item.rate}
+                hasTVPreferredFocus={(!isNativeTV||initialFocus)&&(playbackRate === item.rate)}
+                  onFocus={()=>{if(isNativeTV)setInitialFocus(false);}}
                 style={styles.speedItem}
                 textStyle={styles.speedItemText}
               />
             )}
           />
+          {isNativeTV&&<StyledButton text="返回" onPress={onClose} textStyle={{fontSize:26,lineHeight:34}}/>}
         </View>
       </View>
-    </Modal>
+    </TVPlayerModal>
   );
 };
 
@@ -66,16 +72,16 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
   modalContent: {
-    width: 500,
+    width: isNativeTV?820:500,
     height: "100%",
     backgroundColor: "rgba(0, 0, 0, 0.85)",
-    padding: 20,
+    padding: isNativeTV?40:20,
   },
   modalTitle: {
     color: "white",
     marginBottom: 12,
     textAlign: "center",
-    fontSize: 18,
+    fontSize: isNativeTV?30:18,
     fontWeight: "bold",
   },
   speedList: {
@@ -89,6 +95,6 @@ const styles = StyleSheet.create({
     width: "30%",
   },
   speedItemText: {
-    fontSize: 16,
+    fontSize: isNativeTV?22:16,
   },
 });
