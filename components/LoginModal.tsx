@@ -27,6 +27,8 @@ const LoginModal = () => {
   const isSettingsPage = pathname.includes("settings");
 
   const [isModalReady, setIsModalReady] = useState(false);
+  const initialTVFocus=useRef(false);
+  useEffect(()=>{if(!isLoginModalVisible||isSettingsPage)initialTVFocus.current=false;},[isLoginModalVisible,isSettingsPage]);
 
   // Load saved credentials when modal opens
   useEffect(() => {
@@ -59,16 +61,13 @@ const LoginModal = () => {
 
   // Focus management with better TV remote handling
   useEffect(() => {
-    if (!tvOS && isModalReady && isLoginModalVisible && !isSettingsPage) {
+    if (isModalReady && isLoginModalVisible && !isSettingsPage && (!tvOS || !initialTVFocus.current)) {
       const isUsernameVisible = serverConfig?.StorageType !== "localstorage";
 
       // Use a small delay to ensure the modal is fully rendered
       const focusTimeout = setTimeout(() => {
-        if (isUsernameVisible) {
-          usernameInputRef.current?.focus();
-        } else {
-          passwordInputRef.current?.focus();
-        }
+        const input=isUsernameVisible?usernameInputRef.current:passwordInputRef.current;
+        if(input){if(tvOS)initialTVFocus.current=true;input.focus();}
       }, 300);
 
       return () => clearTimeout(focusTimeout);
@@ -130,14 +129,14 @@ const LoginModal = () => {
 
   const FocusContainer = tvOS ? TVFocusGuideView : View;
   const dialog = (
-      <FocusContainer style={styles.overlay} {...(tvOS ? { trapFocusUp: true, trapFocusDown: true, trapFocusLeft: true, trapFocusRight: true } : {})}>
-        <ThemedView style={styles.container}>
-          <ThemedText style={styles.title}>需要登录</ThemedText>
-          <ThemedText style={styles.subtitle}>服务器需要验证您的身份</ThemedText>
+      <FocusContainer style={styles.overlay} {...(tvOS ? { autoFocus:true, trapFocusUp: true, trapFocusDown: true, trapFocusLeft: true, trapFocusRight: true } : {})}>
+        <ThemedView style={[styles.container,tvOS&&styles.tvContainer]}>
+          <ThemedText style={[styles.title,tvOS&&styles.tvTitle]}>需要登录</ThemedText>
+          <ThemedText style={[styles.subtitle,tvOS&&styles.tvSubtitle]}>服务器需要验证您的身份</ThemedText>
           {serverConfig?.StorageType !== "localstorage" && (
             <TextInput
               ref={usernameInputRef}
-              style={styles.input}
+              style={[styles.input,tvOS&&styles.tvInput]}
               placeholder="请输入用户名"
               placeholderTextColor="#888"
               value={username}
@@ -149,7 +148,7 @@ const LoginModal = () => {
           )}
           <TextInput
             ref={passwordInputRef}
-            style={styles.input}
+            style={[styles.input,tvOS&&styles.tvInput]}
             placeholder="请输入密码"
             placeholderTextColor="#888"
             secureTextEntry
@@ -221,10 +220,14 @@ const styles = StyleSheet.create({
     borderColor: "#555",
   },
   status: { color: "#fff", fontSize: 16, textAlign: "center", marginBottom: 12 },
+  tvContainer:{width:"62%",maxWidth:920,padding:40},
+  tvTitle:{fontSize:36,lineHeight:44},
+  tvSubtitle:{fontSize:24,lineHeight:32},
+  tvInput:{height:72,fontSize:28},
   tvOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 999 },
-  tvButton: { width: "100%", minHeight: 50, borderRadius: 8, borderWidth: 2, borderColor: "transparent", backgroundColor: "#147d48", justifyContent: "center", alignItems: "center" },
+  tvButton: { width: "100%", minHeight: 70, borderRadius: 8, borderWidth: 2, borderColor: "transparent", backgroundColor: "#147d48", justifyContent: "center", alignItems: "center" },
   tvFocused: { borderColor: "#fff", backgroundColor: "#199c5c" },
-  tvButtonText: { color: "#fff", fontSize: 20, fontWeight: "600" },
+  tvButtonText: { color: "#fff", fontSize: 28, lineHeight:36, fontWeight: "600" },
   button: {
     width: "100%",
     height: 50,

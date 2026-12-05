@@ -191,3 +191,19 @@ test("virtualized adjacent row falls back only within that row or to native trav
  expect(verticalMountedTarget(rows,{row:"a",index:6},1,{"b:1":11,"c:6":26})).toBe(11);
  expect(verticalMountedTarget(rows,{row:"a",index:6},1,{"c:6":26})).toBeUndefined();
 });
+
+import {nativePlayerAction} from "../tvPlayerRemotePolicy";
+test("native tvOS remote never double-dispatches select or seeks while a function button has focus",()=>{
+  for(const event of ["select","left","right","longLeft","longRight","up","down"]){
+    expect(nativePlayerAction(event,0,true,false,false)).toBe("none");
+    expect(nativePlayerAction(event,0,true,true,true)).toBe("none");
+  }
+  expect(nativePlayerAction("select",0,false,false,false)).toBe("none");
+  expect(nativePlayerAction("down",0,false,false,false)).toBe("show");
+  expect(nativePlayerAction("up",0,false,false,false)).toBe("show");
+  expect(nativePlayerAction("right",0,false,false,false)).toBe("seekForward");
+  expect(nativePlayerAction("left",0,true,true,false)).toBe("seekBackward");
+  expect(nativePlayerAction("right",1,true,true,false)).toBe("none");
+  expect(nativePlayerAction("playPause",0,true,false,false)).toBe("toggle");
+  expect(nativePlayerAction("playPause",0,true,false,true)).toBe("none");
+});
