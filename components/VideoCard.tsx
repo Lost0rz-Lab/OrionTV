@@ -1,12 +1,11 @@
-import React from 'react';
-import { TouchableOpacity } from 'react-native';
-import { useResponsiveLayout } from '@/hooks/useResponsiveLayout';
-import { API } from '@/services/api';
+import React from "react";
+import { TouchableOpacity } from "react-native";
+import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
+import { API } from "@/services/api";
 
-// 导入不同平台的VideoCard组件
-import VideoCardMobile from './VideoCard.mobile';
-import VideoCardTablet from './VideoCard.tablet';
-import VideoCardTV from './VideoCard.tv';
+import VideoCardMobile from "./VideoCard.mobile";
+import VideoCardTablet from "./VideoCard.tablet";
+import VideoCardTV from "./VideoCard.tv";
 
 interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   id: string;
@@ -15,13 +14,14 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   poster: string;
   year?: string;
   rate?: string;
+  rank?: number;
   sourceName?: string;
-  mediaType?: "movie"|"tv";
+  mediaType?: "movie" | "tv";
   doubanId?: string;
-  variant?: "poster"|"continue";
+  variant?: "poster" | "continue";
   searchWork?: boolean;
-  createHandoff?:()=>string;
-  onWorkSelect?:()=>void;
+  createHandoff?: () => string;
+  onWorkSelect?: () => void;
   workSummary?: string;
   progress?: number;
   playTime?: number;
@@ -32,14 +32,11 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   api: API;
 }
 
-/**
- * 响应式VideoCard组件
- * 根据设备类型自动选择合适的VideoCard实现
- */
 const VideoCard = React.forwardRef<any, VideoCardProps>((props, ref) => {
   const { deviceType } = useResponsiveLayout();
   const {
     variant: _variant,
+    rank: _rank,
     doubanId: _doubanId,
     mediaType: _mediaType,
     searchWork: _searchWork,
@@ -50,18 +47,18 @@ const VideoCard = React.forwardRef<any, VideoCardProps>((props, ref) => {
   } = props;
 
   switch (deviceType) {
-    case 'mobile':
+    case "mobile":
       return <VideoCardMobile {...baseProps} ref={ref} />;
 
-    case 'tablet':
+    case "tablet":
       return <VideoCardTablet {...baseProps} ref={ref} />;
 
-    case 'tv':
+    case "tv":
     default:
       return <VideoCardTV {...props} ref={ref} />;
   }
 });
 
-VideoCard.displayName = 'VideoCard';
+VideoCard.displayName = "VideoCard";
 
 export default VideoCard;
