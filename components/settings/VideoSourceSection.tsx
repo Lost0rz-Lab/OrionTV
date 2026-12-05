@@ -1,10 +1,12 @@
-import React, { useState, useCallback } from "react";
-import { StyleSheet, Switch, FlatList, Pressable, Animated } from "react-native";
-import { useTVEventHandler } from "react-native";
+import React, { useState, useCallback, useEffect } from "react";
+import { StyleSheet, Switch, View, Pressable, Platform } from "react-native";
 import { ThemedText } from "@/components/ThemedText";
 import { SettingsSection } from "./SettingsSection";
 import { useSettingsStore } from "@/stores/settingsStore";
 import useSourceStore, { useSources } from "@/stores/sourceStore";
+import { api, ApiSite } from "@/services/api";
+import { isNativeTV } from "@/components/tv/TVFocusGate";
+import { tvSettingsLayout as tv } from "@/utils/tvSettingsLayout";
 
 interface VideoSourceSectionProps {
   onChanged: () => void;
@@ -13,90 +15,100 @@ interface VideoSourceSectionProps {
 }
 
 export const VideoSourceSection: React.FC<VideoSourceSectionProps> = ({ onChanged, onFocus, onBlur }) => {
-  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
-  const [isSectionFocused, setIsSectionFocused] = useState(false);
-  const { videoSource } = useSettingsStore();
-  const resources = useSources();
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const [remoteSites, setRemoteSites] = useState<ApiSite[]>([]);
+  const { videoSource, apiBaseUrl } = useSettingsStore();
+  const detailResources = useSources();
   const { toggleResourceEnabled } = useSourceStore();
+
+  useEffect(() => {
+    if (!apiBaseUrl || api.isLibreTV) {
+      setRemoteSites([]);
+      return;
+    }
+    const controller = new AbortController();
+    void api
+      .getResources(controller.signal)
+      .then((list) => {
+        if (Array.isArray(list) && !controller.signal.aborted) {
+          setRemoteSites(list);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [apiBaseUrl]);
+
+  const resources = React.useMemo(() => {
+    const map = new Map<string, { source: string; source_name: string }>();
+    for (const s of remoteSites) {
+      if (s?.key) map.set(s.key, { source: s.key, source_name: s.name || s.key });
+    }
+    for (const r of detailResources) {
+      if (r?.source) map.set(r.source, { source: r.source, source_name: r.source_name || r.source });
+    }
+    for (const key of Object.keys(videoSource.sources || {})) {
+      if (!map.has(key)) map.set(key, { source: key, source_name: key });
+    }
+    return Array.from(map.values());
+  }, [remoteSites, detailResources, videoSource.sources]);
+
+  const knownKeys = React.useMemo(() => resources.map((r) => r.source), [resources]);
 
   const handleToggle = useCallback(
     (resourceKey: string) => {
-      toggleResourceEnabled(resourceKey);
+      toggleResourceEnabled(resourceKey, knownKeys);
       onChanged();
     },
-    [onChanged, toggleResourceEnabled]
+    [onChanged, toggleResourceEnabled, knownKeys]
   );
 
-  const handleSectionFocus = () => {
-    setIsSectionFocused(true);
-    onFocus?.();
-  };
+  if (resources.length === 0) {
+    return null;
+  }
 
-  const handleSectionBlur = () => {
-    setIsSectionFocused(false);
-    setFocusedIndex(null);
-    onBlur?.();
-  };
-
-  // TV遥控器事件处理
-  const handleTVEvent = useCallback(
-    (event: any) => {
-      if (event.eventType === "select") {
-        if (focusedIndex !== null) {
-          const resource = resources[focusedIndex];
-          if (resource) {
-            handleToggle(resource.source);
-          }
-        } else if (isSectionFocused) {
-          setFocusedIndex(0);
-        }
-      }
-    },
-    [isSectionFocused, focusedIndex, resources, handleToggle]
-  );
-
-  useTVEventHandler(handleTVEvent);
-
-  const renderResourceItem = ({ item, index }: { item: { source: string; source_name: string }; index: number }) => {
-    const isEnabled = videoSource.enabledAll || videoSource.sources[item.source];
-    const isFocused = focusedIndex === index;
-
-    return (
-      <Animated.View style={[styles.resourceItem]}>
-        <Pressable
-          hasTVPreferredFocus={isFocused}
-          style={[styles.resourcePressable, isFocused && styles.resourceFocused]}
-          onFocus={() => setFocusedIndex(index)}
-          onBlur={() => setFocusedIndex(null)}
-        >
-          <ThemedText style={styles.resourceName}>{item.source_name}</ThemedText>
-          <Switch
-            value={isEnabled}
-            onValueChange={() => {}} // 禁用Switch的直接交互
-            trackColor={{ false: "#767577", true: "#007AFF" }}
-            thumbColor={isEnabled ? "#ffffff" : "#f4f3f4"}
-            pointerEvents="none"
-          />
-        </Pressable>
-      </Animated.View>
-    );
-  };
+  const tvOS = Platform.OS === "ios" && Platform.isTV;
 
   return (
-    <SettingsSection focusable onFocus={handleSectionFocus} onBlur={handleSectionBlur}>
-      <ThemedText style={styles.sectionTitle}>播放源配置</ThemedText>
-
-      {resources.length > 0 && (
-        <FlatList
-          data={resources}
-          renderItem={renderResourceItem}
-          keyExtractor={(item) => item.source}
-          numColumns={3}
-          columnWrapperStyle={styles.row}
-          contentContainerStyle={styles.flatListContainer}
-          scrollEnabled={false}
-        />
-      )}
+    <SettingsSection onFocus={onFocus} onBlur={onBlur}>
+      <ThemedText style={[styles.sectionTitle, isNativeTV && { fontSize: tv.sectionTitle }]}>播放源配置</ThemedText>
+      <View style={styles.grid}>
+        {resources.map((item) => {
+          const isEnabled = videoSource.enabledAll || Boolean(videoSource.sources[item.source]);
+          const isFocused = focusedKey === item.source;
+          return (
+            <Pressable
+              key={item.source}
+              onPress={() => handleToggle(item.source)}
+              onFocus={() => {
+                setFocusedKey(item.source);
+                onFocus?.();
+              }}
+              onBlur={() => {
+                setFocusedKey((prev) => (prev === item.source ? null : prev));
+                onBlur?.();
+              }}
+              style={[styles.resourcePressable, isFocused && styles.resourceFocused]}
+            >
+              <ThemedText numberOfLines={1} style={[styles.resourceName, isNativeTV && { fontSize: 20 }]}>
+                {item.source_name}
+              </ThemedText>
+              {tvOS ? (
+                <View style={[styles.tvPill, isEnabled ? styles.tvPillOn : styles.tvPillOff]}>
+                  <ThemedText style={styles.tvPillText}>{isEnabled ? "启用" : "停用"}</ThemedText>
+                </View>
+              ) : (
+                <Switch
+                  value={isEnabled}
+                  onValueChange={() => handleToggle(item.source)}
+                  trackColor={{ false: "#767577", true: "#007AFF" }}
+                  thumbColor={isEnabled ? "#ffffff" : "#f4f3f4"}
+                  pointerEvents="none"
+                />
+              )}
+            </Pressable>
+          );
+        })}
+      </View>
     </SettingsSection>
   );
 };
@@ -107,44 +119,49 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
     marginBottom: 16,
   },
-  flatListContainer: {
+  grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
     gap: 12,
   },
-  row: {
-    justifyContent: "flex-start",
-  },
-  resourceItem: {
-    width: "32%",
-    marginHorizontal: 6,
-    marginVertical: 6,
-    borderRadius: 8,
-    overflow: "hidden",
-    justifyContent: "flex-start",
-  },
   resourcePressable: {
+    width: "31%",
+    minWidth: 200,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "flex-start",
+    justifyContent: "space-between",
     paddingVertical: 12,
     paddingHorizontal: 16,
     backgroundColor: "#2a2a2a",
     borderRadius: 8,
     minHeight: 56,
+    borderWidth: 2,
+    borderColor: "transparent",
   },
   resourceFocused: {
     backgroundColor: "#3a3a3c",
-    borderWidth: 2,
     borderColor: "#007AFF",
-    shadowColor: "#007AFF",
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 10,
-    elevation: 5,
   },
   resourceName: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: "600",
     flex: 1,
     marginRight: 8,
+  },
+  tvPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  tvPillOn: {
+    backgroundColor: "#007AFF",
+  },
+  tvPillOff: {
+    backgroundColor: "#555",
+  },
+  tvPillText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#fff",
   },
 });

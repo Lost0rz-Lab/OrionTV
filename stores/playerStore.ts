@@ -456,12 +456,8 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       }, 10000); // 10 seconds
     }
 
-    const { playbackDetail:detail,playbackScope,currentEpisodeIndex, episodes, lastLoadedStatus:status, introEndTime, outroStartTime } = get();
+    const { playbackDetail:detail,playbackScope,currentEpisodeIndex, episodes, lastLoadedStatus:status } = get();
     if (detail && playbackScope===scopeKey() && status?.isLoaded && currentEpisodeIndex>=0 && episodes[currentEpisodeIndex]) {
-      const existingRecord = {
-        introEndTime,
-        outroStartTime,
-      };
       void PlayRecordManager.save(detail.source, detail.id.toString(), {
         title: detail.title,
         cover: detail.poster || "",
@@ -471,7 +467,6 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
         total_time: status.durationMillis ? Math.floor(status.durationMillis / 1000) : 0,
         source_name: detail.source_name,
         year: detail.year || "",
-        ...existingRecord,
         ...updates,
       }).catch(error=>logger.warn("Playback record write failed",error));
     }
@@ -487,11 +482,12 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
 
-    const {currentEpisodeIndex,episodes,outroStartTime,playEpisode}=get();
+    const {currentEpisodeIndex,episodes,outroStartTime,playEpisode,isSeeking,showEpisodeModal,showSourceModal,showSpeedModal}=get();
     const duration=newStatus.durationMillis,progressPosition=duration?newStatus.positionMillis/duration:0;
     const hasNext=currentEpisodeIndex<episodes.length-1;
-    const advance=hasNext&&(newStatus.didJustFinish||!!(outroStartTime&&duration&&newStatus.positionMillis>=duration-outroStartTime));
-    set({status:newStatus,lastLoadedStatus:newStatus,progressPosition,showNextEpisodeOverlay:!!duration&&progressPosition>0.95&&hasNext&&!outroStartTime});
+    const modalOpen=showEpisodeModal||showSourceModal||showSpeedModal;
+    const advance=hasNext&&!isSeeking&&!modalOpen&&(newStatus.didJustFinish||!!(outroStartTime&&duration&&newStatus.positionMillis>=duration-outroStartTime));
+    set({status:newStatus,lastLoadedStatus:newStatus,progressPosition,showNextEpisodeOverlay:!!duration&&progressPosition>0.95&&hasNext&&!outroStartTime&&!modalOpen});
     if(advance){playEpisode(currentEpisodeIndex+1);return;}
     if(duration)get()._savePlayRecord();
   },

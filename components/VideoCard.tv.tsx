@@ -67,7 +67,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
     const router = useRouter();
     const focusTarget = useTVFocusTarget(ref);
     const [isFocused, setIsFocused] = useState(false);
-    const [fadeAnim] = useState(new Animated.Value(0));
+    const fadeAnim = useRef(new Animated.Value(1)).current;
 
     const longPressTriggered = useRef(false);
 
@@ -190,7 +190,7 @@ const VideoCard = forwardRef<View, VideoCardProps>(
           delayLongPress={1000}
         >
           <View style={styles.card}>
-            <Image source={api.getImageSource(poster)} resizeMode="contain" style={styles.poster}/>
+            <Image source={api.getImageSource(poster)} resizeMode="cover" style={styles.poster}/>
             {isFocused && (
               <View style={styles.overlay}>
                 {isContinueWatching && (

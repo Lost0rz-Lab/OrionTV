@@ -23,12 +23,10 @@ function useArt(backdrop?:string,poster?:ImageSourcePropType){
  const art=backdrop&&failed!==backdrop?backdrop:undefined;
  return {art,source:art?{uri:art}:poster,fail:()=>{if(art&&live.current===art)setFailed(art);}};
 }
-// Image-derived ambient light across the page; no fixed palette or stretched foreground poster.
-export function TVPageAmbient({backdrop,poster,onPosterError,palette=neutralPalette}:Art){
- const {art,source,fail}=useArt(backdrop,poster);
+// Palette-derived ambient light across the page without a second full-screen 1080P Gaussian blur pass.
+export function TVPageAmbient({palette=neutralPalette}:Art){
  return <View pointerEvents="none" style={[StyleSheet.absoluteFillObject,{backgroundColor:palette.base}]}>
-  {source&&<Image source={source} resizeMode="cover" blurRadius={48} style={[styles.fill,{opacity:.52}]} onError={art?fail:onPosterError}/>}
-  <View style={[StyleSheet.absoluteFillObject,{backgroundColor:"rgba(9,12,19,.23)"}]}/>
+  <LinearGradient colors={[palette.veil,palette.panel,palette.base]} locations={[0,.45,1]} start={{x:0,y:0}} end={{x:1,y:1}} style={StyleSheet.absoluteFillObject}/>
  </View>;
 }
 export default function TVCinematicBackground({backdrop,poster,onPosterError,onBackdropLoad,onBackdropError,palette=neutralPalette,onPalette}:Art){

@@ -9,18 +9,19 @@ import { ThemedView } from "@/components/ThemedView";
 import { StyledButton } from "@/components/StyledButton";
 import { useThemeColor } from "@/hooks/useThemeColor";
 import { useSettingsStore } from "@/stores/settingsStore";
-// import useAuthStore from "@/stores/authStore";
+import useAuthStore from "@/stores/authStore";
 import { useRemoteControlStore } from "@/stores/remoteControlStore";
 import { APIConfigSection } from "@/components/settings/APIConfigSection";
 import { LiveStreamSection } from "@/components/settings/LiveStreamSection";
 import { RemoteInputSection } from "@/components/settings/RemoteInputSection";
 import { UpdateSection } from "@/components/settings/UpdateSection";
-// import { VideoSourceSection } from "@/components/settings/VideoSourceSection";
+import { VideoSourceSection } from "@/components/settings/VideoSourceSection";
 import Toast from "react-native-toast-message";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
 import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
+import TVTopNav, { useTVNav } from "@/components/tv/TVTopNav";
 import { DeviceUtils } from "@/utils/DeviceUtils";
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 
@@ -38,7 +39,9 @@ function isSectionItem(
 
 export default function SettingsScreen() {
   const { loadSettings, saveSettings, setApiBaseUrl, setM3uUrl } = useSettingsStore();
-  const { lastMessage, targetPage, clearMessage } = useRemoteControlStore();
+  const signedIn = useAuthStore((s) => s.isLoggedIn);
+  const tvNav = useTVNav("settings", signedIn);
+  const { lastMessage, messageNonce, targetPage, clearMessage } = useRemoteControlStore();
   const backgroundColor = useThemeColor({}, "background");
   const insets = useSafeAreaInsets();
 
@@ -61,14 +64,13 @@ export default function SettingsScreen() {
   }, [loadSettings]);
 
   useEffect(() => {
-    if (lastMessage && !targetPage) {
-      const realMessage = lastMessage.split("_")[0];
-      handleRemoteInput(realMessage);
+    if (lastMessage && (!targetPage || targetPage === "settings")) {
+      handleRemoteInput(lastMessage);
       clearMessage(); // Clear the message after processing
       markAsChanged();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastMessage, targetPage]);
+  }, [lastMessage, messageNonce, targetPage]);
 
   const handleRemoteInput = (message: string) => {
     // Handle remote input based on currently focused section
@@ -200,6 +202,18 @@ export default function SettingsScreen() {
       ),
       key: "livestream",
     },
+    {
+      component: (
+        <VideoSourceSection
+          onChanged={markAsChanged}
+          onFocus={() => {
+            setCurrentFocusIndex(3);
+            setCurrentSection("videoSource");
+          }}
+        />
+      ),
+      key: "videoSource",
+    },
     Platform.OS === "android" && {
       component: <UpdateSection />,
       key: "update",
@@ -244,7 +258,7 @@ export default function SettingsScreen() {
       contentContainerStyle={isNativeTV?dynamicStyles.tvScrollContent:undefined}
       style={{ flex: 1, backgroundColor }}
     >
-
+      {deviceType === "tv" && <View style={{ paddingTop: 28 }}><TVTopNav nav={tvNav} signedIn={signedIn} standalone /></View>}
       <ThemedView style={[commonStyles.container, dynamicStyles.container,isNativeTV&&dynamicStyles.tvContainer]}>
         {deviceType === "tv" && (
           <View style={dynamicStyles.header}>

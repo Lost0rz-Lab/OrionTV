@@ -5,30 +5,48 @@ import { useRemoteControlStore } from "@/stores/remoteControlStore";
 import { ThemedView } from "./ThemedView";
 import { ThemedText } from "./ThemedText";
 import { StyledButton } from "./StyledButton";
+import { TVPlayerModal } from "./tv/TVPlayerModal";
+import { isNativeTV } from "./tv/TVFocusGate";
 
 export const RemoteControlModal: React.FC = () => {
   const { isModalVisible, hideModal, serverUrl, error } = useRemoteControlStore();
 
+  if (!isModalVisible) {
+    return null;
+  }
+
+  const body = (
+    <View style={styles.modalContainer}>
+      <ThemedView style={styles.modalContent}>
+        <ThemedText style={styles.title}>手机扫码</ThemedText>
+        <View style={styles.qrContainer}>
+          {serverUrl ? (
+            <QRCode value={serverUrl} size={200} backgroundColor="white" color="black" />
+          ) : (
+            <ThemedText style={styles.statusText}>{error ? `错误: ${error}` : "正在生成二维码..."}</ThemedText>
+          )}
+        </View>
+        <ThemedText style={styles.instructions}>
+          使用手机扫描上方二维码，即可在浏览器中向 TV 发送消息。或者访问 {serverUrl}
+        </ThemedText>
+        <StyledButton
+          text="关闭"
+          onPress={hideModal}
+          hasTVPreferredFocus={isNativeTV}
+          style={styles.button}
+          variant="primary"
+        />
+      </ThemedView>
+    </View>
+  );
+
+  if (isNativeTV) {
+    return <TVPlayerModal onClose={hideModal}>{body}</TVPlayerModal>;
+  }
+
   return (
     <Modal animationType="fade" transparent={true} visible={isModalVisible} onRequestClose={hideModal}>
-      <View style={styles.modalContainer}>
-        <ThemedView style={styles.modalContent}>
-          <ThemedText style={styles.title}>手机扫码</ThemedText>
-          <View style={styles.qrContainer}>
-            {serverUrl ? (
-              <>
-                <QRCode value={serverUrl} size={200} backgroundColor="white" color="black" />
-              </>
-            ) : (
-              <ThemedText style={styles.statusText}>{error ? `错误: ${error}` : "正在生成二维码..."}</ThemedText>
-            )}
-          </View>
-          <ThemedText style={styles.instructions}>
-            使用手机扫描上方二维码，即可在浏览器中向 TV 发送消息。或者访问{serverUrl}
-          </ThemedText>
-          <StyledButton text="关闭" onPress={hideModal} style={styles.button} variant="primary" />
-        </ThemedView>
-      </View>
+      {body}
     </Modal>
   );
 };
@@ -42,7 +60,7 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     width: "85%",
-    maxWidth: 400,
+    maxWidth: 440,
     padding: 24,
     borderRadius: 12,
     alignItems: "center",

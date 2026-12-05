@@ -20,6 +20,7 @@ import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
 import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
+import TVTopNav, { useTVNav } from "@/components/tv/TVTopNav";
 import { DeviceUtils } from "@/utils/DeviceUtils";
 import {groupSearchWorks,SearchWork} from "@/utils/tvSearchWorks";
 import {createSelectionHandoff} from "@/services/tvSelectionHandoff";
@@ -46,9 +47,10 @@ export default function SearchScreen() {
   useEffect(()=>{if(!focused){searchController.current?.abort();setLoading(false);}},[focused]);
   useEffect(()=>{searchController.current?.abort();setResults([]);setRelinkCandidate(null);setLoading(false);setError(null);},[base,signedIn,sessionKey]);
   const [isInputFocused, setIsInputFocused] = useState(false);
-  const { showModal: showRemoteModal, lastMessage, targetPage, clearMessage } = useRemoteControlStore();
+  const { showModal: showRemoteModal, lastMessage, messageNonce, targetPage, clearMessage } = useRemoteControlStore();
   const { remoteInputEnabled } = useSettingsStore();
   const router = useRouter();
+  const tvNav = useTVNav("search", signedIn);
 
   // 响应式布局配置
   const responsiveConfig = useResponsiveLayout();
@@ -58,13 +60,12 @@ export default function SearchScreen() {
   useEffect(() => {
     if (lastMessage && targetPage === 'search') {
       logger.debug("Received remote input:", lastMessage);
-      const realMessage = lastMessage.split("_")[0];
-      setKeyword(realMessage);
-      handleSearch(realMessage);
+      setKeyword(lastMessage);
+      void handleSearch(lastMessage);
       clearMessage(); // Clear the message after processing
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastMessage, targetPage]);
+  }, [lastMessage, messageNonce, targetPage]);
 
   // useEffect(() => {
   //   // Focus the text input when the screen loads
@@ -229,6 +230,7 @@ export default function SearchScreen() {
   </ThemedView>;
   const content = (
     <ThemedView style={[commonStyles.container, dynamicStyles.container]}>
+      {deviceType === 'tv' && <TVTopNav nav={tvNav} signedIn={signedIn} standalone />}
       {renderSearchContent()}
     </ThemedView>
   );
@@ -253,7 +255,7 @@ const createResponsiveStyles = (deviceType: string, spacing: number) => {
   return StyleSheet.create({
     container: {
       flex: 1,
-      paddingTop: deviceType === 'tv' ? 50 : 0,
+      paddingTop: deviceType === 'tv' ? 28 : 0,
     },
     searchContainer: {
       flexDirection: "row",
