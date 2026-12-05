@@ -179,7 +179,7 @@ export default function TVHomeScreen() {
   const showRecords = records.length > 0;
   const nav = useTVNav("home", signedIn);
 
-  const isConfiguredValid = config.isConfigured && config.isValid;
+  const isConfiguredValid = Boolean(config.isConfigured && config.isValid);
   const onboardingCount = !isConfiguredValid ? 1 : !signedIn ? 2 : 0;
 
   // Single unified Hero CTA row: 2 Down presses from TopNav reach Continue Watching directly.
