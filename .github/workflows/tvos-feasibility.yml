@@ -1,0 +1,350 @@
+name: tvOS feasibility
+
+on:
+  push:
+    branches: [ci/tvos-feasibility, fix/tvos-v25-stability-performance, fix/tvos-catalog-recovery-layout, fix/tvos-association-multiple-sources, fix/tvos-focus-ux-v26]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tvos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Draft-branch code gate uses only GitHub-hosted infrastructure; no secrets or private runner access.
+  static-regression:
+    if: github.repository == 'Lost0rz-Lab/OrionTV' && (github.ref == 'refs/heads/fix/tvos-v25-stability-performance' || github.ref == 'refs/heads/fix/tvos-catalog-recovery-layout' || github.ref == 'refs/heads/fix/tvos-association-multiple-sources' || github.ref == 'refs/heads/fix/tvos-focus-ux-v26') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: corepack enable && corepack prepare yarn@1.22.22 --activate
+      - run: yarn install --frozen-lockfile --non-interactive
+      - run: ./node_modules/.bin/tsc --noEmit
+      - run: ./node_modules/.bin/jest --ci --runInBand --no-cache
+      - run: python3 -m py_compile scripts/patch-tvos-scene.py scripts/tvos-auth-fixture.py
+  tvos:
+    if: github.repository == 'Lost0rz-Lab/OrionTV' && github.ref == 'refs/heads/ci/tvos-feasibility' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on:
+      group: CI-Trusted
+      labels: mac-mini-ci
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXPO_TV: '1'
+      EXPO_USE_METRO_WORKSPACE_ROOT: '1'
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - name: Set Apple Silicon Homebrew path
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -x /opt/homebrew/bin/pod
+          test -x /opt/homebrew/bin/yarn
+          printf '%s\n' /opt/homebrew/bin /opt/homebrew/sbin >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Toolchain and SDK inventory
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          job_root="$(mktemp -d "$RUNNER_TEMP/orion-job.XXXXXXXX")"
+          printf 'ORION_JOB_ROOT=%s\n' "$job_root" >> "$GITHUB_ENV"
+          {
+            git rev-parse HEAD
+            sw_vers
+            xcodebuild -version
+            xcodebuild -showsdks
+            xcrun simctl list runtimes
+            node --version
+            yarn --version
+            pod --version
+          } | tee evidence/toolchain.txt
+          xcrun --sdk appletvsimulator --show-sdk-path
+          xcrun --sdk appletvos --show-sdk-path
+          xcrun simctl list devices available -j > evidence/available-devices.json
+          python3 -c 'import json; d=json.load(open("evidence/available-devices.json"))["devices"]; assert any("tvOS" in k and any(x.get("isAvailable") and "Apple TV" in x["name"] for x in v) for k,v in d.items()), "No available Apple TV simulator"'
+      - name: Install locked JavaScript dependencies
+        run: yarn install --frozen-lockfile --non-interactive
+      - name: TypeScript full repository
+        run: ./node_modules/.bin/tsc --noEmit
+      - name: Verify LibreTV client contract and full regression
+        run: ./node_modules/.bin/jest --ci --runInBand --no-cache
+      - name: Generate native project
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/expo prebuild --platform ios --clean --no-install 2>&1 | tee evidence/prebuild.log
+          test -f ios/Podfile
+          grep -nE 'tvos|appletv|platform' ios/Podfile || true
+          grep -nE 'SDKROOT|TVOS_DEPLOYMENT_TARGET|SUPPORTED_PLATFORMS' ios/*.xcodeproj/project.pbxproj | tee evidence/target.txt
+      - name: Adopt single-window UIKit scene lifecycle for tvOS
+        run: |
+          set -euo pipefail
+          python3 scripts/patch-tvos-scene.py | tee evidence/scene-patch.txt
+          /usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest' ios/OrionTV/Info.plist | tee evidence/scene-manifest.txt
+      - name: Fetch exact locked Hermes debug and release archives
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('react-native/package.json').version")"
+          test "$version" = '0.74.2-0'
+          grep -q HERMES_ARTIFACT_FROM_MAVEN_LOCAL node_modules/react-native/sdks/hermes-engine/hermes-utils.rb
+          relative="io/github/react-native-tvos/react-native-artifacts/$version"
+          # Preserve the upstream local-artifact mechanism with a unique per-job root.
+          python3 -c 'import os,pathlib; p=pathlib.Path("node_modules/react-native/sdks/hermes-engine/hermes-utils.rb"); s=p.read_text(); assert s.count("/tmp/maven-local/")==1; p.write_text(s.replace("/tmp/maven-local/",os.environ["ORION_JOB_ROOT"]+"/orion-maven-local/"))'
+          local_dir="$ORION_JOB_ROOT/orion-maven-local/$relative"
+          mkdir -p "$local_dir"
+          for config in debug release; do
+            name="react-native-artifacts-$version-hermes-ios-$config.tar.gz"
+            url="https://repo.maven.apache.org/maven2/$relative/$name"
+            # SHA256 values from successful run 46922290264, which verified upstream SHA1.
+            case "$config" in
+              debug) pinned=897a92f54ade18c2e06490fb094eda22ce5388c61181fa9a8176fae1e23477d6 ;;
+              release) pinned=345d9c3398282ec2ac8bd648d2a0a1798fa41d10f259928f6f34db02bad429f3 ;;
+              *) exit 1 ;;
+            esac
+            verified=0
+            for attempt in 1 2 3 4; do
+              rm -f "$local_dir/$name.part" "$local_dir/$name.sha1"
+              echo "Hermes $config: attempt $attempt/4" | tee -a evidence/hermes-download.log
+              if curl --fail --silent --show-error --location --connect-timeout 15 --max-time 180 --speed-time 30 --speed-limit 10240 "$url" -o "$local_dir/$name.part" &&
+                 curl --fail --silent --show-error --location --connect-timeout 15 --max-time 30 "$url.sha1" -o "$local_dir/$name.sha1"; then
+                expected="$(awk '{print $1}' "$local_dir/$name.sha1")"
+                actual="$(shasum -a 1 "$local_dir/$name.part" | awk '{print $1}')"
+                sha256="$(shasum -a 256 "$local_dir/$name.part" | awk '{print $1}')"
+                if [[ "$expected" =~ ^[[:xdigit:]]{40}$ ]] && [[ "$actual" == "$expected" && "$sha256" == "$pinned" ]] &&
+                   tar -tzf "$local_dir/$name.part" > /dev/null; then
+                  mv "$local_dir/$name.part" "$local_dir/$name"
+                  verified=1
+                  break
+                fi
+              fi
+              echo "Hermes $config: transfer or integrity check failed" | tee -a evidence/hermes-download.log
+              rm -f "$local_dir/$name.part" "$local_dir/$name.sha1"
+              if [ "$attempt" -lt 4 ]; then sleep "$((attempt * 5))"; fi
+            done
+            test "$verified" -eq 1
+            shasum -a 256 "$local_dir/$name" | tee -a evidence/hermes-sha256.txt
+          done
+      - name: CocoaPods
+        env:
+          HERMES_ARTIFACT_FROM_MAVEN_LOCAL: '1'
+        run: |
+          set -euo pipefail
+          cd ios
+          pod install 2>&1 | tee ../evidence/pods.log
+      - name: Resolve scheme and compile tvOS simulator Release
+        id: sim_build
+        run: |
+          set -euo pipefail
+          workspaces=(ios/*.xcworkspace)
+          test "${#workspaces[@]}" -eq 1
+          test -d "${workspaces[0]}"
+          workspace="${workspaces[0]}"
+          xcodebuild -list -json -workspace "$workspace" > evidence/schemes.json
+          scheme="$(python3 -c 'import json; d=json.load(open("evidence/schemes.json")); print(next(s for s in d["workspace"]["schemes"] if s.lower()=="oriontv"))')"
+          printf '%s\n' "$scheme" > evidence/scheme.txt
+          xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk appletvsimulator -destination 'generic/platform=tvOS Simulator' -derivedDataPath "$ORION_JOB_ROOT/orion-sim" TVOS_DEPLOYMENT_TARGET=15.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/simulator-build.log
+          app="$ORION_JOB_ROOT/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
+          test -d "$app"
+          test -s "$app/main.jsbundle"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -x AppleTVSimulator
+          echo "TVOS_SIMULATOR_RELEASE_BUILD=PASS" | tee evidence/simulator-receipt.txt
+      - name: Package and extract tvOS simulator delivery
+        id: sim_package
+        run: |
+          set -euo pipefail
+          app="$ORION_JOB_ROOT/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          lipo -archs "$app/$executable" | tee evidence/simulator-arch.txt | grep -w arm64
+          xcrun vtool -show-build "$app/$executable" | tee evidence/simulator-platform.txt
+          grep -Eq 'platform[[:space:]]+TVOSSIMULATOR([[:space:]]|$)' evidence/simulator-platform.txt
+          mkdir -p artifacts "$ORION_JOB_ROOT/sim-delivery"
+          ditto -c -k --sequesterRsrc --keepParent "$app" artifacts/OrionTV-tvos-simulator-arm64.zip
+          unzip -t artifacts/OrionTV-tvos-simulator-arm64.zip | tee evidence/simulator-zip-integrity.txt
+          (cd artifacts && shasum -a 256 OrionTV-tvos-simulator-arm64.zip > OrionTV-tvos-simulator-arm64.sha256)
+          cp artifacts/OrionTV-tvos-simulator-arm64.sha256 evidence/
+          ditto -x -k artifacts/OrionTV-tvos-simulator-arm64.zip "$ORION_JOB_ROOT/sim-delivery"
+          extracted="$ORION_JOB_ROOT/sim-delivery/OrionTV.app"
+          test -x "$extracted/$executable"
+          cmp "$app/$executable" "$extracted/$executable"
+          cmp "$app/main.jsbundle" "$extracted/main.jsbundle"
+          cmp "$app/Info.plist" "$extracted/Info.plist"
+          echo "TVOS_SIMULATOR_DELIVERY_PACKAGE=PASS" | tee evidence/simulator-package-receipt.txt
+      - name: Boot and launch standalone simulator app
+        id: sim_launch
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > evidence/devices.json
+          read -r runtime device_type < <(python3 -c 'import json; d=json.load(open("evidence/devices.json"))["devices"]; print(*next((k,x["deviceTypeIdentifier"]) for k,v in d.items() if "tvOS" in k for x in v if x.get("isAvailable") and "Apple TV" in x["name"]))')
+          udid="$(xcrun simctl create "OrionTV-CI-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$device_type" "$runtime")"
+          printf '%s\n' "$udid" > evidence/ci-simulator-udid.txt
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          app="$ORION_JOB_ROOT/sim-delivery/OrionTV.app"
+          bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          xcrun simctl install "$udid" "$app"
+          # Fresh CI simulator only: install a short-lived local test CA, never disable TLS verification.
+          tls="$ORION_JOB_ROOT/auth-fixture"
+          mkdir -p "$tls"
+          chmod 700 "$tls"
+          umask 077
+          cat > "$tls/ca.cnf" <<'EOF'
+          [req]
+          distinguished_name=dn
+          x509_extensions=ca_ext
+          prompt=no
+          [dn]
+          CN=OrionTV ephemeral CI test CA
+          [ca_ext]
+          basicConstraints=critical,CA:TRUE
+          keyUsage=critical,keyCertSign,cRLSign
+          subjectKeyIdentifier=hash
+          EOF
+          cat > "$tls/leaf.ext" <<'EOF'
+          basicConstraints=critical,CA:FALSE
+          keyUsage=critical,digitalSignature,keyEncipherment
+          extendedKeyUsage=serverAuth
+          subjectAltName=IP:127.0.0.1
+          authorityKeyIdentifier=keyid,issuer
+          EOF
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 -config "$tls/ca.cnf" -keyout "$tls/ca.key" -out "$tls/ca.crt" >/dev/null 2>&1
+          openssl req -new -newkey rsa:2048 -nodes -subj "/CN=127.0.0.1" -keyout "$tls/leaf.key" -out "$tls/leaf.csr" >/dev/null 2>&1
+          openssl x509 -req -in "$tls/leaf.csr" -CA "$tls/ca.crt" -CAkey "$tls/ca.key" -CAcreateserial -days 1 -sha256 -extfile "$tls/leaf.ext" -out "$tls/leaf.crt" >/dev/null 2>&1
+          xcrun simctl keychain "$udid" add-root-cert "$tls/ca.crt" 2>&1 | tee evidence/native-auth-ca-install.txt
+          python3 scripts/tvos-auth-fixture.py --cert "$tls/leaf.crt" --key "$tls/leaf.key" --port-file "$tls/port" --evidence "$GITHUB_WORKSPACE/evidence/native-auth-wire.jsonl" &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true; rm -rf "$tls"' EXIT
+          for n in {1..50}; do [ ! -s "$tls/port" ] || break; sleep 0.2; done
+          test -s "$tls/port"
+          port="$(cat "$tls/port")"
+          data="$(xcrun simctl get_app_container "$udid" "$bundle" data)"
+          mkdir -p "$data/Library/Caches"
+          receipt="$data/Library/Caches/orion-native-auth-test.txt"
+          rm -f "$receipt"
+          SIMCTL_CHILD_ORION_NATIVE_AUTH_TEST_BASE="https://127.0.0.1:$port/orion" xcrun simctl launch "$udid" "$bundle" | tee evidence/native-auth-launch.txt
+          for n in {1..90}; do [ ! -s "$receipt" ] || break; sleep 1; done
+          if [ -s "$receipt" ]; then cp "$receipt" evidence/native-auth-receipt.txt; else echo "FAIL:NO_NATIVE_RECEIPT" > evidence/native-auth-receipt.txt; fi
+          cat evidence/native-auth-receipt.txt
+          grep -qx PASS evidence/native-auth-receipt.txt
+          python3 -c 'import json; from pathlib import Path; rows=[json.loads(x) for x in Path("evidence/native-auth-wire.jsonl").read_text().splitlines()]; media=[r for r in rows if r["route"] in ("/orion/api/play","/media-proxy?fixture=playlist","/media-proxy?fixture=segment")]; auth=[r for r in rows if r not in media]; assert [r["route"] for r in auth]==["/orion/api/login","/orion/api/session","/orion/api/session","/orion/api/logout"],rows; assert all(r["status"]==200 and r["identity"] and r["origin"] for r in auth),rows; assert [r["cookie_present"] for r in auth]==[False,True,True,True],rows; assert set(r["route"] for r in media)=={"/orion/api/play","/media-proxy?fixture=playlist","/media-proxy?fixture=segment"},rows; assert all(r["status"] in (200,206) and r["cookie_present"] for r in media),rows'
+          echo "TVOS_NATIVE_AUTH_WIRE=PASS" | tee evidence/native-auth-wire-receipt.txt
+          xcrun simctl terminate "$udid" "$bundle"
+          # Exercise the actual configured, authenticated JS home, not merely a live native process.
+          home_receipt="$data/Library/Caches/orion-home-layout.txt"
+          rm -f "$home_receipt"
+          SIMCTL_CHILD_ORION_HOME_FIXTURE_BASE="https://127.0.0.1:$port/orion" xcrun simctl launch "$udid" "$bundle" | tee evidence/home-launch.txt
+          for n in {1..90}; do [ ! -s "$home_receipt" ] || break; sleep 1; done
+          if [ -s "$home_receipt" ]; then cp "$home_receipt" evidence/home-layout-receipt.txt; else echo "FAIL:NO_AUTHENTICATED_HOME_LAYOUT" > evidence/home-layout-receipt.txt; fi
+          cat evidence/home-layout-receipt.txt
+          xcrun simctl io "$udid" screenshot evidence/authenticated-home.png
+          grep -qx PASS evidence/home-layout-receipt.txt
+          python3 -c 'import json; from pathlib import Path; rows=[json.loads(x) for x in Path("evidence/native-auth-wire.jsonl").read_text().splitlines()]; catalog=[r for r in rows if r["route"].startswith("/orion/api/douban?")]; assert len(catalog)>=3 and all(r["status"]==200 and r["cookie_present"] for r in catalog),catalog; metadata=[r for r in rows if r["route"].startswith("/orion/api/douban-detail?")]; assert metadata and all(r["status"]==200 and r["cookie_present"] for r in metadata),metadata; direct=[r for r in rows if r["route"]=="/direct-fixture/sample.ts"]; assert direct and all(r["status"] in (200,206) and not r["cookie_present"] for r in direct),direct'
+          xcrun simctl terminate "$udid" "$bundle"
+          umask 022
+          xcrun simctl launch "$udid" "$bundle" | tee evidence/launch.txt
+          pid="$(awk -v bundle="$bundle:" '$1 == bundle && $2 ~ /^[0-9]+$/ {print $2}' evidence/launch.txt)"
+          [[ "$pid" =~ ^[1-9][0-9]*$ ]]
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          printf '%s\n' "$pid" > evidence/launch-pid.txt
+          # Require the same live process at both 15s and 60s; retain both screenshots.
+          for checkpoint in 15 60; do
+            if [ "$checkpoint" -eq 15 ]; then sleep 15; else sleep 45; fi
+            xcrun simctl io "$udid" screenshot "evidence/launch-$checkpoint.png"
+            ps -ww -p "$pid" -o stat= -o comm= | tee "evidence/processes-$checkpoint.txt"
+            read -r state process < "evidence/processes-$checkpoint.txt"
+            [[ "$state" != Z* && "${process##*/}" == "$executable" ]]
+          done
+          cp evidence/launch-60.png evidence/launch.png
+          echo "TVOS_SIMULATOR_PROCESS_ALIVE=PASS" | tee evidence/launch-receipt.txt
+          kill "$fixture_pid" 2>/dev/null || true
+          wait "$fixture_pid" 2>/dev/null || true
+          rm -rf "$tls"
+          trap - EXIT
+      - name: Collect simulator app diagnostics
+        if: ${{ !cancelled() && steps.sim_launch.outcome != 'skipped' }}
+        run: |
+          set -u
+          if [ -s evidence/ci-simulator-udid.txt ]; then
+            udid="$(cat evidence/ci-simulator-udid.txt)"
+            app="$ORION_JOB_ROOT/orion-sim/Build/Products/Release-appletvsimulator/OrionTV.app"
+            executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+            xcrun simctl spawn "$udid" log show --last 3m --style compact --predicate "process == \"$executable\"" > evidence/simulator-app.log 2>&1 || true
+            tail -n 100 evidence/simulator-app.log || true
+            mkdir -p evidence/crashes
+            find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -type f -name 'OrionTV*' -mmin -5 -exec cp {} evidence/crashes/ \; 2>/dev/null || true
+            if [ ! -s evidence/launch.png ]; then
+              xcrun simctl io "$udid" screenshot evidence/launch.png || true
+            fi
+          fi
+      - name: Build unsigned physical-device Release
+        id: device_build
+        if: ${{ !cancelled() && steps.sim_build.outcome == 'success' && steps.sim_launch.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          workspaces=(ios/*.xcworkspace)
+          scheme="$(cat evidence/scheme.txt)"
+          xcodebuild -workspace "${workspaces[0]}" -scheme "$scheme" -configuration Release -sdk appletvos -destination 'generic/platform=tvOS' -derivedDataPath "$ORION_JOB_ROOT/orion-device" TVOS_DEPLOYMENT_TARGET=15.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee evidence/device-build.log
+          app="$ORION_JOB_ROOT/orion-device/Build/Products/Release-appletvos/OrionTV.app"
+          test -d "$app"
+          test -s "$app/main.jsbundle"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist" | grep -x AppleTVOS
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          lipo -archs "$app/$executable" | tee evidence/device-arch.txt | grep -w arm64
+          xcrun vtool -show-build "$app/$executable" | tee evidence/device-platform.txt
+          grep -Eq 'platform[[:space:]]+TVOS([[:space:]]|$)' evidence/device-platform.txt
+          mkdir -p "$ORION_JOB_ROOT/ipa/Payload" artifacts
+          ditto "$app" "$ORION_JOB_ROOT/ipa/Payload/OrionTV.app"
+          (cd "$ORION_JOB_ROOT/ipa" && zip -qry "$GITHUB_WORKSPACE/artifacts/OrionTV-tvos-unsigned.ipa" Payload)
+          unzip -t artifacts/OrionTV-tvos-unsigned.ipa | tee evidence/ipa-integrity.txt
+          shasum -a 256 artifacts/OrionTV-tvos-unsigned.ipa > evidence/SHA256SUMS
+          echo "TVOS_UNSIGNED_DEVICE_BUILD=PASS" | tee evidence/device-receipt.txt
+      - name: Delete only CI-created simulator
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -s evidence/ci-simulator-udid.txt ]; then
+            udid="$(cat evidence/ci-simulator-udid.txt)"
+            xcrun simctl shutdown "$udid" || true
+            xcrun simctl delete "$udid"
+          fi
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvos-evidence-${{ github.sha }}
+          path: evidence/
+          retention-days: 7
+      - name: Upload verified simulator delivery
+        if: ${{ !cancelled() && steps.sim_package.outcome == 'success' && steps.sim_launch.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrionTV-tvos-simulator-arm64
+          path: |
+            artifacts/OrionTV-tvos-simulator-arm64.zip
+            artifacts/OrionTV-tvos-simulator-arm64.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload unsigned device artifact
+        if: ${{ !cancelled() && steps.device_build.outcome == 'success' && steps.sim_launch.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrionTV-tvos-unsigned
+          path: artifacts/*.ipa
+          if-no-files-found: error
+          retention-days: 7

@@ -1,12 +1,15 @@
 import React, { useCallback, useRef, useState, useEffect } from "react";
-import { View, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, BackHandler } from "react-native";
+import { View, StyleSheet, ScrollView, FlatList, ActivityIndicator, TouchableOpacity, BackHandler } from "react-native";
 import { ThemedText } from "@/components/ThemedText";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
 
+import { TVFocusScope, TVFocusRow, TVFocusCell } from "@/components/tv/TVFocusScope";
+
 interface CustomScrollViewProps {
   data: any[];
   renderItem: ({ item, index }: { item: any; index: number }) => React.ReactNode;
+  keyExtractor?: (item:any,index:number)=>string;
   numColumns?: number; // 如果不提供，将使用响应式默认值
   loading?: boolean;
   loadingMore?: boolean;
@@ -20,6 +23,7 @@ interface CustomScrollViewProps {
 const CustomScrollView: React.FC<CustomScrollViewProps> = ({
   data,
   renderItem,
+  keyExtractor,
   numColumns,
   loading = false,
   loadingMore = false,
@@ -30,7 +34,7 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
   ListFooterComponent,
 }) => {
   const scrollViewRef = useRef<ScrollView>(null);
-  const firstCardRef = useRef<any>(null); // <--- 新增
+  const tvListRef=useRef<FlatList<any[]>>(null);
   const [showScrollToTop, setShowScrollToTop] = useState(false);
   const responsiveConfig = useResponsiveLayout();
   const commonStyles = getCommonResponsiveStyles(responsiveConfig);
@@ -70,11 +74,8 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
   );
 
   const scrollToTop = () => {
-    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
-    // 滚动动画结束后聚焦第一个卡片
-    setTimeout(() => {
-      firstCardRef.current?.focus();
-    }, 500); // 500ms 适配大多数动画时长
+    if(deviceType==="tv")tvListRef.current?.scrollToOffset({offset:0,animated:true});
+    else scrollViewRef.current?.scrollTo({y:0,animated:true});
   };
 
   const renderFooter = () => {
@@ -129,6 +130,7 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
   };
 
   const rows = groupItemsByRow(data, effectiveColumns);
+  const focusRows = rows.map((row,index)=>({key:String(index),count:row.length}));
 
   // 动态样式
   const dynamicStyles = StyleSheet.create({
@@ -141,18 +143,18 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
       marginBottom: responsiveConfig.spacing,
     },
     fullRowContainer: {
-      justifyContent: "space-around",
+      justifyContent: deviceType === "tv" ? "flex-start" : "space-around",
       marginRight: responsiveConfig.spacing / 2,
     },
     partialRowContainer: {
       justifyContent: "flex-start",
     },
     itemContainer: {
-      width: responsiveConfig.cardWidth,
+      width: deviceType === "tv" ? responsiveConfig.cardWidth + 36 : responsiveConfig.cardWidth,
     },
     itemWithMargin: {
-      width: responsiveConfig.cardWidth,
-      marginRight: responsiveConfig.spacing,
+      width: deviceType === "tv" ? responsiveConfig.cardWidth + 36 : responsiveConfig.cardWidth,
+      marginRight: deviceType === "tv" ? 0 : responsiveConfig.spacing,
     },
     scrollToTopButton: {
       position: 'absolute',
@@ -165,42 +167,51 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
     },
   });
 
-  return (
-    <View style={{ flex: 1 }}>
-      <ScrollView
-        ref={scrollViewRef}
-        contentContainerStyle={dynamicStyles.listContent}
-        onScroll={handleScroll}
-        scrollEventThrottle={16}
-        showsVerticalScrollIndicator={responsiveConfig.deviceType !== 'tv'}
-      >
-        {data.length > 0 ? (
-          <>
-            {rows.map((row, rowIndex) => {
+  const renderRow=(row:any[],rowIndex:number)=>{
               const isFullRow = row.length === effectiveColumns;
               const rowStyle = isFullRow ? dynamicStyles.fullRowContainer : dynamicStyles.partialRowContainer;
 
               return (
-                <View key={rowIndex} style={[dynamicStyles.rowContainer, rowStyle]}>
+                <TVFocusRow key={rowIndex} style={[dynamicStyles.rowContainer, rowStyle, {width:"100%"}]}>
                   {row.map((item, itemIndex) => {
                     const actualIndex = rowIndex * effectiveColumns + itemIndex;
                     const isLastItemInPartialRow = !isFullRow && itemIndex === row.length - 1;
                     const itemStyle = isLastItemInPartialRow ? dynamicStyles.itemContainer : dynamicStyles.itemWithMargin;
 
                     const cardProps = {
-                      key: actualIndex,
+                      key: keyExtractor?keyExtractor(item,actualIndex):actualIndex,
                       style: isFullRow ? dynamicStyles.itemContainer : itemStyle,
                     };
 
                     return (
                       <View {...cardProps}>
-                        {renderItem({ item, index: actualIndex })}
+                        <TVFocusCell row={String(rowIndex)} index={itemIndex}>
+                          {renderItem({ item, index: actualIndex })}
+                        </TVFocusCell>
                       </View>
                     );
                   })}
-                </View>
+                </TVFocusRow>
               );
-            })}
+            };
+
+  return (
+    <View style={{ flex: 1 }}>
+      <TVFocusScope rows={focusRows}>
+      {deviceType==="tv"?<FlatList ref={tvListRef} data={rows} keyExtractor={(_,index)=>String(index)} renderItem={({item,index})=>renderRow(item,index)}
+        initialNumToRender={5} maxToRenderPerBatch={5} windowSize={9} removeClippedSubviews={false} contentContainerStyle={dynamicStyles.listContent}
+        onScroll={handleScroll} scrollEventThrottle={32} showsVerticalScrollIndicator={false} ListFooterComponent={renderFooter()}/>:
+      <ScrollView
+        removeClippedSubviews={true}
+        ref={scrollViewRef}
+        contentContainerStyle={dynamicStyles.listContent}
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator={true}
+      >
+        {data.length > 0 ? (
+          <>
+            {rows.map(renderRow)}
             {renderFooter()}
           </>
         ) : (
@@ -208,7 +219,8 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
             <ThemedText>{emptyMessage}</ThemedText>
           </View>
         )}
-      </ScrollView>
+      </ScrollView>}
+      </TVFocusScope>
       {deviceType!=='tv' && (
         <TouchableOpacity
           style={dynamicStyles.scrollToTopButton}

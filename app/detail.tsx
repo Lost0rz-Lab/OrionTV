@@ -1,20 +1,56 @@
-import React, { useEffect } from "react";
-import { View, Text, StyleSheet, Image, ScrollView, ActivityIndicator } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet, Image, ScrollView, ActivityIndicator, Platform } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import {useIsFocused} from "@react-navigation/native";
 import { ThemedView } from "@/components/ThemedView";
 import { ThemedText } from "@/components/ThemedText";
 import { StyledButton } from "@/components/StyledButton";
 import VideoLoadingAnimation from "@/components/VideoLoadingAnimation";
 import useDetailStore from "@/stores/detailStore";
+import { api } from "@/services/api";
+import {createSelectionHandoff} from "@/services/tvSelectionHandoff";
+import {catalogOrigin,readCatalogAssociation,beginCatalogRelink,catalogAssociationPolicy} from "@/services/tvCatalogAssociation";
+import {requestDoubanSubject} from "@/services/tvDoubanSubject";
+import {storageConfig} from "@/services/storageConfig";
+import useAuthStore from "@/stores/authStore";
+import {useSettingsStore} from "@/stores/settingsStore";
 import { FontAwesome } from "@expo/vector-icons";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
 import { getCommonResponsiveStyles } from "@/utils/ResponsiveStyles";
 import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 
+import TVCinematicDetail from "@/components/tv/TVCinematicDetail";
+import TVCatalogRecovery from "@/components/tv/TVCatalogRecovery";
+import { validCatalogIdentity,recoverCatalogIdentity } from "@/utils/tvMediaIdentity";
+import type {SearchResultWithResolution} from "@/stores/detailStore";
+
 export default function DetailScreen() {
-  const { q, source, id } = useLocalSearchParams<{ q: string; source?: string; id?: string }>();
-  const router = useRouter();
+  const { q, source, id, doubanId, mediaType, year, catalogPoster, workSelection,candidateToken } = useLocalSearchParams<{ q: string; source?: string; id?: string; doubanId?:string; mediaType?:string; year?:string; catalogPoster?:string; workSelection?:string;candidateToken?:string }>();
+  const router = useRouter(),focused=useIsFocused();
+  const base=useSettingsStore(s=>s.apiBaseUrl),signedIn=useAuthStore(s=>s.isLoggedIn);
+  const originalCatalog=Platform.isTV&&source==="douban";
+  const origin=originalCatalog&&api.isLibreTV?catalogOrigin(doubanId,q,mediaType):undefined;
+  const association=readCatalogAssociation(origin);
+  const associationPolicy=catalogAssociationPolicy(association);
+  const catalogRoute=originalCatalog&&!association;
+  const discoveryTitle=association?.title||q,discoverySource=association?.source||source,discoveryId=association?.id||id;
+  const initialIdentity = association?associationPolicy.identity:Platform.isTV && (catalogRoute||workSelection==="1") ? validCatalogIdentity(q,mediaType,year,catalogRoute?doubanId:undefined) : undefined;
+  const identityKey=JSON.stringify([base,api.sessionScopeKey,storageConfig.scope,signedIn,q,mediaType,year,doubanId]);
+  const canRecover=catalogRoute&&!initialIdentity&&typeof q==="string"&&!!q.trim()&&(mediaType==="movie"||mediaType==="tv")&&typeof doubanId==="string"&&/^\d{4,15}$/.test(doubanId);
+  const [recovery,setRecovery]=useState<{key:string;identity?:ReturnType<typeof recoverCatalogIdentity>}|null>(null);
+  useEffect(()=>{
+    if(!canRecover||!focused||!signedIn||recovery?.key===identityKey)return;
+    const controller=new AbortController();let current=true;
+    const finish=(identity?:ReturnType<typeof recoverCatalogIdentity>)=>{if(current){current=false;clearTimeout(timer);setRecovery({key:identityKey,identity});}};
+    const timer=setTimeout(()=>{controller.abort();finish();},10000);
+    void requestDoubanSubject(doubanId!,mediaType as "movie"|"tv",controller.signal).then(entry=>finish(recoverCatalogIdentity(q,mediaType,doubanId,entry.data))).catch(()=>finish());
+    return ()=>{current=false;clearTimeout(timer);controller.abort();};
+  },[identityKey,canRecover,focused,signedIn,recovery?.key]);
+  const identity=initialIdentity||(canRecover&&recovery?.key===identityKey?recovery.identity:undefined);
+  const recovering=canRecover&&signedIn&&recovery?.key!==identityKey;
+  const invalidCatalog=catalogRoute&&!identity;
+  const searchCandidates=()=>{if(typeof q==="string"&&q.trim())router.push({pathname:"/search",params:{initialQuery:q,...(origin?{relinkToken:beginCatalogRelink(origin)}:{})}});};
 
   // 响应式布局配置
   const responsiveConfig = useResponsiveLayout();
@@ -22,43 +58,67 @@ export default function DetailScreen() {
   const { deviceType, spacing } = responsiveConfig;
 
   const {
-    detail,
+    detail: storedDetail,
+    controller,
     searchResults,
     loading,
     error,
     allSourcesLoaded,
+    sourceSearchPartial,
     init,
     setDetail,
-    abort,
     isFavorited,
     toggleFavorite,
   } = useDetailStore();
 
-  useEffect(() => {
-    if (q) {
-      init(q, source, id);
-    }
-    return () => {
-      abort();
-    };
-  }, [abort, init, q, source, id]);
-
-  const handlePlay = (episodeIndex: number) => {
-    if (!detail) return;
-    abort(); // Cancel any ongoing fetches
-    router.push({
-      pathname: "/play",
-      params: {
-        // Pass necessary identifiers, the rest will be in the store
-        q: detail.title,
-        source: detail.source,
-        id: detail.id.toString(),
-        episodeIndex: episodeIndex.toString(),
-      },
-    });
+  const routeKey=JSON.stringify([identityKey,q,source,id,mediaType,year,doubanId,workSelection,candidateToken,identity?.year,association]);
+  const owned=useRef<AbortController|null>(null);
+  const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
+  const startDiscovery=(forceRefresh=false)=>{
+    if(!q||invalidCatalog||Platform.isTV&&(!focused||!signedIn))return;
+    void init(discoveryTitle,discoverySource,discoveryId,identity,association?associationPolicy.sourceOnly:workSelection==="1"&&!identity,forceRefresh||!!association,association?undefined:candidateToken);
+    const current=useDetailStore.getState().controller;
+    owned.current=current;
+    setRequest({key:routeKey,controller:current});
   };
+  useEffect(()=>{
+    startDiscovery();
+    return ()=>{owned.current?.abort();owned.current=null;};
+  },[init,routeKey]);
+  // A nested detail may replace the shared store while this screen stays mounted.
+  useEffect(()=>{
+    if(!Platform.isTV)return;
+    const live=useDetailStore.getState();
+    if(!focused){if(owned.current&&!live.allSourcesLoaded)owned.current.abort();return;}
+    if(q&&(owned.current!==live.controller||owned.current?.signal.aborted&&!live.allSourcesLoaded))startDiscovery();
+  },[focused,routeKey]);
+  // Do not render or play another route's stale detail from the shared store.
+  const ready=request?.key===routeKey&&request.controller===controller&&useDetailStore.getState().sessionScope===api.sessionScopeKey;
+  const detail=Platform.isTV&&!ready?null:storedDetail;
+  const handlePlay=(episodeIndex:number,position?:number,chosen?:SearchResultWithResolution,explicit=false)=>{
+    const target=chosen||detail;
+    if(!target||episodeIndex<0||episodeIndex>=target.episodes.length)return;
+    let playbackToken:string|undefined;
+    if(Platform.isTV&&api.isLibreTV){
+      const live=useDetailStore.getState(),selected=live.searchResults.find(x=>x.source===target.source&&String(x.id)===String(target.id)&&x.title===target.title);
+      if(!ready||live.controller!==request?.controller||live.sessionScope!==api.sessionScopeKey||!selected?.episodes[episodeIndex]||(catalogRoute&&(!live.allSourcesLoaded||live.sourceSearchPartial)&&!explicit))return;
+      const alternatives=live.allSourcesLoaded&&!live.sourceSearchPartial?live.searchResults:[];
+      playbackToken=createSelectionHandoff("play",selected,alternatives);
+    }
+    if(chosen&&detail&&(chosen.source!==detail.source||String(chosen.id)!==String(detail.id)))void setDetail(chosen).catch(()=>{});
+    router.push({pathname:"/play",params:{title:target.title,source:target.source,id:String(target.id),
+      episodeIndex:String(episodeIndex),...(position!==undefined?{position:String(position)}:{}),...(playbackToken?{playbackToken}:{})}});
+  };
+  if(invalidCatalog)return <TVCatalogRecovery title={typeof q==="string"?q:"推荐影片"} mediaType={mediaType}
+    poster={typeof catalogPoster==="string"?catalogPoster:undefined} recovering={recovering}
+    onSearch={searchCandidates} onBack={()=>router.back()}/>;
+  if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
+    identity={identity} catalogRoute={catalogRoute} initialSourcePinned={association?associationPolicy.initialSourcePinned:!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={!association&&typeof catalogPoster==="string"?catalogPoster:undefined} associationLabel={association?"已手动关联 · "+association.title:undefined} searchLabel={origin?"重新搜索关联":"重新选择影片"}
+    discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
+    partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
+    onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={()=>startDiscovery(true)} onSearch={searchCandidates}/>;
 
-  if (loading) {
+  if (loading && !detail) {
     return <VideoLoadingAnimation showProgressBar={false} />;
   }
 
@@ -68,6 +128,8 @@ export default function DetailScreen() {
         <ThemedText type="subtitle" style={commonStyles.textMedium}>
           {error}
         </ThemedText>
+        <StyledButton text="重试" onPress={() => { startDiscovery(true); }} hasTVPreferredFocus />
+        {Platform.isTV&&<StyledButton text="重新搜索关联" onPress={searchCandidates}/>}
       </ThemedView>
     );
 
@@ -87,6 +149,7 @@ export default function DetailScreen() {
     const content = (
       <ThemedView style={[commonStyles.safeContainer, commonStyles.center]}>
         <ThemedText type="subtitle">未找到详情信息</ThemedText>
+        {Platform.isTV&&<StyledButton text="重新搜索关联" onPress={searchCandidates} hasTVPreferredFocus/>}
       </ThemedView>
     );
 
@@ -112,7 +175,7 @@ export default function DetailScreen() {
         <ScrollView style={dynamicStyles.scrollContainer}>
           {/* 海报和基本信息 */}
           <View style={dynamicStyles.mobileTopContainer}>
-            <Image source={{ uri: detail.poster }} style={dynamicStyles.mobilePoster} />
+            <Image source={api.getImageSource(detail.poster)} style={dynamicStyles.mobilePoster} />
             <View style={dynamicStyles.mobileInfoContainer}>
               <View style={dynamicStyles.titleContainer}>
                 <ThemedText style={dynamicStyles.title} numberOfLines={2}>
@@ -143,6 +206,7 @@ export default function DetailScreen() {
             <View style={dynamicStyles.sourcesTitleContainer}>
               <ThemedText style={dynamicStyles.sourcesTitle}>播放源 ({searchResults.length})</ThemedText>
               {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
+                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { startDiscovery(true); }} />}
             </View>
             <View style={dynamicStyles.sourceList}>
               {searchResults.map((item, index) => {
@@ -195,7 +259,7 @@ export default function DetailScreen() {
       return (
         <ScrollView style={dynamicStyles.scrollContainer}>
           <View style={dynamicStyles.topContainer}>
-            <Image source={{ uri: detail.poster }} style={dynamicStyles.poster} />
+            <Image source={api.getImageSource(detail.poster)} style={dynamicStyles.poster} />
             <View style={dynamicStyles.infoContainer}>
               <View style={dynamicStyles.titleContainer}>
                 <ThemedText style={dynamicStyles.title} numberOfLines={1} ellipsizeMode="tail">
@@ -225,6 +289,7 @@ export default function DetailScreen() {
               <View style={dynamicStyles.sourcesTitleContainer}>
                 <ThemedText style={dynamicStyles.sourcesTitle}>选择播放源 共 {searchResults.length} 个</ThemedText>
                 {!allSourcesLoaded && <ActivityIndicator style={{ marginLeft: 10 }} />}
+                {allSourcesLoaded && sourceSearchPartial && <StyledButton text="部分来源未响应 · 重试" onPress={() => { startDiscovery(true); }} />}
               </View>
               <View style={dynamicStyles.sourceList}>
                 {searchResults.map((item, index) => {
@@ -294,6 +359,7 @@ export default function DetailScreen() {
   );
 }
 
+// Explicit rows for TV: no flex-wrap geometry dependency, including partial last rows.
 const createResponsiveStyles = (deviceType: string, spacing: number) => {
   const isTV = deviceType === 'tv';
   const isTablet = deviceType === 'tablet';

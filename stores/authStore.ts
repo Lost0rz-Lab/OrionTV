@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api } from "@/services/api";
+import { storageConfig } from "@/services/storageConfig";
 import { LoginCredentialsManager } from "@/services/storage";
 import { useSettingsStore, getServerConfigPromise } from "./settingsStore";
 import Toast from "react-native-toast-message";
@@ -11,6 +12,7 @@ const logger = Logger.withTag('AuthStore');
 interface AuthState {
   isLoggedIn: boolean;
   isLoginModalVisible: boolean;
+  loginLibreTV: (password: string, onSession: () => void) => Promise<void>;
   showLoginModal: () => void;
   hideLoginModal: () => void;
   checkLoginStatus: (apiBaseUrl?: string) => Promise<void>;
@@ -21,13 +23,64 @@ interface AuthState {
 
 // 并发去重：多个请求同时 401 时只触发一次自动登录
 let restorePromise: Promise<void> | null = null;
+let authGeneration = 0;
+let manualLogin = false;
+let verifiedBase = "";
+let observedBase = "";
+let sessionCheck: { base: string; generation: number; promise: Promise<void> } | null = null;
 
 const useAuthStore = create<AuthState>((set, get) => ({
   isLoggedIn: false,
   isLoginModalVisible: false,
   showLoginModal: () => set({ isLoginModalVisible: true }),
   hideLoginModal: () => set({ isLoginModalVisible: false }),
+  loginLibreTV: async (password, onSession) => {
+    if (manualLogin) throw new Error("登录正在进行");
+    const base = api.baseURL, generation = ++authGeneration;
+    observedBase = base;
+    manualLogin = true;
+    verifiedBase = "";
+    set({ isLoggedIn: false });
+    const current = () => api.baseURL === base && authGeneration === generation;
+    try {
+      const result = await api.login(undefined, password);
+      if (!current()) throw new Error("服务器已变更");
+      if (!result.ok) throw new Error("服务器未确认登录");
+      onSession();
+      const session = await api.getSession().catch(error => {
+        if (error instanceof Error && error.message === "UNAUTHORIZED")
+          throw new Error("密码验证成功，但服务器拒绝会话（HTTP 401）");
+        throw error;
+      });
+      if (!current()) throw new Error("服务器已变更");
+      if (!session.ok || !["admin", "viewer"].includes(session.role)) throw new Error("会话验证失败");
+      storageConfig.setScope(base + ":" + session.role);
+      verifiedBase = base;
+      set({ isLoggedIn: true, isLoginModalVisible: false });
+      if (api.getSessionDiagnostics().persistence === "failed")
+        Toast.show({ type: "error", text1: "登录成功，但会话保存失败，重启后可能需要重新登录" });
+    } catch (error) {
+      if (current()) {
+        storageConfig.setScope(base + ":anonymous");
+        set({ isLoggedIn: false, isLoginModalVisible: true });
+      }
+      throw error;
+    } finally {
+      manualLogin = false;
+      if (api.baseURL !== base) void get().checkLoginStatus(api.baseURL);
+    }
+  },
   checkLoginStatus: async (apiBaseUrl?: string) => {
+    if ((apiBaseUrl || "") !== api.baseURL) return;
+    if (observedBase !== api.baseURL) {
+      observedBase = api.baseURL;
+      authGeneration++;
+      verifiedBase = "";
+      set({ isLoggedIn: false, isLoginModalVisible: false });
+    }
+    if (manualLogin) return;
+    const generation = authGeneration;
+    if (api.isLibreTV && apiBaseUrl === verifiedBase && get().isLoggedIn) return;
     if (!apiBaseUrl) {
       set({ isLoggedIn: false, isLoginModalVisible: false });
       return;
@@ -56,12 +109,43 @@ const useAuthStore = create<AuthState>((set, get) => ({
         serverConfig = useSettingsStore.getState().serverConfig;
       }
 
+      if (manualLogin || generation !== authGeneration) return;
       if (!serverConfig?.StorageType) {
         // 到这里说明配置确实拉取失败（网络不通/地址错误/接口异常）
         Toast.show({ type: "error", text1: "请检查网络或者服务器地址是否可用" });
         return;
       }
 
+      if (api.isLibreTV) {
+        if (serverConfig.AuthRequired !== true || serverConfig.ApiVersion !== "libretv-orion-v1") {
+          set({ isLoggedIn: false, isLoginModalVisible: false });
+          Toast.show({ type: "error", text1: "LibreTV API 版本不兼容" });
+          return;
+        }
+        if (manualLogin || generation !== authGeneration || api.baseURL !== apiBaseUrl) return;
+        const base = apiBaseUrl;
+        if (sessionCheck?.base === base && sessionCheck.generation === generation) return sessionCheck.promise;
+        const current = () => !manualLogin && authGeneration === generation && api.baseURL === base;
+        const promise = (async () => {
+          try {
+            const session = await api.getSession();
+            if (!current()) return;
+            if (!session.ok || !["admin", "viewer"].includes(session.role)) throw new Error("UNAUTHORIZED");
+            storageConfig.setScope(base + ":" + session.role);
+            verifiedBase = base;
+            set({ isLoggedIn: true, isLoginModalVisible: false });
+          } catch (error) {
+            if (!current()) return;
+            verifiedBase = "";
+            storageConfig.setScope(base + ":anonymous");
+            // Keep an existing prompt visible on transient errors.
+            set({ isLoggedIn: false, isLoginModalVisible: true });
+          }
+        })();
+        sessionCheck = { base, generation, promise };
+        try { await promise; } finally { if (sessionCheck?.promise === promise) sessionCheck = null; }
+        return;
+      }
       const authToken = await AsyncStorage.getItem('authCookies');
       if (!authToken || authToken.trim() === '') {
         if (serverConfig && serverConfig.StorageType === "localstorage") {
@@ -90,6 +174,14 @@ const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
   restoreSession: async () => {
+    if (api.isLibreTV) {
+      if (manualLogin) return;
+      authGeneration++;
+      verifiedBase = "";
+      storageConfig.setScope(api.baseURL + ":anonymous");
+      set({ isLoggedIn: false, isLoginModalVisible: true });
+      return;
+    }
     // 并发去重：多个 401 同时触发时只执行一次自动登录
     if (!restorePromise) {
       restorePromise = (async () => {
@@ -120,11 +212,15 @@ const useAuthStore = create<AuthState>((set, get) => ({
     return restorePromise;
   },
   logout: async () => {
-    try {
-      await api.logout();
-      set({ isLoggedIn: false, isLoginModalVisible: true });
-    } catch (error) {
-      logger.error("Failed to logout:", error);
+    const base = api.baseURL, generation = ++authGeneration;
+    verifiedBase = "";
+    try { await api.logout(); }
+    catch (error) { logger.error("Failed to logout:", error); }
+    finally {
+      if (base === api.baseURL && generation === authGeneration) {
+        if (api.isLibreTV) storageConfig.setScope(base + ":anonymous");
+        set({ isLoggedIn: false, isLoginModalVisible: true });
+      }
     }
   },
 }));

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api, SearchResult, PlayRecord } from "@/services/api";
 import { PlayRecordManager } from "@/services/storage";
 import useAuthStore from "./authStore";
+import { storageConfig } from "@/services/storageConfig";
 import { useSettingsStore } from "./settingsStore";
 
 export type RowItem = (SearchResult | PlayRecord) & {
@@ -17,6 +18,8 @@ export type RowItem = (SearchResult | PlayRecord) & {
   totalEpisodes?: number;
   year?: string;
   rate?: string;
+  doubanId?: string;
+  mediaType?: "movie"|"tv";
 };
 
 export interface Category {
@@ -68,7 +71,7 @@ const MAX_CACHE_SIZE = 10; // 最大缓存容量
 const MAX_ITEMS_PER_CACHE = 40; // 每个缓存最大条目数
 
 const getCacheKey = (category: Category) => {
-  return `${category.type || 'unknown'}-${category.title}-${category.tag || ''}`;
+  return `${api.baseURL}:${storageConfig.scope}:${category.type || 'unknown'}-${category.title}-${category.tag || ''}`;
 };
 
 const isValidCache = (cacheItem: CacheItem) => {
@@ -107,7 +110,39 @@ const useHomeStore = create<HomeState>((set, get) => ({
   fetchInitialData: async () => {
     const { apiBaseUrl } = useSettingsStore.getState();
     await useAuthStore.getState().checkLoginStatus(apiBaseUrl);
+    if (api.isLibreTV && !useAuthStore.getState().isLoggedIn) {
+      set({ loading: false, contentData: [], pageStart: 0, hasMore: false });
+      return;
+    }
 
+    const config = useSettingsStore.getState().serverConfig;
+    if (api.isLibreTV && config?.Categories) {
+      const allowed = config.Categories;
+      const adapted = initialCategories.flatMap((c): Category[] => {
+        if (c.type === "record") return get().categories.some(x => x.type === "record") ? [c] : [];
+        if (c.type !== "movie" && c.type !== "tv") return [];
+        if (c.tags) {
+          const tags = c.tags.filter(t => allowed[c.type as "movie" | "tv"].includes(t));
+          return tags.length ? [{ ...c, tags }] : [];
+        }
+        return c.tag && allowed[c.type].includes(c.tag) ? [c] : [];
+      });
+      if (allowed.tv.includes("纪录片")) adapted.push({ title: "纪录片", type: "tv", tag: "纪录片" });
+      const selected = get().selectedCategory;
+      const match = adapted.find(c => c.title === selected.title);
+      const next = match && (!selected.tag || match.tag === selected.tag || match.tags?.includes(selected.tag))
+        ? { ...match, tag: selected.tag } : adapted[0];
+      if (next) {
+        // Preserve object identity when the category is unchanged. The home screen
+        // effect depends on selectedCategory and would otherwise reload forever.
+        const sameCategory = JSON.stringify(next) === JSON.stringify(selected);
+        const sameCategories = JSON.stringify(adapted) === JSON.stringify(get().categories);
+        if (!sameCategory || !sameCategories) {
+          set({ categories: sameCategories ? get().categories : adapted,
+            selectedCategory: sameCategory ? selected : next });
+        }
+      }
+    }
     const { selectedCategory } = get();
     const cacheKey = getCacheKey(selectedCategory);
 
@@ -137,8 +172,12 @@ const useHomeStore = create<HomeState>((set, get) => ({
 
   loadMoreData: async () => {
     const { selectedCategory, pageStart, loadingMore, hasMore } = get();
-    if (loadingMore || !hasMore) return;
+    if (loadingMore || !hasMore || (api.isLibreTV && !useAuthStore.getState().isLoggedIn)) return;
 
+    const requestBase = api.baseURL, requestScope = storageConfig.scope;
+    const requestKey = getCacheKey(selectedCategory);
+    const current = () => api.baseURL === requestBase && storageConfig.scope === requestScope &&
+      getCacheKey(get().selectedCategory) === requestKey && (!api.isLibreTV || useAuthStore.getState().isLoggedIn);
     if (pageStart > 0) {
       set({ loadingMore: true });
     }
@@ -151,6 +190,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
           return;
         }
         const records = await PlayRecordManager.getAll();
+        if (!current()) return;
         const rowItems = Object.entries(records)
           .map(([key, record]) => {
             const [source, id] = key.split("+");
@@ -178,6 +218,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
           20,
           pageStart
         );
+        if (!current()) return;
 
         const newItems = result.list.map((item) => ({
           ...item,
@@ -185,7 +226,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
           source: "douban",
         })) as RowItem[];
 
-        const cacheKey = getCacheKey(selectedCategory);
+        const cacheKey = requestKey;
 
         if (pageStart === 0) {
           // 清理过期缓存
@@ -209,13 +250,13 @@ const useHomeStore = create<HomeState>((set, get) => ({
             data: cacheItems,
             timestamp: Date.now(),
             type: selectedCategory.type,
-            hasMore: true // 始终为 true，因为我们允许继续加载
+            hasMore: result.hasMore ?? result.list.length !== 0
           });
 
           set({
             contentData: newItems, // 使用完整的新数据
-            pageStart: newItems.length,
-            hasMore: result.list.length !== 0,
+            pageStart: result.nextStart ?? newItems.length,
+            hasMore: result.hasMore ?? result.list.length !== 0,
           });
         } else {
           // 增量加载时更新缓存
@@ -229,7 +270,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
               dataCache.set(cacheKey, {
                 ...existingCache,
                 data: limitedCacheData,
-                hasMore: true // 始终为 true，因为我们允许继续加载
+                hasMore: result.hasMore ?? result.list.length !== 0
               });
             }
           }
@@ -237,8 +278,8 @@ const useHomeStore = create<HomeState>((set, get) => ({
           // 更新状态时使用所有数据
           set((state) => ({
             contentData: [...state.contentData, ...newItems],
-            pageStart: state.pageStart + newItems.length,
-            hasMore: result.list.length !== 0,
+            pageStart: result.nextStart ?? state.pageStart + newItems.length,
+            hasMore: result.hasMore ?? result.list.length !== 0,
           }));
         }
       } else if (selectedCategory.tags) {
@@ -248,6 +289,7 @@ const useHomeStore = create<HomeState>((set, get) => ({
         set({ hasMore: false });
       }
     } catch (err: any) {
+      if (!current()) return;
       let errorMessage = "加载失败，请重试";
 
       if (err.message === "API_URL_NOT_SET") {

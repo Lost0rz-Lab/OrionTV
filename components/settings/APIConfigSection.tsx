@@ -8,6 +8,8 @@ import { useRemoteControlStore } from "@/stores/remoteControlStore";
 import { useButtonAnimation } from "@/hooks/useAnimation";
 import { Colors } from "@/constants/Colors";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
+import {isNativeTV} from "@/components/tv/TVFocusGate";
+import {tvSettingsLayout as tv} from "@/utils/tvSettingsLayout";
 
 interface APIConfigSectionProps {
   onChanged: () => void;
@@ -23,7 +25,7 @@ export interface APIConfigSectionRef {
 
 export const APIConfigSection = forwardRef<APIConfigSectionRef, APIConfigSectionProps>(
   ({ onChanged, onFocus, onBlur, onPress, hideDescription = false }, ref) => {
-    const { apiBaseUrl, setApiBaseUrl, remoteInputEnabled } = useSettingsStore();
+    const { draftApiBaseUrl: apiBaseUrl, setApiBaseUrl, remoteInputEnabled } = useSettingsStore();
     const { serverUrl } = useRemoteControlStore();
     const [isInputFocused, setIsInputFocused] = useState(false);
     const [isSectionFocused, setIsSectionFocused] = useState(false);
@@ -56,7 +58,7 @@ export const APIConfigSection = forwardRef<APIConfigSectionRef, APIConfigSection
     // TV遥控器事件处理
     const handleTVEvent = React.useCallback(
       (event: any) => {
-        if (isSectionFocused && event.eventType === "select") {
+        if (!isNativeTV && isSectionFocused && event.eventType === "select") {
           inputRef.current?.focus();
         }
       },
@@ -82,7 +84,7 @@ export const APIConfigSection = forwardRef<APIConfigSectionRef, APIConfigSection
     };
 
     return (
-      <SettingsSection focusable onFocus={handleSectionFocus} onBlur={handleSectionBlur}
+      <SettingsSection focusable={!isNativeTV} onFocus={handleSectionFocus} onBlur={handleSectionBlur}
         {...Platform.isTV || deviceType !== 'tv' ? undefined : { onPress: handlePress }}
       >
         <View style={styles.inputContainer}>
@@ -104,6 +106,7 @@ export const APIConfigSection = forwardRef<APIConfigSectionRef, APIConfigSection
               autoCorrect={false}
               onFocus={() => {
                 setIsInputFocused(true);
+                if(isNativeTV)handleSectionFocus();
                 // 将光标移动到文本末尾
                 const end = apiBaseUrl.length;
                 setSelection({ start: end, end: end });
@@ -117,7 +120,7 @@ export const APIConfigSection = forwardRef<APIConfigSectionRef, APIConfigSection
               selection={selection}
               onSelectionChange={onSelectionChange} // 可选
 
-              onBlur={() => setIsInputFocused(false)}
+              onBlur={() => {setIsInputFocused(false);if(isNativeTV)handleSectionBlur();}}
             />
           </Animated.View>
         </View>
@@ -130,18 +133,20 @@ APIConfigSection.displayName = "APIConfigSection";
 
 const styles = StyleSheet.create({
   titleContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 8,
+    flexDirection: isNativeTV?"column":"row",
+    alignItems: isNativeTV?"flex-start":"center",
+    marginBottom: isNativeTV?16:8,
   },
   sectionTitle: {
-    fontSize: 16,
+    fontSize: isNativeTV?tv.title:16,
+    ...(isNativeTV?{lineHeight:38}:{}),
     fontWeight: "bold",
     marginRight: 12,
   },
   subtitle: {
-    fontSize: 12,
-    color: "#888",
+    fontSize: isNativeTV?tv.description:12,
+    ...(isNativeTV?{lineHeight:30}:{}),
+    color: "#aaa",
     fontStyle: "italic",
   },
   inputContainer: {
@@ -153,11 +158,11 @@ const styles = StyleSheet.create({
     color: "#ccc",
   },
   input: {
-    height: 50,
+    height: isNativeTV?tv.fieldHeight:50,
     borderWidth: 2,
     borderRadius: 8,
-    paddingHorizontal: 15,
-    fontSize: 16,
+    paddingHorizontal: isNativeTV?24:15,
+    fontSize: isNativeTV?tv.input:16,
     backgroundColor: "#3a3a3c",
     color: "white",
     borderColor: "transparent",

@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
-import { View, StyleSheet } from "react-native";
+import { View, StyleSheet, Platform } from "react-native";
+import TVFavoritesScreen from "@/components/tv/TVFavoritesScreen";
 import { ThemedView } from "@/components/ThemedView";
 import { ThemedText } from "@/components/ThemedText";
 import useFavoritesStore from "@/stores/favoritesStore";
@@ -13,6 +14,9 @@ import ResponsiveNavigation from "@/components/navigation/ResponsiveNavigation";
 import ResponsiveHeader from "@/components/navigation/ResponsiveHeader";
 
 export default function FavoritesScreen() {
+  return Platform.isTV ? <TVFavoritesScreen/> : <LegacyFavoritesScreen/>;
+}
+function LegacyFavoritesScreen() {
   const { favorites, loading, error, fetchFavorites } = useFavoritesStore();
 
   // 响应式布局配置

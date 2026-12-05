@@ -1,9 +1,10 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from "@react-navigation/native";
 import { useFonts } from "expo-font";
-import { Stack } from "expo-router";
+import { Stack, usePathname } from "expo-router";
+import { TVFocusGate, isNativeTV } from "@/components/tv/TVFocusGate";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
-import { Platform, View, StyleSheet } from "react-native";
+import { Platform, StyleSheet, NativeModules, TVEventControl } from "react-native";
 import Toast from "react-native-toast-message";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -15,6 +16,7 @@ import { useUpdateStore, initUpdateStore } from "@/stores/updateStore";
 import { UpdateModal } from "@/components/UpdateModal";
 import { UPDATE_CONFIG } from "@/constants/UpdateConfig";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
+import { SettingsManager } from "@/services/storage";
 import Logger from '@/utils/Logger';
 
 const logger = Logger.withTag('RootLayout');
@@ -27,28 +29,41 @@ export default function RootLayout() {
   const [loaded, error] = useFonts({
     SpaceMono: require("../assets/fonts/SpaceMono-Regular.ttf"),
   });
-  const { loadSettings, remoteInputEnabled, apiBaseUrl } = useSettingsStore();
-  const { startServer, stopServer } = useRemoteControlStore();
-  const { checkLoginStatus } = useAuthStore();
-  const { checkForUpdate, lastCheckTime } = useUpdateStore();
+  const loadSettings=useSettingsStore(s=>s.loadSettings),remoteInputEnabled=useSettingsStore(s=>s.remoteInputEnabled),apiBaseUrl=useSettingsStore(s=>s.apiBaseUrl);
+  const startServer=useRemoteControlStore(s=>s.startServer),stopServer=useRemoteControlStore(s=>s.stopServer);
+  const checkLoginStatus=useAuthStore(s=>s.checkLoginStatus);
+  const loginVisible=useAuthStore(s=>s.isLoginModalVisible);
+  const pathname=usePathname();
+  const loginBlocksFocus=isNativeTV&&loginVisible&&!pathname.includes("settings");
+  const checkForUpdate=useUpdateStore(s=>s.checkForUpdate),lastCheckTime=useUpdateStore(s=>s.lastCheckTime);
   const responsiveConfig = useResponsiveLayout();
+
+  useEffect(()=>{
+    if(!isNativeTV)return;
+    // Native focused controls own Select; the root gesture recognizers must not cancel their touches.
+    TVEventControl.disableGestureHandlersCancelTouches();
+    return ()=>TVEventControl.enableGestureHandlersCancelTouches();
+  },[]);
 
   useEffect(() => {
     const initializeApp = async () => {
-      await loadSettings();
+      const fixture = NativeModules.OrionSessionCookies?.homeFixtureBase;
+      if (typeof fixture === "string" && /^https:\/\/127\.0\.0\.1:\d+\/orion$/.test(fixture)) {
+        await SettingsManager.save({apiBaseUrl:fixture});
+        await loadSettings();
+        await useAuthStore.getState().loginLibreTV("fixture-only",()=>{});
+      } else await loadSettings();
     };
-    initializeApp();
-    initUpdateStore(); // 初始化更新存储
+    void initializeApp().catch(error=>logger.error("App initialization failed",error));
+    if(Platform.OS==="android")initUpdateStore(); // Android-only update state
   }, [loadSettings]);
 
   useEffect(() => {
-    if (apiBaseUrl) {
-      checkLoginStatus(apiBaseUrl);
-    }
+    if (!NativeModules.OrionSessionCookies?.homeFixtureBase) checkLoginStatus(apiBaseUrl);
   }, [apiBaseUrl, checkLoginStatus]);
 
   useEffect(() => {
-    if (loaded || error) {
+    if (Platform.isTV || loaded || error) {
       SplashScreen.hideAsync();
       if (error) {
         logger.warn(`Error in loading fonts: ${error}`);
@@ -74,18 +89,21 @@ export default function RootLayout() {
     } else {
       stopServer();
     }
+    return ()=>{stopServer();};
   }, [remoteInputEnabled, startServer, stopServer, responsiveConfig.deviceType]);
 
-  if (!loaded && !error) {
+  if (!Platform.isTV && !loaded && !error) {
     return null;
   }
 
   return (
     <SafeAreaProvider>
       <ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
-        <View style={styles.container}>
+        <TVFocusGate style={styles.container} blocked={loginBlocksFocus}>
           <Stack>
             <Stack.Screen name="index" options={{ headerShown: false }} />
+            <Stack.Screen name="movies" options={{ headerShown: false }} />
+            <Stack.Screen name="tv-shows" options={{ headerShown: false }} />
             <Stack.Screen name="detail" options={{ headerShown: false }} />
             {Platform.OS !== "web" && <Stack.Screen name="play" options={{ headerShown: false }} />}
             <Stack.Screen name="search" options={{ headerShown: false }} />
@@ -94,7 +112,7 @@ export default function RootLayout() {
             <Stack.Screen name="favorites" options={{ headerShown: false }} />
             <Stack.Screen name="+not-found" />
           </Stack>
-        </View>
+        </TVFocusGate>
         <Toast />
         <LoginModal />
         <UpdateModal />
