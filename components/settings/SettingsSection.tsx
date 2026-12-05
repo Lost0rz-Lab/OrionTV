@@ -3,8 +3,8 @@ import { StyleSheet, Pressable, Platform } from "react-native";
 import { ThemedView } from "@/components/ThemedView";
 import { Colors } from "@/constants/Colors";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
-import {isNativeTV} from "@/components/tv/TVFocusGate";
-import {tvSettingsLayout as tv} from "@/utils/tvSettingsLayout";
+import { isNativeTV } from "@/components/tv/TVFocusGate";
+import { tvSettingsLayout as tv } from "@/utils/tvSettingsLayout";
 
 interface SettingsSectionProps {
   children: React.ReactNode;
@@ -30,7 +30,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ children, onFo
 
   const handlePress = () => {
     onPress?.();
-  }
+  };
 
   if (!focusable) {
     return <ThemedView style={styles.section}>{children}</ThemedView>;
@@ -40,9 +40,8 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ children, onFo
     <ThemedView style={[styles.section, isFocused && styles.sectionFocused]}>
       <Pressable
         focusable
-        android_ripple={Platform.isTV||deviceType !=='tv'? {color:'transparent'}:{color:Colors.dark.link}}
+        android_ripple={Platform.isTV || deviceType !== "tv" ? { color: "transparent" } : { color: Colors.dark.link }}
         style={styles.sectionPressable}
-        // {...(Platform.isTV ? {onFocus: handleFocus, onBlur: handleBlur} : {onPress: onPress})}
         onFocus={handleFocus}
         onBlur={handleBlur}
         onPress={handlePress}
@@ -55,15 +54,16 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ children, onFo
 
 const styles = StyleSheet.create({
   section: {
-    padding: isNativeTV?tv.sectionPadding:20,
-    marginBottom: isNativeTV?tv.sectionGap:16,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "#333",
+    padding: isNativeTV ? tv.sectionPadding : 20,
+    marginBottom: isNativeTV ? tv.sectionGap : 16,
+    borderRadius: isNativeTV ? 20 : 12,
+    borderWidth: 1.5,
+    borderColor: isNativeTV ? "rgba(255, 255, 255, 0.10)" : "#333",
+    backgroundColor: isNativeTV ? "rgba(255, 255, 255, 0.05)" : undefined,
   },
   sectionFocused: {
-    borderColor: Colors.dark.primary,
-    backgroundColor: "#007AFF10",
+    borderColor: isNativeTV ? "#FFFFFF" : Colors.dark.primary,
+    backgroundColor: isNativeTV ? "rgba(255, 255, 255, 0.11)" : "#007AFF10",
   },
   sectionPressable: {
     width: "100%",

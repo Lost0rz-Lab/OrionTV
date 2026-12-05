@@ -135,12 +135,12 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
   // 动态样式
   const dynamicStyles = StyleSheet.create({
     listContent: {
-      paddingBottom: responsiveConfig.spacing * 2,
-      paddingHorizontal: responsiveConfig.spacing / 2,
+      paddingBottom: responsiveConfig.spacing * 3,
+      paddingHorizontal: deviceType === "tv" ? 44 : responsiveConfig.spacing / 2,
     },
     rowContainer: {
       flexDirection: "row",
-      marginBottom: responsiveConfig.spacing,
+      marginBottom: deviceType === "tv" ? 20 : responsiveConfig.spacing,
     },
     fullRowContainer: {
       justifyContent: deviceType === "tv" ? "flex-start" : "space-around",
@@ -150,10 +150,10 @@ const CustomScrollView: React.FC<CustomScrollViewProps> = ({
       justifyContent: "flex-start",
     },
     itemContainer: {
-      width: deviceType === "tv" ? responsiveConfig.cardWidth + 36 : responsiveConfig.cardWidth,
+      width: deviceType === "tv" ? responsiveConfig.cardWidth + 28 : responsiveConfig.cardWidth,
     },
     itemWithMargin: {
-      width: deviceType === "tv" ? responsiveConfig.cardWidth + 36 : responsiveConfig.cardWidth,
+      width: deviceType === "tv" ? responsiveConfig.cardWidth + 28 : responsiveConfig.cardWidth,
       marginRight: deviceType === "tv" ? 0 : responsiveConfig.spacing,
     },
     scrollToTopButton: {

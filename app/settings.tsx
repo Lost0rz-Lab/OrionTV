@@ -256,9 +256,9 @@ export default function SettingsScreen() {
       keyboardShouldPersistTaps="always"
       scrollEnabled={true}
       contentContainerStyle={isNativeTV?dynamicStyles.tvScrollContent:undefined}
-      style={{ flex: 1, backgroundColor }}
+      style={{ flex: 1, backgroundColor: deviceType === "tv" ? "#0B0D13" : backgroundColor }}
     >
-      {deviceType === "tv" && <View style={{ paddingTop: 28 }}><TVTopNav nav={tvNav} signedIn={signedIn} standalone /></View>}
+      {deviceType === "tv" && <View style={{ paddingTop: 22 }}><TVTopNav nav={tvNav} signedIn={signedIn} standalone /></View>}
       <ThemedView style={[commonStyles.container, dynamicStyles.container,isNativeTV&&dynamicStyles.tvContainer]}>
         {deviceType === "tv" && (
           <View style={dynamicStyles.header}>

@@ -17,21 +17,21 @@ export default function TVCatalogRecovery({title,mediaType,poster,recovering,onS
  const posterWidth=compact?132:220;
  return <View style={[s.screen,{paddingHorizontal:compact?32:64,paddingVertical:compact?16:44}]}>
    <TVFocusScope rows={rows}>
-     <View style={[s.panel,{maxWidth:1100,padding:compact?24:44}]}>
+     <View style={[s.panel,{maxWidth:1120,padding:compact?24:44}]}>
        <View style={[s.heading,compact&&{marginBottom:16}]}>
          <Text style={s.eyebrow}>推荐影片 · 信息确认</Text>
          <Text style={[s.headingTitle,compact&&{fontSize:26,marginTop:4}]} numberOfLines={2}>确认影片信息</Text>
        </View>
        <View style={[s.info,{columnGap:compact?24:40}]}>
          <View style={[s.poster,{width:posterWidth,height:posterWidth*1.5}]}>
-           {art?<Image source={api.getImageSource(art)} resizeMode="cover" style={s.art} onError={()=>setFailedPoster(art)}/>:<FontAwesome name="film" size={44} color="#767e8c"/>}
+           {art?<Image source={api.getImageSource(art)} resizeMode="cover" style={s.art} onError={()=>setFailedPoster(art)}/>:<FontAwesome name="film" size={44} color="#64748B"/>}
          </View>
          <View style={s.copy}>
            <Text style={[s.title,compact&&{fontSize:32}]} numberOfLines={2}>{title}</Text>
            <Text style={[s.meta,compact&&{marginTop:8}]}>{mediaType==="movie"?"电影":mediaType==="tv"?"剧集":"推荐影片"} · 年份待确认</Text>
            <View style={[s.status,compact&&{marginTop:16,padding:12,minHeight:96}]}>
              <View style={s.statusIcon}>
-               {recovering?<ActivityIndicator color="#e3e7ee" size="small"/>:<FontAwesome name="info-circle" size={22} color="#bbc2cd"/>}
+               {recovering?<ActivityIndicator color="#FFFFFF" size="small"/>:<FontAwesome name="info-circle" size={22} color="#94A3B8"/>}
              </View>
              <View style={s.statusText}>
                <Text style={s.statusTitle}>{recovering?"正在确认影片信息":"暂时无法确认影片信息"}</Text>
@@ -52,25 +52,25 @@ export default function TVCatalogRecovery({title,mediaType,poster,recovering,onS
  </View>;
 }
 const s=StyleSheet.create({
- screen:{flex:1,backgroundColor:"#10131a",alignItems:"center",justifyContent:"center"},
- panel:{width:"100%",borderRadius:24,backgroundColor:"#1a1f28",borderWidth:1,borderColor:"#323945"},
+ screen:{flex:1,backgroundColor:"#0B0D13",alignItems:"center",justifyContent:"center"},
+ panel:{width:"100%",borderRadius:26,backgroundColor:"rgba(20, 24, 34, 0.94)",borderWidth:1,borderColor:"rgba(255, 255, 255, 0.14)"},
  heading:{marginBottom:26},
- eyebrow:{color:"#a4adbb",fontSize:17,fontWeight:"500",letterSpacing:1},
- headingTitle:{color:"#f4f5f7",fontSize:32,fontWeight:"600",marginTop:8},
+ eyebrow:{color:"#94A3B8",fontSize:18,fontWeight:"600",letterSpacing:1},
+ headingTitle:{color:"#FFFFFF",fontSize:34,fontWeight:"800",marginTop:8},
  info:{flexDirection:"row",alignItems:"center"},
- poster:{backgroundColor:"#242c38",borderRadius:14,overflow:"hidden",alignItems:"center",justifyContent:"center"},
+ poster:{backgroundColor:"#191E2B",borderRadius:16,overflow:"hidden",alignItems:"center",justifyContent:"center",borderWidth:1,borderColor:"rgba(255,255,255,0.12)"},
  art:{width:"100%",height:"100%"},
  copy:{flex:1,minWidth:0},
- title:{fontSize:42,fontWeight:"700",color:"#f4f5f7"},
- meta:{fontSize:19,color:"#a4adbb",marginTop:12},
- status:{flexDirection:"row",alignItems:"flex-start",marginTop:24,padding:18,minHeight:112,borderRadius:14,backgroundColor:"#242b36"},
+ title:{fontSize:42,fontWeight:"800",color:"#FFFFFF"},
+ meta:{fontSize:21,color:"#94A3B8",marginTop:12},
+ status:{flexDirection:"row",alignItems:"flex-start",marginTop:24,padding:20,minHeight:112,borderRadius:18,backgroundColor:"rgba(255, 255, 255, 0.06)",borderWidth:1,borderColor:"rgba(255, 255, 255, 0.10)"},
  statusIcon:{width:32,height:28,alignItems:"center",justifyContent:"center",marginRight:10},
  statusText:{flex:1,minWidth:0},
- statusTitle:{fontSize:22,fontWeight:"600",color:"#e8ebf1",marginBottom:8},
- description:{color:"#b8c0cc",fontSize:18,lineHeight:26},
- footer:{borderTopWidth:1,borderTopColor:"#363d49",marginTop:30,paddingTop:24},
- hint:{fontSize:18,lineHeight:26,color:"#b8c0cc",marginBottom:20},
- actions:{flexDirection:"row",alignItems:"center",columnGap:24},
+ statusTitle:{fontSize:23,fontWeight:"700",color:"#F8FAFC",marginBottom:8},
+ description:{color:"#CBD5E1",fontSize:20,lineHeight:29},
+ footer:{borderTopWidth:1,borderTopColor:"rgba(255, 255, 255, 0.10)",marginTop:30,paddingTop:24},
+ hint:{fontSize:20,lineHeight:28,color:"#94A3B8",marginBottom:20},
+ actions:{flexDirection:"row",alignItems:"center",columnGap:20},
  search:{minWidth:240,minHeight:56},
  back:{minWidth:120,minHeight:56},
 });

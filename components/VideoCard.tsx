@@ -18,6 +18,7 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   sourceName?: string;
   mediaType?: "movie"|"tv";
   doubanId?: string;
+  variant?: "poster"|"continue";
   searchWork?: boolean;
   createHandoff?:()=>string;
   onWorkSelect?:()=>void;
@@ -37,14 +38,24 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
  */
 const VideoCard = React.forwardRef<any, VideoCardProps>((props, ref) => {
   const { deviceType } = useResponsiveLayout();
+  const {
+    variant: _variant,
+    doubanId: _doubanId,
+    mediaType: _mediaType,
+    searchWork: _searchWork,
+    createHandoff: _createHandoff,
+    onWorkSelect: _onWorkSelect,
+    workSummary: _workSummary,
+    ...baseProps
+  } = props;
 
   switch (deviceType) {
     case 'mobile':
-      return <VideoCardMobile {...props} ref={ref} />;
-    
+      return <VideoCardMobile {...baseProps} ref={ref} />;
+
     case 'tablet':
-      return <VideoCardTablet {...props} ref={ref} />;
-    
+      return <VideoCardTablet {...baseProps} ref={ref} />;
+
     case 'tv':
     default:
       return <VideoCardTV {...props} ref={ref} />;

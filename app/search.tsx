@@ -162,8 +162,9 @@ export default function SearchScreen() {
           activeOpacity={1}
           style={[
             dynamicStyles.inputContainer,
-            {
-              borderColor: isInputFocused ? Colors.dark.primary : "transparent",
+            isInputFocused && {
+              borderColor: deviceType === 'tv' ? "#FFFFFF" : Colors.dark.primary,
+              backgroundColor: deviceType === 'tv' ? "rgba(255, 255, 255, 0.14)" : "#2c2c2e",
             },
           ]}
           onPress={() => textInputRef.current?.focus()}
@@ -182,27 +183,31 @@ export default function SearchScreen() {
           />
         </TouchableOpacity>
         <StyledButton style={dynamicStyles.searchButton} onPress={onSearchPress}>
-          <Search size={deviceType === 'mobile' ? 20 : 24} color="white" />
+          <Search size={deviceType === 'mobile' ? 20 : 26} color="white" />
         </StyledButton>
         {deviceType !== 'mobile' && (
           <StyledButton style={dynamicStyles.qrButton} onPress={handleQrPress}>
-            <QrCode size={deviceType === 'tv' ? 24 : 20} color="white" />
+            <QrCode size={deviceType === 'tv' ? 26 : 20} color="white" />
           </StyledButton>
         )}
       </View>
 
-      {selecting&&<View style={{paddingHorizontal:24,paddingVertical:12,gap:12}}>
-        <ThemedText style={{fontSize:24,fontWeight:"600"}}>重新搜索关联 · {relink.title}</ThemedText>
-        <ThemedText>逐条显示来源，请核对海报、年份和类型，选中后确认关联。</ThemedText>
-        {relinkCandidate&&<ThemedText>待确认：{relinkCandidate.title} · {relinkCandidate.year||"年份未知"} · {relinkCandidate.type_name||"类型未知"} · {relinkCandidate.source_name}</ThemedText>}
-        <View style={{flexDirection:"row",gap:20}}>
-          {relinkCandidate&&<StyledButton text="确认关联" disabled={!relinkCandidate.episodes?.length} onPress={chooseRelink}/>}
+      {selecting&&<View style={dynamicStyles.relinkBanner}>
+        <ThemedText style={dynamicStyles.relinkTitle}>重新搜索关联 · {relink.title}</ThemedText>
+        <ThemedText style={dynamicStyles.statusHint}>逐条显示来源，请核对海报、年份和类型，选中后确认关联。</ThemedText>
+        {relinkCandidate&&<ThemedText style={dynamicStyles.statusHint}>待确认：{relinkCandidate.title} · {relinkCandidate.year||"年份未知"} · {relinkCandidate.type_name||"类型未知"} · {relinkCandidate.source_name}</ThemedText>}
+        <View style={{flexDirection:"row",gap:16}}>
+          {relinkCandidate&&<StyledButton text="确认关联" variant="primary" disabled={!relinkCandidate.episodes?.length} onPress={chooseRelink}/>}
           {readCatalogAssociation(relink)&&<StyledButton text="恢复自动匹配" onPress={()=>{if(relinkToken&&resetCatalogRelink(relinkToken))router.back();}}/>}
           <StyledButton text="取消" onPress={()=>router.back()}/>
         </View>
       </View>}
-      {grouped&&!selecting&&works.length>0&&<ThemedText>找到 {works.length} 部候选作品 · 请选择影片</ThemedText>}
-      {loading && results.length > 0 && <ThemedText>正在继续搜索其他来源…</ThemedText>}
+      {(grouped&&!selecting&&works.length>0 || (loading && results.length > 0)) && (
+        <View style={dynamicStyles.statusRow}>
+          {grouped&&!selecting&&works.length>0&&<ThemedText style={dynamicStyles.statusHint}>找到 {works.length} 部候选作品 · 请选择影片</ThemedText>}
+          {loading && results.length > 0 && <ThemedText style={dynamicStyles.statusLoading}>正在继续检索其他线路…</ThemedText>}
+        </View>
+      )}
       {error && results.length > 0 && <ThemedText style={dynamicStyles.errorText}>{error}</ThemedText>}
       {loading && results.length === 0 ? (
         <VideoLoadingAnimation showProgressBar={false} />
@@ -250,54 +255,94 @@ export default function SearchScreen() {
 
 const createResponsiveStyles = (deviceType: string, spacing: number) => {
   const isMobile = deviceType === 'mobile';
+  const isTV = deviceType === 'tv';
   const minTouchTarget = DeviceUtils.getMinTouchTargetSize();
 
   return StyleSheet.create({
     container: {
       flex: 1,
-      paddingTop: deviceType === 'tv' ? 28 : 0,
+      backgroundColor: isTV ? "#0B0D13" : undefined,
+      paddingTop: isTV ? 22 : 0,
+      paddingHorizontal: isTV ? 0 : undefined,
     },
     searchContainer: {
       flexDirection: "row",
-      paddingHorizontal: spacing,
-      marginBottom: spacing,
+      paddingHorizontal: isTV ? 52 : spacing,
+      marginTop: isTV ? 16 : 0,
+      marginBottom: isTV ? 14 : spacing,
       alignItems: "center",
+      gap: isTV ? 12 : 0,
       paddingTop: isMobile ? spacing / 2 : 0,
     },
     inputContainer: {
       flex: 1,
-      height: isMobile ? minTouchTarget : 50,
-      backgroundColor: "#2c2c2e",
-      borderRadius: isMobile ? 8 : 8,
-      marginRight: spacing / 2,
+      maxWidth: isTV ? 1080 : undefined,
+      height: isTV ? 68 : isMobile ? minTouchTarget : 50,
+      backgroundColor: isTV ? "rgba(255, 255, 255, 0.08)" : "#2c2c2e",
+      borderRadius: isTV ? 20 : 8,
+      marginRight: isTV ? 0 : spacing / 2,
       borderWidth: 2,
-      borderColor: "transparent",
+      borderColor: isTV ? "rgba(255, 255, 255, 0.12)" : "transparent",
       justifyContent: "center",
     },
     input: {
       flex: 1,
-      paddingHorizontal: spacing,
-      color: "white",
-      fontSize: isMobile ? 16 : 18,
+      paddingHorizontal: isTV ? 26 : spacing,
+      color: "#FFFFFF",
+      fontSize: isTV ? 24 : isMobile ? 16 : 18,
     },
     searchButton: {
-      width: isMobile ? minTouchTarget : 50,
-      height: isMobile ? minTouchTarget : 50,
+      width: isTV ? 68 : isMobile ? minTouchTarget : 50,
+      height: isTV ? 68 : isMobile ? minTouchTarget : 50,
       justifyContent: "center",
       alignItems: "center",
-      borderRadius: isMobile ? 8 : 8,
-      marginRight: deviceType !== 'mobile' ? spacing / 2 : 0,
+      borderRadius: isTV ? 20 : 8,
+      marginRight: !isTV && deviceType !== 'mobile' ? spacing / 2 : 0,
     },
     qrButton: {
-      width: isMobile ? minTouchTarget : 50,
-      height: isMobile ? minTouchTarget : 50,
+      width: isTV ? 68 : isMobile ? minTouchTarget : 50,
+      height: isTV ? 68 : isMobile ? minTouchTarget : 50,
       justifyContent: "center",
       alignItems: "center",
-      borderRadius: isMobile ? 8 : 8,
+      borderRadius: isTV ? 20 : 8,
+    },
+    relinkBanner: {
+      marginHorizontal: isTV ? 52 : 24,
+      marginBottom: 14,
+      padding: 22,
+      borderRadius: 18,
+      backgroundColor: "rgba(255, 255, 255, 0.07)",
+      borderWidth: 1,
+      borderColor: "rgba(255, 255, 255, 0.12)",
+      gap: 12,
+    },
+    relinkTitle: {
+      fontSize: isTV ? 26 : 20,
+      lineHeight: isTV ? 34 : 26,
+      fontWeight: "700",
+      color: "#FFFFFF",
+    },
+    statusRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: isTV ? 52 : spacing,
+      marginBottom: 10,
+    },
+    statusHint: {
+      fontSize: isTV ? 20 : 15,
+      lineHeight: isTV ? 28 : 22,
+      color: "#AEB7C6",
+    },
+    statusLoading: {
+      fontSize: isTV ? 19 : 14,
+      lineHeight: isTV ? 26 : 20,
+      color: "#60A5FA",
     },
     errorText: {
-      color: "red",
-      fontSize: isMobile ? 14 : 16,
+      color: "#F87171",
+      fontSize: isTV ? 21 : isMobile ? 14 : 16,
+      lineHeight: isTV ? 28 : 22,
       textAlign: "center",
     },
   });
