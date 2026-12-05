@@ -1,56 +1,79 @@
 import React from "react";
-import { View, StyleSheet } from "react-native";
-import { ThemedText } from "@/components/ThemedText";
-import { StyledButton } from "./StyledButton";
+import { View, Text, StyleSheet } from "react-native";
+import { isNativeTV } from "@/components/tv/TVFocusGate";
+import usePlayerStore from "@/stores/playerStore";
 
 interface NextEpisodeOverlayProps {
-  visible: boolean;
-  onCancel: () => void;
+  visible?: boolean;
+  onCancel?: () => void;
 }
 
-export const NextEpisodeOverlay: React.FC<NextEpisodeOverlayProps> = ({ visible, onCancel }) => {
-  if (!visible) {
+export const NextEpisodeOverlay: React.FC<NextEpisodeOverlayProps> = ({ visible }) => {
+  const storeVisible = usePlayerStore((s) => s.showNextEpisodeOverlay);
+  const showControls = usePlayerStore((s) => s.showControls);
+  const modalOpen = usePlayerStore((s) => s.showEpisodeModal || s.showSourceModal || s.showSpeedModal);
+  const currentEpisodeIndex = usePlayerStore((s) => s.currentEpisodeIndex);
+  const episodes = usePlayerStore((s) => s.episodes);
+
+  const isShown = (visible ?? storeVisible) && !showControls && !modalOpen;
+  const nextEpisode = episodes[currentEpisodeIndex + 1];
+
+  if (!isShown || !nextEpisode) {
     return null;
   }
 
   return (
-    <View style={styles.nextEpisodeOverlay}>
-      <View style={styles.nextEpisodeContent}>
-        <ThemedText style={styles.nextEpisodeTitle}>即将播放下一集...</ThemedText>
-        <StyledButton
-          text="取消"
-          onPress={onCancel}
-          style={styles.nextEpisodeButton}
-          textStyle={styles.nextEpisodeButtonText}
-        />
+    <View pointerEvents="none" style={styles.overlayWrap}>
+      <View style={styles.pillCard}>
+        <View style={styles.dot} />
+        <View style={styles.textGroup}>
+          <Text style={styles.kicker}>即将自动连播</Text>
+          <Text numberOfLines={1} style={styles.nextTitle}>
+            {nextEpisode.title || `第 ${currentEpisodeIndex + 2} 集`}
+          </Text>
+        </View>
       </View>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  nextEpisodeOverlay: {
+  overlayWrap: {
     position: "absolute",
-    right: 40,
-    bottom: 60,
-    backgroundColor: "rgba(0,0,0,0.8)",
-    borderRadius: 8,
-    padding: 15,
-    width: 250,
+    right: isNativeTV ? 56 : 20,
+    bottom: isNativeTV ? 48 : 24,
+    zIndex: 15,
   },
-  nextEpisodeContent: {
+  pillCard: {
+    flexDirection: "row",
     alignItems: "center",
+    gap: isNativeTV ? 14 : 10,
+    backgroundColor: "rgba(16, 20, 30, 0.88)",
+    borderRadius: isNativeTV ? 20 : 14,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    paddingHorizontal: isNativeTV ? 22 : 14,
+    paddingVertical: isNativeTV ? 14 : 10,
   },
-  nextEpisodeTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    marginBottom: 10,
+  dot: {
+    width: isNativeTV ? 10 : 8,
+    height: isNativeTV ? 10 : 8,
+    borderRadius: 999,
+    backgroundColor: "#60A5FA",
   },
-  nextEpisodeButton: {
-    padding: 8,
-    paddingHorizontal: 15,
+  textGroup: {
+    gap: 2,
   },
-  nextEpisodeButtonText: {
-    fontSize: 14,
+  kicker: {
+    color: "#94A3B8",
+    fontSize: isNativeTV ? 15 : 11,
+    lineHeight: isNativeTV ? 20 : 14,
+    fontWeight: "600",
+  },
+  nextTitle: {
+    color: "#FFFFFF",
+    fontSize: isNativeTV ? 20 : 14,
+    lineHeight: isNativeTV ? 26 : 18,
+    fontWeight: "700",
   },
 });

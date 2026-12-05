@@ -6,12 +6,20 @@ import { api } from "@/services/api";
 import { useTVDoubanDetail } from "@/hooks/useTVDoubanDetail";
 import { PlayRecordManager } from "@/services/storage";
 import { resumeForSource } from "@/utils/tvResume";
-import { chooseMeasuredSource, freshSample } from "@/utils/tvSourcePolicy";
+import { chooseBestPlaybackSource, chooseMeasuredSource } from "@/utils/tvSourcePolicy";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { storageConfig } from "@/services/storageConfig";
 import { useTVArtwork } from "@/hooks/useTVArtwork";
-import { useDirectSamples, rankDirect } from "@/hooks/useDirectSamples";
-import { createDirectBenchmarkSession, directBenchmarkAvailable, directEpisode, sampleLabel, sourceSampleKey, DirectSample } from "@/services/directBenchmark";
+import { useDirectSamples, rankDirect, speedTone } from "@/hooks/useDirectSamples";
+import {
+  createDirectBenchmarkSession,
+  directBenchmarkAvailable,
+  directEpisode,
+  sampleLabel,
+  sourceAffinityScore,
+  sourceSampleKey,
+  DirectSample,
+} from "@/services/directBenchmark";
 import type { SearchResultWithResolution } from "@/stores/detailStore";
 import { CatalogIdentity, explicitMediaType, matchesCatalogIdentity } from "@/utils/tvMediaIdentity";
 import { TVFocusScope, TVFocusRow, TVFocusCell } from "./TVFocusScope";
@@ -35,7 +43,13 @@ type Props = {
   partial: boolean;
   favorite: boolean;
   onSelect: (item: SearchResultWithResolution) => void;
-  onPlay: (index: number, position?: number, source?: SearchResultWithResolution, explicit?: boolean) => void;
+  onPlay: (
+    index: number,
+    position?: number,
+    source?: SearchResultWithResolution,
+    explicit?: boolean,
+    samples?: Record<string, DirectSample>
+  ) => void;
   onFavorite: () => void;
   onRetry: () => void;
   onBack: () => void;
@@ -45,14 +59,6 @@ type Props = {
 const EPISODE_PAGE_SIZE = 20;
 const chunk = <T,>(items: T[], n: number) => Array.from({ length: Math.ceil(items.length / n) }, (_, i) => items.slice(i * n, (i + 1) * n));
 const idOf = (x: SearchResultWithResolution) => x.source + ":" + x.id;
-
-function speedTone(sample: DirectSample | undefined, hasDirect: boolean): { dot: string; text: string } {
-  if (!hasDirect) return { dot: "#94A3B8", text: "#94A3B8" };
-  if (!sample || !freshSample(sample)) return { dot: "#60A5FA", text: "#CBD5E1" };
-  if (sample.status === "ok" && (sample.speedMBps || 0) >= 1) return { dot: "#34D399", text: "#6EE7B7" };
-  if (sample.status === "ok") return { dot: "#FBBF24", text: "#FDE68A" };
-  return { dot: "#F87171", text: "#FCA5A5" };
-}
 
 export default function TVCinematicDetail({
   detail,
@@ -142,17 +148,41 @@ export default function TVCinematicDetail({
     setEpisodeTarget(null);
   }, [selectedKey]);
 
-  const samples = useDirectSamples(results, probeIndex, focused && api.isLibreTV && !!detail, probeSession);
-  const recommendation = useMemo(
-    () => (api.isLibreTV ? chooseMeasuredSource(detail || undefined, results, probeIndex, (item, i) => samples[sourceSampleKey(item, i)]) : undefined),
-    [detail, results, probeIndex, samples]
-  );
+  const samples = useDirectSamples(results, probeIndex, focused && api.isLibreTV && !!detail, probeSession, {
+    maxProbes: expanded ? undefined : 4,
+    fastEnoughMBps: expanded ? undefined : 3.0,
+    primarySourceKey: selectedKey || undefined,
+    reuseSameHost: !expanded,
+  });
+
+  const recommendation = useMemo(() => {
+    if (!api.isLibreTV || !detail) return undefined;
+    return (
+      chooseBestPlaybackSource(
+        detail,
+        results,
+        probeIndex,
+        (item, i) => samples[sourceSampleKey(item, i)],
+        sourceAffinityScore
+      ) || chooseMeasuredSource(detail, results, probeIndex, (item, i) => samples[sourceSampleKey(item, i)])
+    );
+  }, [detail, results, probeIndex, samples]);
 
   const start = (index: number, position?: number) => {
     if (!detail || (catalogNeedsChoice && !explicitlySelected)) return;
-    const canAuto =
-      !loadingMore && !partial && !manual && resumeState?.key === resumeKey && !resume && position === undefined && type === "movie" && detail.episodes.length === 1 && probeIndex === index;
-    onPlay(index, position ?? (resumeState?.key === resumeKey && !resume ? 0 : undefined), canAuto ? recommendation || detail : detail, explicitlySelected);
+    const canAuto = !manual && !explicitlySelected && (!catalogRoute || (!loadingMore && !partial));
+    const best = canAuto
+      ? chooseBestPlaybackSource(
+          detail,
+          results,
+          index,
+          (item, i) => samples[sourceSampleKey(item, i)],
+          sourceAffinityScore
+        )
+      : undefined;
+    const chosen = best || detail;
+    const resolvedPos = position ?? (resumeState?.key === resumeKey && !resume ? 0 : undefined);
+    onPlay(index, resolvedPos, chosen, explicitlySelected, samples);
   };
 
   const ordered = useMemo(() => (api.isLibreTV ? rankDirect(results, samples, probeIndex) : results), [results, samples, probeIndex]);
@@ -220,7 +250,10 @@ export default function TVCinematicDetail({
   const backdrop = useTVBackdrop(artwork?.backdrop);
   const { palette, onPalette } = useTVPalette(JSON.stringify([workKey, backdrop.backdrop, displayPoster?.uri]));
 
-  const currentTone = detail ? speedTone(samples[sourceSampleKey(detail, probeIndex)], Boolean(directEpisode(detail, probeIndex))) : null;
+  const autoMatchedSource = !manual && !explicitlySelected && (!catalogRoute || (!loadingMore && !partial)) && recommendation ? recommendation : detail;
+  const currentTone = autoMatchedSource
+    ? speedTone(samples[sourceSampleKey(autoMatchedSource, probeIndex)], Boolean(directEpisode(autoMatchedSource, probeIndex)))
+    : null;
   const genrePills = (meta?.genres || [detail?.type_name]).filter(Boolean).slice(0, 3) as string[];
 
   return (
@@ -282,12 +315,12 @@ export default function TVCinematicDetail({
                       <Text style={s.metaBadgeText}>共 {detail.episodes.length} 集</Text>
                     </View>
                   ) : null}
-                  {detail && currentTone ? (
+                  {autoMatchedSource && currentTone ? (
                     <View style={s.sourceStatusPill}>
                       <View style={[s.statusDot, { backgroundColor: currentTone.dot }]} />
                       <Text style={[s.sourceStatusText, { color: currentTone.text }]} numberOfLines={1}>
-                        {detail.source_name}
-                        {api.isLibreTV ? ` · ${sample(detail)}` : ""}
+                        {detail && idOf(autoMatchedSource) !== idOf(detail) ? `智能优选 · ${autoMatchedSource.source_name}` : autoMatchedSource.source_name}
+                        {api.isLibreTV ? ` · ${sample(autoMatchedSource)}` : ""}
                       </Text>
                     </View>
                   ) : null}
@@ -325,8 +358,8 @@ export default function TVCinematicDetail({
                     <Text style={s.heading}>播放线路 · {results.length}</Text>
                     {api.isLibreTV && (
                       <Text style={s.secondary}>
-                        第 {probeIndex + 1} 集实测直连速度排序{manual ? " · 已锁定手动来源" : ""}
-                        {recommendation ? ` · 推荐 ${recommendation.source_name}` : ""}
+                        第 {probeIndex + 1} 集本地宽带实测与亲和度排序{manual ? " · 已锁定手动来源" : ""}
+                        {recommendation ? ` · 最优 ${recommendation.source_name}` : ""}
                       </Text>
                     )}
                   </View>
@@ -534,7 +567,7 @@ const s = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 5,
-    maxWidth: 420,
+    maxWidth: 460,
   },
   statusDot: { width: 8, height: 8, borderRadius: 4 },
   sourceStatusText: { fontSize: 17, lineHeight: 22, fontWeight: "600" },

@@ -113,15 +113,15 @@ export default function DetailScreen() {
   // Do not render or play another route's stale detail from the shared store.
   const ready=request?.key===routeKey&&request.controller===controller&&useDetailStore.getState().sessionScope===api.sessionScopeKey;
   const detail=Platform.isTV&&!ready?null:storedDetail;
-  const handlePlay=(episodeIndex:number,position?:number,chosen?:SearchResultWithResolution,explicit=false)=>{
+  const handlePlay=(episodeIndex:number,position?:number,chosen?:SearchResultWithResolution,explicit=false,passedSamples?:Record<string,import("@/services/directBenchmark").DirectSample>)=>{
     const target=chosen||detail;
     if(!target||episodeIndex<0||episodeIndex>=target.episodes.length)return;
     let playbackToken:string|undefined;
     if(Platform.isTV&&api.isLibreTV){
       const live=useDetailStore.getState(),selected=live.searchResults.find(x=>x.source===target.source&&String(x.id)===String(target.id)&&x.title===target.title);
       if(!ready||live.controller!==request?.controller||live.sessionScope!==api.sessionScopeKey||!selected?.episodes[episodeIndex]||(catalogRoute&&(!live.allSourcesLoaded||live.sourceSearchPartial)&&!explicit))return;
-      const alternatives=live.allSourcesLoaded&&!live.sourceSearchPartial?live.searchResults:[];
-      playbackToken=createSelectionHandoff("play",selected,alternatives);
+      const alternatives=catalogRoute?(live.allSourcesLoaded&&!live.sourceSearchPartial?live.searchResults:[]):live.searchResults;
+      playbackToken=createSelectionHandoff("play",selected,alternatives,passedSamples);
     }
     if(chosen&&detail&&(chosen.source!==detail.source||String(chosen.id)!==String(detail.id)))void setDetail(chosen).catch(()=>{});
     router.push({pathname:"/play",params:{title:target.title,source:target.source,id:String(target.id),
@@ -131,7 +131,7 @@ export default function DetailScreen() {
     poster={typeof catalogPoster==="string"?catalogPoster:undefined} recovering={recovering}
     onSearch={searchCandidates} onBack={()=>router.back()}/>;
   if(Platform.isTV&&(identity||detail))return <TVCinematicDetail key={routeKey} detail={detail} results={ready?searchResults:[]}
-    identity={identity} catalogRoute={catalogRoute} initialSourcePinned={association?associationPolicy.initialSourcePinned:!!source&&source!=="douban"&&!!id&&!(workSelection==="1"&&identity)} catalogPoster={!association&&typeof catalogPoster==="string"?catalogPoster:undefined} associationLabel={association?"已手动关联 · "+association.title:undefined} searchLabel={origin?"重新搜索关联":"重新选择影片"}
+    identity={identity} catalogRoute={catalogRoute} initialSourcePinned={association?associationPolicy.initialSourcePinned:!!source&&source!=="douban"&&!!id&&workSelection!=="1"} catalogPoster={!association&&typeof catalogPoster==="string"?catalogPoster:undefined} associationLabel={association?"已手动关联 · "+association.title:undefined} searchLabel={origin?"重新搜索关联":"重新选择影片"}
     discoveryError={ready?error:null} onBack={()=>router.back()} loadingMore={!ready||!allSourcesLoaded}
     partial={ready&&sourceSearchPartial} favorite={ready&&isFavorited}
     onSelect={setDetail} onPlay={handlePlay} onFavorite={toggleFavorite} onRetry={()=>startDiscovery(true)} onSearch={searchCandidates}/>;

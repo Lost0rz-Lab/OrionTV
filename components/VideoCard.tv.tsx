@@ -203,9 +203,9 @@ const VideoCard = forwardRef<View, VideoCardProps>(
             delayLongPress={900}
             style={[styles.wideCard, isFocused && styles.cardFocused]}
           >
-            <Image source={imageSource} resizeMode="cover" blurRadius={20} style={styles.wideBackdrop} />
+            <Image source={imageSource} resizeMode="cover" style={styles.wideBackdrop} />
             <LinearGradient
-              colors={["rgba(14, 18, 28, 0.72)", "rgba(14, 18, 28, 0.90)", "rgba(11, 14, 22, 0.97)"]}
+              colors={["rgba(14, 18, 28, 0.80)", "rgba(14, 18, 28, 0.93)", "rgba(11, 14, 22, 0.98)"]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={StyleSheet.absoluteFillObject}
@@ -461,7 +461,7 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     width: "100%",
     height: "100%",
-    opacity: 0.35,
+    opacity: 0.24,
   },
   wideInner: {
     flex: 1,
