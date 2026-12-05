@@ -56,9 +56,9 @@ const getLayoutConfig = (
 
     case "tv":
     default:
-      columns = 5;
-      cardWidth = 160; // Fixed width for TV
-      cardHeight = 240; // Fixed height for TV
+      cardWidth = 216;
+      cardHeight = 324;
+      columns = Math.max(4, Math.floor((width - 96) / (cardWidth + 24)));
       break;
   }
 
