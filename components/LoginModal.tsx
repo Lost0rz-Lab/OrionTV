@@ -163,7 +163,9 @@ const LoginModal = () => {
           {tvOS ? (
             <Pressable accessibilityRole="button" accessibilityLabel="登录" focusable
               onPress={handleLogin} style={({ focused }) => [styles.tvButton, focused && styles.tvFocused]}>
-              <ThemedText style={styles.tvButtonText}>{isLoading ? "登录中…" : "登录"}</ThemedText>
+              {({ focused }) => (
+                <ThemedText style={[styles.tvButtonText, styles.tvPrimaryText, focused && styles.tvFocusedText]}>{isLoading ? "登录中…" : "登录"}</ThemedText>
+              )}
             </Pressable>
           ) : <StyledButton
             text={isLoading ? "" : "登录"}
@@ -174,7 +176,7 @@ const LoginModal = () => {
           >
             {isLoading && <ActivityIndicator color="#fff" />}
           </StyledButton>}
-          {tvOS&&<Pressable accessibilityRole="button" accessibilityLabel="返回设置" focusable onPress={()=>router.push("/settings")} style={({focused})=>[styles.tvSettingsButton,focused&&styles.tvFocused]}><ThemedText style={styles.tvButtonText}>返回设置</ThemedText></Pressable>}
+          {tvOS&&<Pressable accessibilityRole="button" accessibilityLabel="返回设置" focusable onPress={()=>router.push("/settings")} style={({focused})=>[styles.tvSettingsButton,focused&&styles.tvFocused]}>{({ focused }) => <ThemedText style={[styles.tvButtonText, focused && styles.tvFocusedText]}>返回设置</ThemedText>}</Pressable>}
         </ThemedView>
       </FocusContainer>
   );
@@ -222,15 +224,17 @@ const styles = StyleSheet.create({
     borderColor: "#555",
   },
   status: { color: "#fff", fontSize: 16, textAlign: "center", marginBottom: 12 },
-  tvContainer:{width:"62%",maxWidth:920,padding:40},
-  tvTitle:{fontSize:36,lineHeight:44},
-  tvSubtitle:{fontSize:24,lineHeight:32},
-  tvInput:{height:72,fontSize:28},
+  tvContainer:{width:"56%",maxWidth:780,padding:44,borderRadius:26,backgroundColor:"rgba(18, 22, 32, 0.96)",borderWidth:1,borderColor:"rgba(255, 255, 255, 0.14)"},
+  tvTitle:{fontSize:36,lineHeight:44,fontWeight:"800",color:"#FFFFFF"},
+  tvSubtitle:{fontSize:22,lineHeight:30,color:"#94A3B8"},
+  tvInput:{height:68,fontSize:26,borderRadius:16,backgroundColor:"rgba(255, 255, 255, 0.08)",borderColor:"rgba(255, 255, 255, 0.16)",paddingHorizontal:22},
   tvOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 999 },
-  tvButton: { width: "100%", minHeight: 70, borderRadius: 8, borderWidth: 2, borderColor: "transparent", backgroundColor: "#147d48", justifyContent: "center", alignItems: "center" },
-  tvFocused: { borderColor: "#fff", backgroundColor: "#199c5c" },
-  tvSettingsButton:{width:"100%",minHeight:64,borderRadius:8,borderWidth:2,borderColor:"transparent",marginTop:16,justifyContent:"center",alignItems:"center"},
-  tvButtonText: { color: "#fff", fontSize: 28, lineHeight:36, fontWeight: "600" },
+  tvButton: { width: "100%", minHeight: 64, borderRadius: 999, borderWidth: 2, borderColor: "rgba(255,255,255,0.20)", backgroundColor: "rgba(255, 255, 255, 0.88)", justifyContent: "center", alignItems: "center" },
+  tvFocused: { borderColor: "#FFFFFF", backgroundColor: "#FFFFFF", transform: [{ scale: 1.02 }] },
+  tvSettingsButton:{width:"100%",minHeight:60,borderRadius:999,borderWidth:2,borderColor:"rgba(255,255,255,0.12)",backgroundColor:"rgba(255,255,255,0.08)",marginTop:14,justifyContent:"center",alignItems:"center"},
+  tvButtonText: { color: "#F1F5F9", fontSize: 24, lineHeight:32, fontWeight: "700" },
+  tvPrimaryText: { color: "#0B0D13" },
+  tvFocusedText: { color: "#0B0D13" },
   button: {
     width: "100%",
     height: 50,

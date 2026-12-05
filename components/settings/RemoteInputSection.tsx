@@ -70,8 +70,8 @@ export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChange
         </View>
         <Animated.View style={animationStyle}>
           { Platform.OS === 'ios' && Platform.isTV ? (
-            <View style={styles.tvStatusBadge}>
-              <ThemedText style={styles.statusValue}>{remoteInputEnabled ? '已启用' : '已禁用'}</ThemedText>
+            <View style={[styles.tvStatusBadge, remoteInputEnabled && styles.tvStatusBadgeActive, isFocused && styles.tvStatusBadgeFocused]}>
+              <ThemedText style={[styles.statusValue, isFocused && { color: "#0B0D13", fontWeight: "700" }]}>{remoteInputEnabled ? '已启用' : '已停用'}</ThemedText>
             </View>
           ) : (
             <Switch
@@ -90,8 +90,8 @@ export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChange
         <View style={styles.statusContainer}>
           <View style={styles.statusItem}>
             <ThemedText style={styles.statusLabel}>服务状态：</ThemedText>
-            <ThemedText style={[styles.statusValue, { color: isServerRunning ? Colors.dark.primary : "#FF6B6B" }]}>
-              {isServerRunning ? "运行中" : "已停止"}
+            <ThemedText style={[styles.statusValue, { color: isServerRunning ? "#34D399" : "#F87171" }]}>
+              {isServerRunning ? "● 运行中" : "● 已停止"}
             </ThemedText>
           </View>
 
@@ -124,7 +124,9 @@ const styles = StyleSheet.create({
   settingInfo: {
     flex: 1,
   },
-  tvStatusBadge:{paddingHorizontal:24,paddingVertical:12,borderRadius:12,backgroundColor:"#2a2a2c"},
+  tvStatusBadge:{paddingHorizontal:24,paddingVertical:10,borderRadius:999,backgroundColor:"rgba(255,255,255,0.10)",borderWidth:1,borderColor:"rgba(255,255,255,0.16)"},
+  tvStatusBadgeActive:{backgroundColor:"rgba(52,211,153,0.18)",borderColor:"rgba(52,211,153,0.45)"},
+  tvStatusBadgeFocused:{backgroundColor:"#FFFFFF",borderColor:"#FFFFFF"},
   settingName: {
     fontSize: isNativeTV?tv.title:16,
     ...(isNativeTV?{lineHeight:38}:{}),
@@ -137,9 +139,9 @@ const styles = StyleSheet.create({
   },
   statusContainer: {
     marginTop: 16,
-    padding: 16,
-    backgroundColor: "#2a2a2c",
-    borderRadius: 8,
+    padding: 18,
+    backgroundColor: isNativeTV ? "rgba(0,0,0,0.28)" : "#2a2a2c",
+    borderRadius: 14,
   },
   statusItem: {
     flexDirection: "row",

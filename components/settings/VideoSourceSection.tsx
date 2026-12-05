@@ -70,7 +70,7 @@ export const VideoSourceSection: React.FC<VideoSourceSectionProps> = ({ onChange
 
   return (
     <SettingsSection onFocus={onFocus} onBlur={onBlur}>
-      <ThemedText style={[styles.sectionTitle, isNativeTV && { fontSize: tv.sectionTitle }]}>播放源配置</ThemedText>
+      <ThemedText style={[styles.sectionTitle, isNativeTV && { fontSize: tv.title, lineHeight: 38 }]}>播放源配置</ThemedText>
       <View style={styles.grid}>
         {resources.map((item) => {
           const isEnabled = videoSource.enabledAll || Boolean(videoSource.sources[item.source]);
@@ -130,38 +130,40 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    backgroundColor: "#2a2a2a",
-    borderRadius: 8,
-    minHeight: 56,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    borderRadius: 14,
+    minHeight: 60,
     borderWidth: 2,
-    borderColor: "transparent",
+    borderColor: "rgba(255, 255, 255, 0.10)",
   },
   resourceFocused: {
-    backgroundColor: "#3a3a3c",
-    borderColor: "#007AFF",
+    backgroundColor: "rgba(255, 255, 255, 0.18)",
+    borderColor: "#FFFFFF",
   },
   resourceName: {
-    fontSize: 15,
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: "600",
     flex: 1,
     marginRight: 8,
   },
   tvPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
   },
   tvPillOn: {
-    backgroundColor: "#007AFF",
+    backgroundColor: "rgba(52, 211, 153, 0.24)",
   },
   tvPillOff: {
-    backgroundColor: "#555",
+    backgroundColor: "rgba(148, 163, 184, 0.22)",
   },
   tvPillText: {
-    fontSize: 14,
+    fontSize: 15,
+    lineHeight: 20,
     fontWeight: "700",
-    color: "#fff",
+    color: "#FFFFFF",
   },
 });
