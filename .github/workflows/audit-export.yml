@@ -1,0 +1,144 @@
+name: OrionTV isolated read-only audit export
+on:
+  push:
+    branches: [audit/export-8d83544]
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8d83544fcc9e8f30faae31624e2014ff923692a2
+          persist-credentials: false
+      - name: Export exact source, no dependency installation
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess, hashlib, json, sys
+          from datetime import datetime, timezone
+          root=pathlib.Path.cwd()
+          names=("oriontv-audit-part1-core.txt","oriontv-audit-part2-ui.txt")
+          expected="8d83544fcc9e8f30faae31624e2014ff923692a2"
+          def git(*args):
+              return subprocess.check_output(["git",*args],cwd=root).decode("utf-8").strip()
+          assert git("rev-parse","HEAD")==expected
+          assert not git("status","--porcelain","--untracked-files=all")
+          excludes={"node_modules",".git","assets","screenshot","yarn.lock","docs","__snapshots__",*names}
+          def allowed(p):
+              parts=p.split("/")
+              return not any(x in excludes for x in parts) and not p.startswith(".claude/agents/")
+          paths=sorted(p for p in git("ls-files","-z").split("\0") if p and allowed(p))
+          config=["package.json","app.json","eas.json","tsconfig.json",".eslintrc.js","babel.config.js","metro.config.js",".gitignore",".prettierrc",".github/workflows/build-apk.yml","xml/AndroidManifest.xml",".claude/settings.local.json"]
+          sensitive={".claude/settings.local.json","eas.json","app.json",".github/workflows/build-apk.yml"}
+          assert set(config)<=set(paths), "missing requested configuration"
+          core=config+[p for p in paths if p.split("/")[0] in {"constants","services","stores","hooks","utils"} and "__tests__" not in p.split("/")]
+          tests=[p for p in paths if p.startswith(("components/__tests__/","utils/__tests__/"))]
+          ui=[p for p in paths if p.startswith(("app/","components/")) and p.endswith((".ts",".tsx")) and p not in tests]+tests
+          assert len(core)==len(set(core)) and len(ui)==len(set(ui)) and core and ui
+          def read(p):
+              f=root/p
+              assert f.is_file() and not f.is_symlink(), p
+              b=f.read_bytes()
+              assert b"\0" not in b,p
+              return b.decode("utf-8")
+          key=r"(?:[\w.-]*[_.-])?(?:access[_-]?token|refresh[_-]?token|auth[_-]?token|bearer[_-]?token|github[_-]?token|expo[_-]?token|token|password|passwd|passphrase|client[_-]?secret|api[_-]?secret|api[_-]?key|access[_-]?key(?:[_-]?id)?|secret[_-]?access[_-]?key|private[_-]?key|signing[_-]?key|keystore[_-]?password|store[_-]?password|key[_-]?password|secret|credentials?|authorization)"
+          assignment=re.compile(r'(?i)(?P<prefix>(?<![\w.-])["\']?'+key+r'["\']?\s*[:=]\s*)(?P<value>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[^\s,{}\[\]#;"\']+)')
+          cli=re.compile(r'(?i)(?P<prefix>--(?:token|password|passwd|passphrase|api-key|client-secret|private-key)(?:=|\s+))(?P<value>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[^\s;|&]+)')
+          token=re.compile(r'\b(?:github_pat_[A-Za-z0-9_]{15,}|gh[pousr]_[A-Za-z0-9_]{15,}|sk-(?:proj-)?[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{12,}|AKIA[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b')
+          def redact(s):
+              s=re.sub(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",lambda m:"\n".join("[REDACTED]" for _ in m.group().split("\n")),s,flags=re.S)
+              def line_mask(line):
+                  refs=[]
+                  def hold(m):
+                      refs.append(m.group())
+                      return "__AUDIT_REF_"+str(len(refs)-1)+"__"
+                  line=re.sub(r'\$\{\{[^\n]*?\}\}|\$\{[^}\n]+\}|\$[A-Za-z_][A-Za-z0-9_]*',hold,line)
+                  def mask(m):
+                      value=m.group("value")
+                      v=value.strip("\"'")
+                      if not v or "__AUDIT_REF_" in v or v.lower() in {"true","false","null","none","placeholder","changeme","[redacted]","|",">"} or v.startswith(("example_","YOUR_","your_","<","process.env.","secrets.")):
+                          return m.group()
+                      q=value[0] if value[0] in "\"'" and value[-1]==value[0] else ""
+                      return m.group("prefix")+q+"[REDACTED]"+q
+                  line=assignment.sub(mask,line)
+                  line=cli.sub(mask,line)
+                  line=token.sub("[REDACTED]",line)
+                  line=re.sub(r'(?i)(\b(?:Bearer|Basic)\s+)([A-Za-z0-9._~+/=-]{8,})',r'\1[REDACTED]',line)
+                  line=re.sub(r'(?i)([a-z][a-z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@',r'\1[REDACTED]@',line)
+                  line=re.sub(r'(?i)/(?:Users|home)/[^\s"\'\x60;|&<>\]})]+|[A-Z]:\\+Users\\+[^\s"\'\x60;|&<>\]})]+',"[REDACTED]",line)
+                  for i,ref in enumerate(refs):
+                      line=line.replace("__AUDIT_REF_"+str(i)+"__",ref)
+                  return line
+              return "\n".join(line_mask(line) for line in s.split("\n"))
+          sources={p:read(p) for p in core+ui}
+          hashes={p:hashlib.sha256((root/p).read_bytes()).hexdigest() for p in sources}
+          redacted=[]
+          for p in sensitive:
+              original=sources[p]
+              safe=redact(original)
+              assert original.count("\n")==safe.count("\n"),p
+              if p.endswith(".json"):
+                  json.loads(safe)
+              if original!=safe:
+                  redacted.append(p)
+              sources[p]=safe
+          checks=[]
+          if not (root/"node_modules").is_dir():
+              checks.append("未安装依赖；按要求跳过 TypeScript、ESLint、Jest，不安装任何依赖。")
+          else:
+              for tool,args in [("tsc",["--noEmit","--incremental","false"]),("eslint",[".","--ext",".ts,.tsx,.js","--no-cache"]),("jest",["--ci","--watchAll=false","--runInBand","--no-cache","--coverage=false"])]:
+                  cmd=["./node_modules/.bin/"+tool,*args]
+                  checks.append("$ "+" ".join(cmd))
+                  if not (root/cmd[0]).exists():
+                      checks.append("SKIPPED: local executable missing")
+                      continue
+                  proc=subprocess.run(cmd,cwd=root,env=dict(os.environ,CI="true",NO_COLOR="1",FORCE_COLOR="0",npm_config_offline="true"),stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+                  checks.append(proc.stdout.decode("utf-8",errors="backslashreplace"))
+                  checks.append("EXIT CODE: "+str(proc.returncode))
+          checks.append("历史 CI（非本次重跑）：同一源码 SHA 的 https://github.com/Lost0rz-Lab/OrionTV/actions/runs/47467582888 曾通过 TypeScript 与 Jest；原生构建整体结果为 failure。")
+          assert git("rev-parse","HEAD")==expected
+          assert not git("status","--porcelain","--untracked-files=all")
+          assert all(hashlib.sha256((root/p).read_bytes()).hexdigest()==h for p,h in hashes.items())
+          directories=sorted({str(pathlib.PurePosixPath(p).parent)+"/" for p in paths if "/" in p})
+          dirs=sorted({str(parent)+"/" for p in paths for parent in pathlib.PurePosixPath(p).parents if str(parent)!="."})
+          metadata="\n".join(["Source: Lost0rz-Lab/OrionTV","Source branch: ci/tvos-feasibility","Exact SHA: "+expected,"Source: isolated GitHub-hosted checkout, committed files only","UTC: "+datetime.now(timezone.utc).isoformat(),"Part 1 source files: "+str(len(core)),"Part 2 source files: "+str(len(ui)),"Inventory files: "+str(len(paths)),"Exclusions: node_modules/, .git/, assets/, screenshot/, yarn.lock, docs/, .claude/agents/, __snapshots__/ and output files","Redacted config files: "+(", ".join(sorted(redacted)) or "none matched"),"No business source changed"])
+          def section(f,name,data):
+              f.write("===== FILE: "+name+" =====\n")
+              data=data.replace("\r\n","\n").replace("\r","\n")
+              lines=data.split("\n")
+              if data.endswith("\n"): lines.pop()
+              if not data: lines=[]
+              for i,line in enumerate(lines,1): f.write(str(i)+" | "+line+"\n")
+              f.write("\n")
+          for idx,files in enumerate([core,ui]):
+              with open(names[idx],"w",encoding="utf-8",newline="\n") as f:
+                  section(f,"[AUDIT]/metadata.txt",metadata)
+                  if idx==0:
+                      section(f,"[AUDIT]/static-checks.txt",redact("\n".join(checks)))
+                      section(f,"[AUDIT]/repository-tree.txt","\n".join(sorted(paths+dirs)))
+                  for p in files: section(f,p,sources[p])
+          assert not git("diff","--name-only")
+          assert not git("diff","--cached","--name-only")
+          assert git("rev-parse","HEAD")==expected
+          for name in names:
+              b=(root/name).read_bytes()
+              print(name+" | "+str(len(b))+" bytes | SHA256 "+hashlib.sha256(b).hexdigest())
+          print("AUDIT_EXPORT_PASS core="+str(len(core))+" ui="+str(len(ui))+" inventory="+str(len(paths)))
+                    PY
+      - name: Upload core audit
+        uses: actions/upload-artifact@v4
+        with:
+          name: oriontv-audit-part1-core
+          path: oriontv-audit-part1-core.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload UI audit
+        uses: actions/upload-artifact@v4
+        with:
+          name: oriontv-audit-part2-ui
+          path: oriontv-audit-part2-ui.txt
+          if-no-files-found: error
+          retention-days: 7
