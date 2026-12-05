@@ -36,6 +36,7 @@
     },
     "name": "OrionTV",
     "slug": "OrionTV",
+    "version": "1.3.14",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "dark",
@@ -81,6 +82,9 @@
       ],
       "config": {
         "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "用于在局域网内接收手机扫码远程输入与控制指令"
       }
     },
     "scheme": "oriontv",

@@ -68,7 +68,8 @@ class Handler(BaseHTTPRequestHandler):
     def request(self):
         expected_origin = "https://127.0.0.1:" + str(self.server.server_port)
         cookie = self.headers.get("Cookie", "")
-        identity = self.headers.get("User-Agent") == "OrionTV/1.3.14"
+        ua = self.headers.get("User-Agent") or ""
+        identity = ua.startswith("OrionTV/") and len(ua) > len("OrionTV/")
         origin = self.headers.get("Origin") == expected_origin
         route = self.path
         status = 400
