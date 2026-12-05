@@ -1,4 +1,4 @@
-import React, { ComponentProps, useState } from "react";
+import React, { ComponentProps, memo, useState } from "react";
 import { StyledButton } from "./StyledButton";
 import { StyleSheet, View, Text, Pressable } from "react-native";
 import { isNativeTV } from "@/components/tv/TVFocusGate";
@@ -9,7 +9,7 @@ type StyledButtonProps = ComponentProps<typeof StyledButton> & {
   label?: string;
 };
 
-export const MediaButton = ({ timeLabel, label, children, disabled, onFocus, onBlur, style, ...props }: StyledButtonProps) => {
+const MediaButtonInner = ({ timeLabel, label, children, disabled, onFocus, onBlur, style, ...props }: StyledButtonProps) => {
   const target = useTVFocusTarget();
   const [focusedState, setFocusedState] = useState(false);
 
@@ -73,6 +73,9 @@ export const MediaButton = ({ timeLabel, label, children, disabled, onFocus, onB
     </View>
   );
 };
+
+export const MediaButton = memo(MediaButtonInner);
+MediaButton.displayName = "MediaButton";
 
 const styles = StyleSheet.create({
   mediaControlButton: {

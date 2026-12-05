@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import { isNativeTV } from "@/components/tv/TVFocusGate";
 import { View, Text, StyleSheet, Pressable, TVFocusGuideView } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
@@ -13,6 +13,85 @@ interface PlayerControlsProps {
   setShowControls: (show: boolean) => void;
   onProgressFocus?: (focused: boolean) => void;
 }
+
+const FocusContainer = isNativeTV ? TVFocusGuideView : View;
+
+function formatTime(milliseconds: number) {
+  if (!milliseconds || milliseconds < 0) return "00:00";
+  const totalSeconds = Math.floor(milliseconds / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
+  }
+  return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
+}
+
+interface PlayerScrubberProps {
+  scrubberFocused: boolean;
+  progressFocusProps: Record<string, any>;
+}
+
+const PlayerScrubber = memo(({ scrubberFocused, progressFocusProps }: PlayerScrubberProps) => {
+  const status = usePlayerStore((s) => s.status);
+  const isSeeking = usePlayerStore((s) => s.isSeeking);
+  const seekPosition = usePlayerStore((s) => s.seekPosition);
+  const progressPosition = usePlayerStore((s) => s.progressPosition);
+
+  const ratio = Math.max(0, Math.min(1, isSeeking ? seekPosition : progressPosition));
+  const durationMs = status?.isLoaded ? status.durationMillis || 0 : 0;
+  const currentMs = status?.isLoaded ? (isSeeking ? Math.round(ratio * durationMs) : status.positionMillis) : 0;
+  const remainingMs = Math.max(0, durationMs - currentMs);
+
+  return (
+    <>
+      <View style={styles.scrubberRow}>
+        <Text style={[styles.timeText, isNativeTV && styles.tvTimeText]}>{formatTime(currentMs)}</Text>
+
+        <FocusContainer
+          style={[styles.progressBarContainer, isNativeTV && styles.tvProgress, scrubberFocused && styles.tvProgressWrapFocused]}
+          {...(isNativeTV ? { autoFocus: true, trapFocusLeft: true, trapFocusRight: true } : {})}
+        >
+          <View style={[styles.progressBarBackground, scrubberFocused && styles.progressBarBackgroundFocused]} />
+          <View
+            style={[
+              styles.progressBarFilled,
+              scrubberFocused && styles.progressBarFilledFocused,
+              { width: `${ratio * 100}%` },
+            ]}
+          />
+          {isNativeTV && (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.playheadKnob,
+                scrubberFocused && styles.playheadKnobFocused,
+                { left: `${ratio * 100}%` },
+              ]}
+            />
+          )}
+          <Pressable
+            {...progressFocusProps}
+            accessibilityLabel="播放进度，左右键调整"
+            style={styles.progressBarTouchable}
+          />
+        </FocusContainer>
+
+        <Text style={[styles.timeText, styles.timeTextRight, isNativeTV && styles.tvTimeText]}>
+          {durationMs > 0 ? `-${formatTime(remainingMs)} / ${formatTime(durationMs)}` : "00:00"}
+        </Text>
+      </View>
+
+      {!isNativeTV && (
+        <ThemedText style={{ color: "white", marginTop: 4 }}>
+          {status?.isLoaded ? `${formatTime(currentMs)} / ${formatTime(durationMs)}` : "00:00 / 00:00"}
+        </ThemedText>
+      )}
+    </>
+  );
+});
+PlayerScrubber.displayName = "PlayerScrubber";
 
 export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, onProgressFocus }) => {
   const modalOpen = usePlayerStore((s) => s.showEpisodeModal || s.showSourceModal || s.showSpeedModal);
@@ -64,13 +143,9 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, on
         }
       : {};
 
-  const FocusContainer = isNativeTV ? TVFocusGuideView : View;
   const currentEpisodeIndex = usePlayerStore((s) => s.currentEpisodeIndex);
   const episodes = usePlayerStore((s) => s.episodes);
-  const status = usePlayerStore((s) => s.status);
-  const isSeeking = usePlayerStore((s) => s.isSeeking);
-  const seekPosition = usePlayerStore((s) => s.seekPosition);
-  const progressPosition = usePlayerStore((s) => s.progressPosition);
+  const isPlaying = usePlayerStore((s) => Boolean(s.status?.isLoaded && s.status.isPlaying));
   const playbackRate = usePlayerStore((s) => s.playbackRate);
   const togglePlayPause = usePlayerStore((s) => s.togglePlayPause);
   const playEpisode = usePlayerStore((s) => s.playEpisode);
@@ -89,28 +164,15 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, on
   const currentSourceName = detail?.source_name;
   const hasNextEpisode = currentEpisodeIndex < (episodes.length || 0) - 1;
 
-  const formatTime = (milliseconds: number) => {
-    if (!milliseconds || milliseconds < 0) return "00:00";
-    const totalSeconds = Math.floor(milliseconds / 1000);
-    const hours = Math.floor(totalSeconds / 3600);
-    const minutes = Math.floor((totalSeconds % 3600) / 60);
-    const seconds = totalSeconds % 60;
-    if (hours > 0) {
-      return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
-    }
-    return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
-  };
-
-  const onPlayNextEpisode = () => {
+  const onPlayNextEpisode = useCallback(() => {
     if (hasNextEpisode) {
       playEpisode(currentEpisodeIndex + 1);
     }
-  };
+  }, [hasNextEpisode, playEpisode, currentEpisodeIndex]);
 
-  const ratio = Math.max(0, Math.min(1, isSeeking ? seekPosition : progressPosition));
-  const durationMs = status?.isLoaded ? status.durationMillis || 0 : 0;
-  const currentMs = status?.isLoaded ? (isSeeking ? Math.round(ratio * durationMs) : status.positionMillis) : 0;
-  const remainingMs = Math.max(0, durationMs - currentMs);
+  const openEpisodes = useCallback(() => setShowEpisodeModal(true), [setShowEpisodeModal]);
+  const openSources = useCallback(() => setShowSourceModal(true), [setShowSourceModal]);
+  const openSpeed = useCallback(() => setShowSpeedModal(true), [setShowSpeedModal]);
 
   return (
     <FocusContainer
@@ -149,48 +211,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, on
       </View>
 
       <View style={styles.bottomControlsContainer}>
-        <View style={styles.scrubberRow}>
-          <Text style={[styles.timeText, isNativeTV && styles.tvTimeText]}>{formatTime(currentMs)}</Text>
-
-          <FocusContainer
-            style={[styles.progressBarContainer, isNativeTV && styles.tvProgress, scrubberFocused && styles.tvProgressWrapFocused]}
-            {...(isNativeTV ? { autoFocus: true, trapFocusLeft: true, trapFocusRight: true } : {})}
-          >
-            <View style={[styles.progressBarBackground, scrubberFocused && styles.progressBarBackgroundFocused]} />
-            <View
-              style={[
-                styles.progressBarFilled,
-                scrubberFocused && styles.progressBarFilledFocused,
-                { width: `${ratio * 100}%` },
-              ]}
-            />
-            {isNativeTV && (
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.playheadKnob,
-                  scrubberFocused && styles.playheadKnobFocused,
-                  { left: `${ratio * 100}%` },
-                ]}
-              />
-            )}
-            <Pressable
-              {...focusProps("progress")}
-              accessibilityLabel="播放进度，左右键调整"
-              style={styles.progressBarTouchable}
-            />
-          </FocusContainer>
-
-          <Text style={[styles.timeText, styles.timeTextRight, isNativeTV && styles.tvTimeText]}>
-            {durationMs > 0 ? `-${formatTime(remainingMs)} / ${formatTime(durationMs)}` : "00:00"}
-          </Text>
-        </View>
-
-        {!isNativeTV && (
-          <ThemedText style={{ color: "white", marginTop: 4 }}>
-            {status?.isLoaded ? `${formatTime(currentMs)} / ${formatTime(durationMs)}` : "00:00 / 00:00"}
-          </ThemedText>
-        )}
+        <PlayerScrubber scrubberFocused={scrubberFocused} progressFocusProps={focusProps("progress")} />
 
         <FocusContainer
           style={[styles.bottomControls, isNativeTV && styles.tvDock]}
@@ -199,28 +220,28 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, on
           <MediaButton
             hasTVPreferredFocus={!isNativeTV && showControls}
             {...focusProps("play")}
-            label={status?.isLoaded && status.isPlaying ? "暂停" : "播放"}
+            label={isPlaying ? "暂停" : "播放"}
             onPress={togglePlayPause}
           >
-            {status?.isLoaded && status.isPlaying ? <Pause color="white" size={24} /> : <Play color="white" size={24} />}
+            {isPlaying ? <Pause color="white" size={24} /> : <Play color="white" size={24} />}
           </MediaButton>
 
           <MediaButton {...focusProps("next")} label="下一集" onPress={onPlayNextEpisode} disabled={!hasNextEpisode}>
             <SkipForward color={hasNextEpisode ? "white" : "#666"} size={24} />
           </MediaButton>
 
-          <MediaButton {...focusProps("episodes")} label="选集" onPress={() => setShowEpisodeModal(true)}>
+          <MediaButton {...focusProps("episodes")} label="选集" onPress={openEpisodes}>
             <List color="white" size={24} />
           </MediaButton>
 
-          <MediaButton {...focusProps("source")} label="换源" onPress={() => setShowSourceModal(true)}>
+          <MediaButton {...focusProps("source")} label="换源" onPress={openSources}>
             <Tv color="white" size={24} />
           </MediaButton>
 
           <MediaButton
             {...focusProps("speed")}
             label="倍速"
-            onPress={() => setShowSpeedModal(true)}
+            onPress={openSpeed}
             timeLabel={playbackRate !== 1.0 ? `${playbackRate}x` : "1.0x"}
           >
             <Gauge color="white" size={24} />
