@@ -240,7 +240,7 @@ export default function PlayScreen() {
 
         {/* 条件渲染Video组件：只有在有有效URL时才渲染 */}
         {playbackError ? <View style={dynamicStyles.loadingContainer}><StyledButton text={playbackError+" · 返回"} onPress={()=>router.back()} />{detail&&usePlayerStore.getState().playbackSources.length>1&&<StyledButton text="选择其他片源" onPress={()=>usePlayerStore.getState().setShowSourceModal(true)} />}<StyledButton text="重试" onPress={()=>{const state=usePlayerStore.getState();if(api.isLibreTV){if(state.playbackTarget)void state.retryPlayback();else router.back();}else if(source&&id&&title)void loadVideo({source,id,title,episodeIndex,position});}} /></View> : currentEpisode?.url ? (
-          <Video key={JSON.stringify([playbackGeneration,currentEpisodeIndex,currentEpisode.url])} ref={videoRef} style={dynamicStyles.videoPlayer} {...videoProps} />
+          <TVFocusGate blocked={isNativeTV} style={dynamicStyles.videoPlayer}><Video key={JSON.stringify([playbackGeneration,currentEpisodeIndex,currentEpisode.url])} ref={videoRef} style={dynamicStyles.videoPlayer} {...videoProps} /></TVFocusGate>
         ) : (
           <LoadingContainer style={dynamicStyles.loadingContainer} currentEpisode={currentEpisode} />
         )}

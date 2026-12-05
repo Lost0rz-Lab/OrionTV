@@ -45,6 +45,8 @@ export const SourceSelectionModal: React.FC = () => {
     setShowSourceModal(false);
   };
 
+  const [initialFocus,setInitialFocus]=React.useState(true);
+  React.useEffect(()=>{if(!showSourceModal)setInitialFocus(true);},[showSourceModal]);
   if(!showSourceModal)return null;
   return (
     <TVPlayerModal onClose={onClose}>
@@ -62,12 +64,14 @@ export const SourceSelectionModal: React.FC = () => {
                 text={api.isLibreTV?item.source_name+"\n"+(!directEpisode(item,Math.max(0,currentEpisodeIndex))?"无 HTTPS 直连":!directBenchmarkAvailable()?"测速不可用":sampleLabel(samples[sourceSampleKey(item,Math.max(0,currentEpisodeIndex))])):item.source_name}
                 onPress={() => onSelectSource(index)}
                 isSelected={detail?.source === item.source&&String(detail?.id)===String(item.id)}
-                hasTVPreferredFocus={detail?.source === item.source&&String(detail?.id)===String(item.id)}
+                hasTVPreferredFocus={(!isNativeTV||initialFocus)&&(detail?.source === item.source&&String(detail?.id)===String(item.id))}
+                  onFocus={()=>{if(isNativeTV)setInitialFocus(false);}}
                 style={styles.sourceItem}
                 textStyle={styles.sourceItemText}
               />
             )}
           />
+          {isNativeTV&&<StyledButton text="返回" onPress={onClose} textStyle={{fontSize:26,lineHeight:34}}/>}
         </View>
       </View>
     </TVPlayerModal>

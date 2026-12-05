@@ -32,6 +32,8 @@ export const SpeedSelectionModal: React.FC = () => {
     setShowSpeedModal(false);
   };
 
+  const [initialFocus,setInitialFocus]=React.useState(true);
+  React.useEffect(()=>{if(!showSpeedModal)setInitialFocus(true);},[showSpeedModal]);
   if(!showSpeedModal)return null;
   return (
     <TVPlayerModal onClose={onClose}>
@@ -48,12 +50,14 @@ export const SpeedSelectionModal: React.FC = () => {
                 text={item.label}
                 onPress={() => onSelectSpeed(item.rate)}
                 isSelected={playbackRate === item.rate}
-                hasTVPreferredFocus={playbackRate === item.rate}
+                hasTVPreferredFocus={(!isNativeTV||initialFocus)&&(playbackRate === item.rate)}
+                  onFocus={()=>{if(isNativeTV)setInitialFocus(false);}}
                 style={styles.speedItem}
                 textStyle={styles.speedItemText}
               />
             )}
           />
+          {isNativeTV&&<StyledButton text="返回" onPress={onClose} textStyle={{fontSize:26,lineHeight:34}}/>}
         </View>
       </View>
     </TVPlayerModal>

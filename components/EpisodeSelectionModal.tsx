@@ -23,6 +23,8 @@ export const EpisodeSelectionModal: React.FC<EpisodeSelectionModalProps> = () =>
     setShowEpisodeModal(false);
   };
 
+  const [initialFocus,setInitialFocus]=React.useState(true);
+  React.useEffect(()=>{if(!showEpisodeModal)setInitialFocus(true);},[showEpisodeModal]);
   if(!showEpisodeModal)return null;
   return (
     <TVPlayerModal onClose={onClose}>
@@ -62,13 +64,15 @@ export const EpisodeSelectionModal: React.FC<EpisodeSelectionModalProps> = () =>
                   text={item.title || `第 ${absoluteIndex + 1} 集`}
                   onPress={() => onSelectEpisode(absoluteIndex)}
                   isSelected={currentEpisodeIndex === absoluteIndex}
-                  hasTVPreferredFocus={currentEpisodeIndex === absoluteIndex}
+                  hasTVPreferredFocus={(!isNativeTV||initialFocus)&&(currentEpisodeIndex === absoluteIndex)}
+                  onFocus={()=>{if(isNativeTV)setInitialFocus(false);}}
                   style={styles.episodeItem}
                   textStyle={styles.episodeItemText}
                 />
               );
             }}
           />
+          {isNativeTV&&<StyledButton text="返回" onPress={onClose} textStyle={{fontSize:26,lineHeight:34}}/>}
         </View>
       </View>
     </TVPlayerModal>

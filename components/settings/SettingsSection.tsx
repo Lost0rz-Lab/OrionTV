@@ -3,6 +3,8 @@ import { StyleSheet, Pressable, Platform } from "react-native";
 import { ThemedView } from "@/components/ThemedView";
 import { Colors } from "@/constants/Colors";
 import { useResponsiveLayout } from "@/hooks/useResponsiveLayout";
+import {isNativeTV} from "@/components/tv/TVFocusGate";
+import {tvSettingsLayout as tv} from "@/utils/tvSettingsLayout";
 
 interface SettingsSectionProps {
   children: React.ReactNode;
@@ -37,6 +39,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ children, onFo
   return (
     <ThemedView style={[styles.section, isFocused && styles.sectionFocused]}>
       <Pressable
+        focusable
         android_ripple={Platform.isTV||deviceType !=='tv'? {color:'transparent'}:{color:Colors.dark.link}}
         style={styles.sectionPressable}
         // {...(Platform.isTV ? {onFocus: handleFocus, onBlur: handleBlur} : {onPress: onPress})}
@@ -52,8 +55,8 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ children, onFo
 
 const styles = StyleSheet.create({
   section: {
-    padding: 20,
-    marginBottom: 16,
+    padding: isNativeTV?tv.sectionPadding:20,
+    marginBottom: isNativeTV?tv.sectionGap:16,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: "#333",

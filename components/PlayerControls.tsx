@@ -17,9 +17,10 @@ interface PlayerControlsProps {
 export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, setShowControls, onProgressFocus }) => {
   const modalOpen=usePlayerStore(s=>s.showEpisodeModal||s.showSourceModal||s.showSpeedModal);
   const [preferred,setPreferred]=useState<string|null>("play");
-  const lastFocused=useRef("play"),wasModal=useRef(false);
+  const lastFocused=useRef("play"),wasModal=useRef(false),modalReturn=useRef("play");
   useEffect(()=>{
-    if(wasModal.current&&!modalOpen)setPreferred(lastFocused.current);
+    if(!wasModal.current&&modalOpen){modalReturn.current=lastFocused.current;setPreferred(null);}
+    if(wasModal.current&&!modalOpen)setPreferred(modalReturn.current);
     if(modalOpen)onProgressFocus?.(false);
     wasModal.current=modalOpen;
   },[modalOpen,onProgressFocus]);

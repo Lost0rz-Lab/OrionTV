@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { Modal, View, TextInput, StyleSheet, ActivityIndicator, Alert, Keyboard, InteractionManager, Platform, Pressable, TVFocusGuideView } from "react-native";
-import { usePathname } from "expo-router";
+import { usePathname, useRouter } from "expo-router";
 import Toast from "react-native-toast-message";
 import useAuthStore from "@/stores/authStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -24,6 +24,7 @@ const LoginModal = () => {
   const usernameInputRef = useRef<TextInput>(null);
   const passwordInputRef = useRef<TextInput>(null);
   const pathname = usePathname();
+  const router=useRouter();
   const isSettingsPage = pathname.includes("settings");
 
   const [isModalReady, setIsModalReady] = useState(false);
@@ -173,6 +174,7 @@ const LoginModal = () => {
           >
             {isLoading && <ActivityIndicator color="#fff" />}
           </StyledButton>}
+          {tvOS&&<Pressable accessibilityRole="button" accessibilityLabel="返回设置" focusable onPress={()=>router.push("/settings")} style={({focused})=>[styles.tvSettingsButton,focused&&styles.tvFocused]}><ThemedText style={styles.tvButtonText}>返回设置</ThemedText></Pressable>}
         </ThemedView>
       </FocusContainer>
   );
@@ -227,6 +229,7 @@ const styles = StyleSheet.create({
   tvOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 999 },
   tvButton: { width: "100%", minHeight: 70, borderRadius: 8, borderWidth: 2, borderColor: "transparent", backgroundColor: "#147d48", justifyContent: "center", alignItems: "center" },
   tvFocused: { borderColor: "#fff", backgroundColor: "#199c5c" },
+  tvSettingsButton:{width:"100%",minHeight:64,borderRadius:8,borderWidth:2,borderColor:"transparent",marginTop:16,justifyContent:"center",alignItems:"center"},
   tvButtonText: { color: "#fff", fontSize: 28, lineHeight:36, fontWeight: "600" },
   button: {
     width: "100%",

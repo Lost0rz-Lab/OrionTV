@@ -4,7 +4,7 @@ import { Stack, usePathname } from "expo-router";
 import { TVFocusGate, isNativeTV } from "@/components/tv/TVFocusGate";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
-import { Platform, View, StyleSheet, NativeModules } from "react-native";
+import { Platform, StyleSheet, NativeModules } from "react-native";
 import Toast from "react-native-toast-message";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
