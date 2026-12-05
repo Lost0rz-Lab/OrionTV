@@ -2,6 +2,9 @@ name: OrionTV isolated read-only audit export
 on:
   push:
     branches: [audit/export-8d83544]
+concurrency:
+  group: oriontv-audit-export-8d83544
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -127,7 +130,7 @@ jobs:
               b=(root/name).read_bytes()
               print(name+" | "+str(len(b))+" bytes | SHA256 "+hashlib.sha256(b).hexdigest())
           print("AUDIT_EXPORT_PASS core="+str(len(core))+" ui="+str(len(ui))+" inventory="+str(len(paths)))
-                    PY
+          PY
       - name: Upload core audit
         uses: actions/upload-artifact@v4
         with:
