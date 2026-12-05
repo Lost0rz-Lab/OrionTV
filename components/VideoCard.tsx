@@ -17,6 +17,7 @@ interface VideoCardProps extends React.ComponentProps<typeof TouchableOpacity> {
   rate?: string;
   sourceName?: string;
   mediaType?: "movie"|"tv";
+  doubanId?: string;
   searchWork?: boolean;
   createHandoff?:()=>string;
   onWorkSelect?:()=>void;

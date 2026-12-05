@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { NativeModules } from "react-native";
+import { sameMediaTitle } from "@/utils/tvMediaIdentity";
 
 // region: --- Interface Definitions ---
 export interface DoubanItem {
@@ -66,6 +67,8 @@ export interface Favorite {
   total_episodes: number;
   search_title: string;
   year: string;
+  mediaType?: "movie" | "tv";
+  doubanId?: string;
   save_time?: number;
 }
 
@@ -97,6 +100,9 @@ export interface ServerConfig {
   Categories?: { movie: string[]; tv: string[] };
   Capabilities?: {doubanDetail?:boolean;directEpisodes?:boolean;mediaArtwork?:boolean};
 }
+
+export const ORION_APP_VERSION = "1.3.14";
+export const ORION_USER_AGENT = `OrionTV/${ORION_APP_VERSION}`;
 
 let nativeRequestSequence=0;
 export class API {
@@ -131,7 +137,7 @@ export class API {
     if(!hit||Date.now()-hit.at>=45000){this.searchSnapshots.delete(key);return;}
     return hit.results.map(x=>({...x,episodes:[...x.episodes],directEpisodes:x.directEpisodes?[...x.directEpisodes]:undefined}));
   }
-  private readonly libreTVUserAgent = "OrionTV/1.3.14";
+  private readonly libreTVUserAgent = ORION_USER_AGENT;
   public get isLibreTV(): boolean {
     try { return new URL(this.baseURL).pathname.replace(/\/$/, "") === "/orion"; }
     catch { return false; }
@@ -333,8 +339,11 @@ export class API {
     }
     // Bound authentication requests, including stalled native network operations.
     const authRequest = this.isLibreTV && ["/api/login", "/api/session", "/api/server-config"].includes(url);
+    const nativeRequest = this.isLibreTV && Boolean(this.nativeTransport?.requestJSON);
     let response: Response;
-    if (authRequest) {
+    if (authRequest || nativeRequest) {
+      const timeoutMs = authRequest ? 15000 : 20000;
+      const timeoutMessage = authRequest ? "认证请求超时（15 秒），请检查网络后重试" : "请求超时（20 秒），请检查网络后重试";
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const cancel=()=>controller.abort();options.signal?.addEventListener("abort",cancel,{once:true});if(options.signal?.aborted)cancel();
@@ -343,9 +352,9 @@ export class API {
           this.send(base, url, { ...options, signal: controller.signal }),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
-              reject(new Error("认证请求超时（15 秒），请检查网络后重试"));
+              reject(new Error(timeoutMessage));
               controller.abort();
-            }, 15000);
+            }, timeoutMs);
           })
         ]);
       } finally {
@@ -642,7 +651,7 @@ export class API {
     const url = `/api/search/one?q=${encodeURIComponent(query)}&resourceId=${encodeURIComponent(resourceId)}`;
     const response = await this._fetch(url, { signal });
     const { results } = await response.json();
-    return { results: results.filter((item: any) => item.title === query )};
+    return { results: results.filter((item: any) => sameMediaTitle(item?.title, query)) };
   }
 
   async getResources(signal?: AbortSignal): Promise<ApiSite[]> {

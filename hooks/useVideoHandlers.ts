@@ -4,7 +4,7 @@ import {initializePlayback} from '@/utils/initializePlayback';
 import {AppState} from 'react-native';
 import Toast from 'react-native-toast-message';
 import usePlayerStore from '@/stores/playerStore';
-import { api } from '@/services/api';
+import { api, ORION_USER_AGENT } from '@/services/api';
 
 interface UseVideoHandlersProps {
   videoRef: RefObject<Video>;
@@ -104,7 +104,7 @@ export const useVideoHandlers = ({
 
   // 优化的Video组件props
   const videoProps = useMemo(() => ({
-    source: { uri: currentEpisode?.url || '', headers: api.getPlaybackHeaders(currentEpisode?.url || '') || (api.isLibreTV ? {"User-Agent":"OrionTV/1.3.14"} : undefined) },
+    source: { uri: currentEpisode?.url || '', headers: api.getPlaybackHeaders(currentEpisode?.url || '') || (api.isLibreTV ? { "User-Agent": ORION_USER_AGENT } : undefined) },
     posterSource: api.getImageSource(detail?.poster ?? ""),
     resizeMode: ResizeMode.CONTAIN,
     rate: playbackRate,

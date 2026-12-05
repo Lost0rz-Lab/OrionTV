@@ -83,7 +83,7 @@ export default function TVHomeScreen(){
     const key=heroKey;
     try {
       const result=await FavoriteManager.toggle("douban",hero.id,{title:hero.title,cover:hero.poster,source_name:"豆瓣",
-        total_episodes:0,search_title:hero.title,year:detail?.year||hero.year||""});
+        total_episodes:0,search_title:hero.title,year:detail?.year||hero.year||"",mediaType:hero.mediaType,doubanId:hero.doubanId||hero.id});
       if(key===activeHero.current)setFavorited(result);
     }catch{/* retain the last confirmed favorite state */}
   };

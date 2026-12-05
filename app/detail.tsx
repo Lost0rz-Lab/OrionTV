@@ -35,18 +35,30 @@ export default function DetailScreen() {
   const associationPolicy=catalogAssociationPolicy(association);
   const catalogRoute=originalCatalog&&!association;
   const discoveryTitle=association?.title||q,discoverySource=association?.source||source,discoveryId=association?.id||id;
-  const initialIdentity = association?associationPolicy.identity:Platform.isTV && (catalogRoute||workSelection==="1") ? validCatalogIdentity(q,mediaType,year,catalogRoute?doubanId:undefined) : undefined;
+  const effectiveMediaType=mediaType==="movie"||mediaType==="tv"?mediaType:undefined;
+  const initialIdentity = association?associationPolicy.identity:Platform.isTV && (catalogRoute||workSelection==="1") ? validCatalogIdentity(q,effectiveMediaType,year,catalogRoute?doubanId:undefined) : undefined;
   const identityKey=JSON.stringify([base,api.sessionScopeKey,storageConfig.scope,signedIn,q,mediaType,year,doubanId]);
-  const canRecover=catalogRoute&&!initialIdentity&&typeof q==="string"&&!!q.trim()&&(mediaType==="movie"||mediaType==="tv")&&typeof doubanId==="string"&&/^\d{4,15}$/.test(doubanId);
+  const canRecover=catalogRoute&&!initialIdentity&&typeof q==="string"&&!!q.trim()&&typeof doubanId==="string"&&/^\d{4,15}$/.test(doubanId);
   const [recovery,setRecovery]=useState<{key:string;identity?:ReturnType<typeof recoverCatalogIdentity>}|null>(null);
   useEffect(()=>{
     if(!canRecover||!focused||!signedIn||recovery?.key===identityKey)return;
     const controller=new AbortController();let current=true;
     const finish=(identity?:ReturnType<typeof recoverCatalogIdentity>)=>{if(current){current=false;clearTimeout(timer);setRecovery({key:identityKey,identity});}};
     const timer=setTimeout(()=>{controller.abort();finish();},10000);
-    void requestDoubanSubject(doubanId!,mediaType as "movie"|"tv",controller.signal).then(entry=>finish(recoverCatalogIdentity(q,mediaType,doubanId,entry.data))).catch(()=>finish());
+    const probeTypes:("movie"|"tv")[]=effectiveMediaType?[effectiveMediaType]:["movie","tv"];
+    void (async()=>{
+      for(const kind of probeTypes){
+        if(!current)return;
+        try{
+          const entry=await requestDoubanSubject(doubanId!,kind,controller.signal);
+          const recovered=recoverCatalogIdentity(q,kind,doubanId,entry.data);
+          if(recovered){finish(recovered);return;}
+        }catch{/* try next candidate kind for legacy favorites */}
+      }
+      finish();
+    })();
     return ()=>{current=false;clearTimeout(timer);controller.abort();};
-  },[identityKey,canRecover,focused,signedIn,recovery?.key]);
+  },[identityKey,canRecover,focused,signedIn,recovery?.key,effectiveMediaType,doubanId,q]);
   const identity=initialIdentity||(canRecover&&recovery?.key===identityKey?recovery.identity:undefined);
   const recovering=canRecover&&signedIn&&recovery?.key!==identityKey;
   const invalidCatalog=catalogRoute&&!identity;
@@ -76,7 +88,13 @@ export default function DetailScreen() {
   const [request,setRequest]=useState<{key:string;controller:AbortController|null}|null>(null);
   const startDiscovery=(forceRefresh=false)=>{
     if(!q||invalidCatalog||Platform.isTV&&(!focused||!signedIn))return;
-    void init(discoveryTitle,discoverySource,discoveryId,identity,association?associationPolicy.sourceOnly:workSelection==="1"&&!identity,forceRefresh||!!association,association?undefined:candidateToken);
+    const favContext={
+      doubanId:identity?.doubanId||(typeof doubanId==="string"&&/^\d{4,15}$/.test(doubanId)?doubanId:undefined),
+      mediaType:identity?.type||effectiveMediaType,
+      cover:typeof catalogPoster==="string"?catalogPoster:undefined,
+      year:identity?.year||(typeof year==="string"?year:undefined),
+    };
+    void init(discoveryTitle,discoverySource,discoveryId,identity,association?associationPolicy.sourceOnly:workSelection==="1"&&!identity,forceRefresh||!!association,association?undefined:candidateToken,favContext);
     const current=useDetailStore.getState().controller;
     owned.current=current;
     setRequest({key:routeKey,controller:current});

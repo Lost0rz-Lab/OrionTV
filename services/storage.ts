@@ -102,8 +102,13 @@ export class PlayerSettingsManager {
   static async save(source: string, id: string, settings: PlayerSettings): Promise<void> {
     const storageKey=storageConfig.scopedKey(STORAGE_KEYS.PLAYER_SETTINGS),key=generateKey(source,id);
     await mutateMap<PlayerSettings>(storageKey,data=>{
-      const updated={...data[key],...settings};
-      for(const field of ["introEndTime","outroStartTime","playbackRate"] as const)if(updated[field]===undefined)delete updated[field];
+      const updated:PlayerSettings={...data[key]};
+      for(const field of ["introEndTime","outroStartTime","playbackRate"] as const){
+        if(Object.prototype.hasOwnProperty.call(settings,field)){
+          if(settings[field]===undefined)delete updated[field];
+          else updated[field]=settings[field];
+        }
+      }
       if(Object.keys(updated).length)data[key]=updated;else delete data[key];
     });
   }
@@ -193,8 +198,11 @@ export class PlayRecordManager {
   static async save(source: string, id: string, record: Omit<PlayRecord, "save_time">): Promise<void> {
     const key=generateKey(source,id),storageType=this.getStorageType(),scope=storageConfig.scope,base=api.baseURL,session=api.sessionScopeKey;
     const localKey=storageConfig.scopedKey(STORAGE_KEYS.PLAY_RECORDS);
+    const hasIntro=Object.prototype.hasOwnProperty.call(record,"introEndTime");
+    const hasOutro=Object.prototype.hasOwnProperty.call(record,"outroStartTime");
     const {introEndTime,outroStartTime,...apiRecord}=record;
-    const settingsWrite=PlayerSettingsManager.save(source,id,{introEndTime,outroStartTime});
+    const settingsPatch:PlayerSettings={...(hasIntro?{introEndTime}:{}),...(hasOutro?{outroStartTime}:{})};
+    const settingsWrite=hasIntro||hasOutro?PlayerSettingsManager.save(source,id,settingsPatch):Promise.resolve();
     const write=storageType==="localstorage"?mutateMap<PlayRecord>(localKey,data=>{
       data[key]={...data[key],...apiRecord,save_time:Date.now()};
     }):serialWrite("remote:"+JSON.stringify([base,scope,storageType]),async()=>{
