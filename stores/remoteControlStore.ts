@@ -1,8 +1,29 @@
 import { create } from "zustand";
-import { remoteControlService, PAIRING_TTL_MS } from "@/services/remoteControlService";
+import {
+  remoteControlService,
+  PAIRING_TTL_MS,
+  RemoteInputTarget,
+  PairingSessionInfo,
+} from "@/services/remoteControlService";
 import Logger from "@/utils/Logger";
 
 const logger = Logger.withTag("RemoteControlStore");
+
+const CSPRNG_ERROR_MESSAGE = "安全随机数不可用，已禁止生成配对凭证";
+
+function resolvePairingError(): string | null {
+  return remoteControlService.getLastError() === "CSPRNG_UNAVAILABLE" ? CSPRNG_ERROR_MESSAGE : null;
+}
+
+function toPairingPatch(info: PairingSessionInfo | null) {
+  const csprngError = resolvePairingError();
+  return {
+    pairingUrl: info?.pairingUrl ?? null,
+    pairingCode: info?.pairingCode ?? null,
+    pairingExpiresAt: info?.expiresAt ?? null,
+    ...(csprngError ? { error: csprngError } : {}),
+  };
+}
 
 interface RemoteControlState {
   isServerRunning: boolean;
@@ -10,18 +31,21 @@ interface RemoteControlState {
   pairingUrl: string | null;
   pairingCode: string | null;
   pairingExpiresAt: number | null;
+  activeTarget: RemoteInputTarget | null;
   error: string | null;
   startServer: () => Promise<void>;
   stopServer: () => void;
+  bindTarget: (target: RemoteInputTarget) => void;
+  unbindTarget: (target: RemoteInputTarget) => void;
   refreshPairing: (ttlMs?: number) => void;
   invalidatePairing: () => void;
   isModalVisible: boolean;
-  showModal: (targetPage?: string) => void;
+  showModal: (targetPage?: RemoteInputTarget) => void;
   hideModal: () => void;
   lastMessage: string | null;
   messageNonce: number;
-  targetPage: string | null;
-  setMessage: (message: string, targetPage?: string) => void;
+  targetPage: RemoteInputTarget | null;
+  setMessage: (message: string, targetPage?: RemoteInputTarget) => void;
   clearMessage: () => void;
 }
 
@@ -34,6 +58,7 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
   pairingUrl: null,
   pairingCode: null,
   pairingExpiresAt: null,
+  activeTarget: null,
   error: null,
   isModalVisible: false,
   lastMessage: null,
@@ -42,7 +67,8 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
 
   startServer: async () => {
     if (get().isServerRunning && remoteControlService.isRunning()) {
-      if (!remoteControlService.getPairingInfo()) {
+      const currentTarget = get().activeTarget;
+      if (currentTarget && !remoteControlService.getPairingInfo()) {
         get().refreshPairing();
       }
       return;
@@ -53,19 +79,32 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
 
     const epoch = ++storeLifecycleEpoch;
     remoteControlService.init({
-      onMessage: (message: string) => {
+      onMessage: (message: string, target: RemoteInputTarget) => {
         // Never log remote input message plaintext.
-        logger.debug("Received paired remote message", { length: message.length });
+        logger.debug("Received paired remote message", { length: message.length, target });
         const currentState = get();
+        if (currentState.activeTarget !== target) {
+          return;
+        }
         set({
           lastMessage: message,
           messageNonce: currentState.messageNonce + 1,
-          targetPage: currentState.targetPage,
+          targetPage: target,
         });
       },
-      onHandshake: () => {
-        logger.debug("Paired handshake completed");
-        set({ isModalVisible: false });
+      onHandshake: (target: RemoteInputTarget) => {
+        logger.debug("Paired handshake completed", { target });
+        const info = remoteControlService.getPairingInfo();
+        set((state) =>
+          state.activeTarget === target
+            ? {
+                isModalVisible: false,
+                pairingUrl: info?.pairingUrl ?? null,
+                pairingCode: info?.pairingCode ?? null,
+                pairingExpiresAt: info?.expiresAt ?? null,
+              }
+            : state
+        );
       },
     });
 
@@ -75,7 +114,11 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
         if (epoch !== storeLifecycleEpoch || !remoteControlService.isRunning()) {
           return;
         }
-        const pairing = remoteControlService.getPairingInfo() ?? remoteControlService.issuePairing(PAIRING_TTL_MS);
+        const activeTarget = get().activeTarget;
+        const pairing = activeTarget
+          ? remoteControlService.getPairingInfo() ?? remoteControlService.issuePairing(PAIRING_TTL_MS, activeTarget)
+          : null;
+        const csprngError = resolvePairingError();
         logger.info("Remote control server active");
         set({
           isServerRunning: true,
@@ -83,7 +126,7 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
           pairingUrl: pairing?.pairingUrl ?? null,
           pairingCode: pairing?.pairingCode ?? null,
           pairingExpiresAt: pairing?.expiresAt ?? null,
-          error: null,
+          error: csprngError,
         });
       } catch (err) {
         if (epoch !== storeLifecycleEpoch || (err instanceof Error && err.message === "SERVER_STOPPED")) {
@@ -122,16 +165,49 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
       pairingUrl: null,
       pairingCode: null,
       pairingExpiresAt: null,
+      activeTarget: null,
       isModalVisible: false,
+      lastMessage: null,
+      targetPage: null,
+      error: null,
     });
   },
 
+  bindTarget: (target: RemoteInputTarget) => {
+    const info = remoteControlService.setActiveTarget(target);
+    set((state) => ({
+      activeTarget: target,
+      targetPage: state.targetPage === target ? state.targetPage : null,
+      lastMessage: state.targetPage === target ? state.lastMessage : null,
+      ...toPairingPatch(info),
+    }));
+  },
+
+  unbindTarget: (target: RemoteInputTarget) => {
+    if (get().activeTarget !== target && remoteControlService.getActiveTarget() !== target) {
+      return;
+    }
+    remoteControlService.setActiveTarget(null);
+    set((state) => ({
+      activeTarget: null,
+      isModalVisible: false,
+      pairingUrl: null,
+      pairingCode: null,
+      pairingExpiresAt: null,
+      lastMessage: state.targetPage === target ? null : state.lastMessage,
+      targetPage: state.targetPage === target ? null : state.targetPage,
+    }));
+  },
+
   refreshPairing: (ttlMs = PAIRING_TTL_MS) => {
-    const info = remoteControlService.issuePairing(ttlMs);
+    const target = get().activeTarget;
+    if (!target) {
+      return;
+    }
+    const info = remoteControlService.issuePairing(ttlMs, target);
     set({
-      pairingUrl: info?.pairingUrl ?? null,
-      pairingCode: info?.pairingCode ?? null,
-      pairingExpiresAt: info?.expiresAt ?? null,
+      ...toPairingPatch(info),
+      ...(info ? { error: null } : {}),
     });
   },
 
@@ -144,29 +220,38 @@ export const useRemoteControlStore = create<RemoteControlState>((set, get) => ({
     });
   },
 
-  showModal: (targetPage?: string) => {
+  showModal: (targetPage: RemoteInputTarget = "search") => {
+    const info = remoteControlService.setActiveTarget(targetPage);
     if (remoteControlService.isRunning()) {
-      const info = remoteControlService.issuePairing(PAIRING_TTL_MS);
+      const fresh = info ?? remoteControlService.issuePairing(PAIRING_TTL_MS, targetPage);
       set({
         isModalVisible: true,
-        targetPage,
-        pairingUrl: info?.pairingUrl ?? null,
-        pairingCode: info?.pairingCode ?? null,
-        pairingExpiresAt: info?.expiresAt ?? null,
+        activeTarget: targetPage,
+        targetPage: null,
+        lastMessage: null,
+        ...toPairingPatch(fresh),
       });
     } else {
-      set({ isModalVisible: true, targetPage });
+      set({
+        isModalVisible: true,
+        activeTarget: targetPage,
+        targetPage: null,
+        lastMessage: null,
+      });
       void get().startServer();
     }
   },
 
-  hideModal: () => set({ isModalVisible: false, targetPage: null }),
+  // Closing the QR dialog must NOT wipe activeTarget while the user remains on the target screen.
+  hideModal: () => set({ isModalVisible: false }),
 
-  setMessage: (message: string, targetPage?: string) => {
+  setMessage: (message: string, targetPage?: RemoteInputTarget) => {
+    const resolvedTarget = targetPage ?? get().activeTarget;
+    if (!resolvedTarget) return;
     set((state) => ({
       lastMessage: message,
       messageNonce: state.messageNonce + 1,
-      targetPage: targetPage ?? state.targetPage,
+      targetPage: resolvedTarget,
     }));
   },
 

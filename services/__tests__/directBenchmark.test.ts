@@ -1,12 +1,12 @@
 jest.mock("@react-native-async-storage/async-storage",()=>({getItem:jest.fn(async()=>null),setItem:jest.fn(async()=>{}),removeItem:jest.fn(async()=>{})}));
 jest.mock("../storageConfig",()=>({storageConfig:{scope:"test",scopedKey:(key:string)=>"test:"+key}}));
-jest.mock("../api",()=>({api:{isLibreTV:true}}));
+jest.mock("../api",()=>({api:{isLibreTV:true,baseURL:"https://tv.example.org/orion"}}));
 jest.mock("react-native",()=>({Platform:{isTV:true},NativeModules:{OrionDirectProbe:{sample:jest.fn()}}}));
 
 import {benchmarkDirect,createDirectBenchmarkSession,parsePlaylist,safeDirectURL,sampleLabel,sourceSampleKey} from "../directBenchmark";
 import {NativeModules} from "react-native";
 import {rankDirect} from "../../hooks/useDirectSamples";
-import type {SearchResult} from "../api";
+import {api,type SearchResult} from "../api";
 test("direct samples never use the proxy endpoint or a private literal address",()=>{
   for(const url of ["http://cdn.example.com/a.m3u8","https://127.0.0.1/a.m3u8",
     "https://10.0.0.3/a.m3u8","https://user:pass@cdn.example.com/a.m3u8",
@@ -42,6 +42,13 @@ test("new visit or manual refresh samples again; discovery updates reuse same se
  expect(native).toHaveBeenCalledTimes(1);
  await benchmarkDirect(item,0,undefined,createDirectBenchmarkSession());
  expect(native).toHaveBeenCalledTimes(2);
+});
+test("rejects configured API origin on direct URLs and post-redirect sample URLs",async()=>{
+ expect(safeDirectURL(new URL("/clip.mp4",api.baseURL).href)).toBeUndefined();
+ const native=NativeModules.OrionDirectProbe.sample as jest.Mock;
+ native.mockReset().mockResolvedValue({bytes:196608,elapsedMs:80,responseMs:15,url:new URL("/clip.mp4",api.baseURL).href});
+ const res=await benchmarkDirect(directItem("hop"),0,undefined,createDirectBenchmarkSession());
+ expect(res.status).toBe("failed");
 });
 test("direct sorting updates with fresh results and leaves unsampled and failed sources behind",()=>{
  const a=directItem("a"),b=directItem("b"),c=directItem("c"),d=directItem("d"),e=directItem("e");

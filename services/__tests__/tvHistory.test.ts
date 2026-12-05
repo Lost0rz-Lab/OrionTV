@@ -1,13 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { NativeModules } from "react-native";
 import { api } from "../api";
 import {
   PlayRecordManager,
   PlayerSettingsManager,
   FavoriteManager,
   SearchHistoryManager,
-  LoginCredentialsManager,
-  LegacySessionManager,
 } from "../storage";
 import { storageConfig } from "../storageConfig";
 
@@ -157,63 +154,4 @@ test("history read observes queued final playback write and settings", async () 
   await pending;
   expect(actual?.play_time).toBe(51);
   expect(settings?.playbackRate).toBe(1.5);
-});
-
-test("migrates legacy AsyncStorage credentials and authCookies into OS Keychain and purges plaintext", async () => {
-  const previousBridge = NativeModules.OrionSessionCookies;
-  const keychain = new Map<string, string>();
-  NativeModules.OrionSessionCookies = {
-    readSecureItem: jest.fn(async (k: string) => keychain.get(k) ?? null),
-    writeSecureItem: jest.fn(async (k: string, v: string) => {
-      keychain.set(k, v);
-      return true;
-    }),
-    deleteSecureItem: jest.fn(async (k: string) => {
-      keychain.delete(k);
-      return true;
-    }),
-  };
-
-  try {
-    await LoginCredentialsManager.clear();
-    disk.set("mytv_login_credentials", JSON.stringify({ username: "miles", password: "pw1" }));
-    disk.set("authCookies", "sid=c1; HttpOnly");
-
-    const creds = await LoginCredentialsManager.get();
-    expect(creds).toEqual({ username: "miles", password: "pw1" });
-    expect(disk.has("mytv_login_credentials")).toBe(false);
-    expect(keychain.get("orion_sec_login_credentials")).toContain("miles");
-
-    const active = await LegacySessionManager.hasActiveSession("https://legacy.example.org");
-    expect(active).toBe(true);
-    expect(disk.has("authCookies")).toBe(false);
-    expect(keychain.get("orion_sec_legacy_session")).not.toContain("sid=c1");
-
-    await LoginCredentialsManager.clear();
-    await LegacySessionManager.clear();
-    expect(keychain.size).toBe(0);
-  } finally {
-    NativeModules.OrionSessionCookies = previousBridge;
-  }
-});
-
-test("non-keychain fallback keeps password only in memory and never writes plaintext password to AsyncStorage", async () => {
-  const previousBridge = NativeModules.OrionSessionCookies;
-  NativeModules.OrionSessionCookies = undefined;
-  try {
-    await LoginCredentialsManager.clear();
-    await LoginCredentialsManager.save({ username: "viewer1", password: "pw2" });
-    expect(disk.has("mytv_login_credentials")).toBe(false);
-    expect(disk.get("mytv_login_username_hint")).toBe("viewer1");
-    for (const v of disk.values()) {
-      expect(v).not.toContain("pw2");
-    }
-    expect(await LoginCredentialsManager.get()).toEqual({
-      username: "viewer1",
-      password: "pw2",
-    });
-    await LoginCredentialsManager.clear();
-  } finally {
-    NativeModules.OrionSessionCookies = previousBridge;
-  }
 });

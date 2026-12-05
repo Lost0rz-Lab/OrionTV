@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { View, StyleSheet, Alert, Platform } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
 import {isNativeTV} from "@/components/tv/TVFocusGate";
 import {tvSettingsLayout as tv} from "@/utils/tvSettingsLayout";
 import { useTVEventHandler } from "react-native";
@@ -38,7 +39,8 @@ function isSectionItem(
 }
 
 export default function SettingsScreen() {
-  const { loadSettings, saveSettings, setApiBaseUrl, setM3uUrl } = useSettingsStore();
+  const focused = useIsFocused();
+  const { loadSettings, saveSettings, setApiBaseUrl, setM3uUrl, remoteInputEnabled } = useSettingsStore();
   const signedIn = useAuthStore((s) => s.isLoggedIn);
   const logout = useAuthStore((s) => s.logout);
   const tvNav = useTVNav("settings", signedIn);
@@ -49,7 +51,7 @@ export default function SettingsScreen() {
       { text: "退出登录", style: "destructive", onPress: () => void logout() },
     ]);
   };
-  const { lastMessage, messageNonce, targetPage, clearMessage } = useRemoteControlStore();
+  const { bindTarget, unbindTarget, lastMessage, messageNonce, targetPage, clearMessage } = useRemoteControlStore();
   const backgroundColor = useThemeColor({}, "background");
   const insets = useSafeAreaInsets();
 
@@ -72,13 +74,24 @@ export default function SettingsScreen() {
   }, [loadSettings]);
 
   useEffect(() => {
-    if (lastMessage && (!targetPage || targetPage === "settings")) {
+    if (focused && remoteInputEnabled && deviceType !== "mobile") {
+      bindTarget("settings");
+      return () => {
+        unbindTarget("settings");
+      };
+    }
+    unbindTarget("settings");
+    return undefined;
+  }, [focused, remoteInputEnabled, deviceType, bindTarget, unbindTarget]);
+
+  useEffect(() => {
+    if (focused && lastMessage && targetPage === "settings") {
       handleRemoteInput(lastMessage);
-      clearMessage(); // Clear the message after processing
+      clearMessage();
       markAsChanged();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastMessage, messageNonce, targetPage]);
+  }, [focused, lastMessage, messageNonce, targetPage]);
 
   const handleRemoteInput = (message: string) => {
     // Handle remote input based on currently focused section

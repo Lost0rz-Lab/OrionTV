@@ -104,7 +104,15 @@ export default function SearchScreen() {
   }, [focused, base, signedIn, sessionKey]);
 
   const [isInputFocused, setIsInputFocused] = useState(false);
-  const { showModal: showRemoteModal, lastMessage, messageNonce, targetPage, clearMessage } = useRemoteControlStore();
+  const {
+    showModal: showRemoteModal,
+    bindTarget,
+    unbindTarget,
+    lastMessage,
+    messageNonce,
+    targetPage,
+    clearMessage,
+  } = useRemoteControlStore();
   const { remoteInputEnabled } = useSettingsStore();
   const router = useRouter();
   const tvNav = useTVNav("search", signedIn);
@@ -112,6 +120,17 @@ export default function SearchScreen() {
   const responsiveConfig = useResponsiveLayout();
   const commonStyles = getCommonResponsiveStyles(responsiveConfig);
   const { deviceType, spacing } = responsiveConfig;
+
+  useEffect(() => {
+    if (focused && remoteInputEnabled && deviceType !== "mobile") {
+      bindTarget("search");
+      return () => {
+        unbindTarget("search");
+      };
+    }
+    unbindTarget("search");
+    return undefined;
+  }, [focused, remoteInputEnabled, deviceType, bindTarget, unbindTarget]);
 
   const persistHistoryTerm = useCallback(
     (term: string) => {
@@ -195,14 +214,14 @@ export default function SearchScreen() {
   };
 
   useEffect(() => {
-    if (lastMessage && targetPage === "search") {
+    if (focused && lastMessage && targetPage === "search") {
       logger.debug("Received remote search input", { length: lastMessage.length });
       setKeyword(lastMessage);
       void handleSearch(lastMessage);
       clearMessage();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastMessage, messageNonce, targetPage]);
+  }, [focused, lastMessage, messageNonce, targetPage]);
 
   useEffect(() => {
     if (typeof initialQuery === "string" && initialQuery.trim()) {

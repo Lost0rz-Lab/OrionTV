@@ -114,9 +114,9 @@ export const RemoteInputSection: React.FC<RemoteInputSectionProps> = ({ onChange
 
           {isServerRunning && (
             <View style={styles.statusItem}>
-              <ThemedText style={styles.statusLabel}>临时配对码：</ThemedText>
+              <ThemedText style={styles.statusLabel}>一次性配对码：</ThemedText>
               <ThemedText style={styles.statusValue}>
-                {pairingCode ? `${pairingCode}（5 分钟内有效）` : "已过期，请刷新"}
+                {pairingCode ? `${pairingCode}（5 分钟内单次有效，离开本页失效）` : "已使用或已过期，请刷新"}
               </ThemedText>
             </View>
           )}

@@ -1,3 +1,6 @@
+// LAN HTTP transport boundary: serves cleartext HTTP on LAN port 12346 (no TLS on raw RFC1918 IP).
+// Protects framing, payload/header bounds, socket concurrency/timeouts, and paired session headers
+// against unpaired callers and browser CSRF, not against active/passive attackers on an untrusted Wi-Fi.
 import type TcpSocket from "react-native-tcp-socket";
 import type { NetInfoState } from "@react-native-community/netinfo";
 import Logger from "@/utils/Logger";

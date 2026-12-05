@@ -336,6 +336,8 @@ export class API {
       if (this.nativeCookie && url !== "/api/login" && url !== "/api/server-config")
         headers.set("Cookie", this.nativeCookie);
       options = { ...options, credentials: "include", headers };
+    } else if (options.credentials === undefined) {
+      options = { ...options, credentials: "include" };
     }
     // Bound authentication requests, including stalled native network operations.
     const authRequest = this.isLibreTV && ["/api/login", "/api/session", "/api/server-config"].includes(url);
@@ -365,7 +367,7 @@ export class API {
       response = await this.send(base, url, options);
     }
     if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
-    if (this.isLibreTV && epoch !== this.authEpoch && url !== "/api/server-config") throw new Error("STALE_AUTH_REQUEST");
+    if (epoch !== this.authEpoch && url !== "/api/server-config") throw new Error("STALE_AUTH_REQUEST");
 
     if (response.status === 401) {
       if (this.isLibreTV) {
@@ -391,12 +393,24 @@ export class API {
         }
         throw new Error("HTTP 401: 业务接口拒绝访问，会话仍有效");
       }
-      // Original Orion server compatibility.
-      if (this.sessionRestorer && !url.startsWith("/api/login") && url !== "/api/session" && url !== "/api/logout") {
+      // Original Orion server compatibility: clear stale session hint and attempt guarded restore once.
+      await this.clearLegacySessionHint();
+      if (
+        this.sessionRestorer &&
+        !url.startsWith("/api/login") &&
+        url !== "/api/session" &&
+        url !== "/api/logout" &&
+        this.baseURL === base &&
+        this.authEpoch === epoch
+      ) {
         const restored = await this.sessionRestorer();
         if (restored && this.baseURL === base) {
-          const retryResponse = await this.send(base, url, options);
-          if (retryResponse.status === 401) throw new Error("UNAUTHORIZED");
+          const retryResponse = await this.send(base, url, { ...options, credentials: "include" });
+          if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
+          if (retryResponse.status === 401) {
+            await this.clearLegacySessionHint();
+            throw new Error("UNAUTHORIZED");
+          }
           if (!retryResponse.ok) throw new Error(`HTTP error! status: ${retryResponse.status}`);
           return retryResponse;
         }
@@ -416,45 +430,113 @@ export class API {
     return response;
   }
 
+  private async clearLegacySessionHint(): Promise<void> {
+    const keychain = NativeModules?.OrionSessionCookies;
+    try {
+      if (typeof keychain?.deleteSecureItem === "function") {
+        await keychain.deleteSecureItem("orion_sec_legacy_session");
+      }
+    } catch {
+      // Ignore Keychain cleanup errors during 401 invalidation.
+    }
+    try {
+      if (typeof AsyncStorage.removeItem === "function") {
+        await AsyncStorage.removeItem("mytv_legacy_session_state");
+        await AsyncStorage.removeItem("authCookies");
+      }
+    } catch {
+      // Ignore AsyncStorage cleanup errors during 401 invalidation.
+    }
+  }
+
+  // Authoritative server-side session probe for non-LibreTV backends:
+  // verifies that the current HTTP cookie jar is accepted by a protected endpoint on `this.baseURL`
+  // without triggering auto-restore side effects, catching expired cookies and server restarts.
+  async verifyLegacySession(storageType?: string): Promise<boolean> {
+    if (!this.baseURL) return false;
+    if (this.isLibreTV) {
+      const session = await this.getSession();
+      return Boolean(session.ok && ["admin", "viewer"].includes(session.role));
+    }
+    const base = this.baseURL,
+      epoch = this.authEpoch;
+    const probePath =
+      storageType && storageType !== "localstorage" ? "/api/searchhistory" : "/api/search/resources";
+    const response = await this.send(base, probePath, {
+      method: "GET",
+      credentials: "include",
+    });
+    if (base !== this.baseURL) throw new Error("SERVER_CHANGED");
+    if (epoch !== this.authEpoch) throw new Error("STALE_AUTH_REQUEST");
+    if (response.status === 401 || response.status === 403) {
+      await this.clearLegacySessionHint();
+      return false;
+    }
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    return true;
+  }
+
   async login(username?: string | undefined, password?: string): Promise<{ ok: boolean }> {
-    if (this.isLibreTV) { this.authEpoch++;this.searchSnapshots.clear();this.cancelNativeRequests(); this.nativeCookie = ""; this.cookieLoaded = true; this.persistedCookie = ""; }
+    this.authEpoch++;
+    this.searchSnapshots.clear();
+    this.cancelNativeRequests();
+    if (this.isLibreTV) {
+      this.nativeCookie = "";
+      this.cookieLoaded = true;
+      this.persistedCookie = "";
+    }
     const base = this.baseURL, epoch = this.authEpoch;
     const response = await this._fetch("/api/login", {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password }),
     });
 
     const cookies = response.headers.get("Set-Cookie");
+    const body = await response.json();
+    if (base !== this.baseURL || epoch !== this.authEpoch) throw new Error("STALE_AUTH_REQUEST");
+
     if (this.isLibreTV) {
       const match = cookies?.match(/(?:^|,\s*)__Host-lt_session=([\w.-]+)/);
       this.nativeCookie = match ? "__Host-lt_session=" + match[1] : "";
       if (!this.nativeCookie && this.nativeTransport?.requestJSON) throw new Error("密码验证成功，但原生网络未收到有效会话 Cookie");
       if (!this.nativeCookie) await this.refreshNativeCookie();
       if (base !== this.baseURL || epoch !== this.authEpoch) throw new Error("STALE_AUTH_REQUEST");
-    } else if (cookies) {
-      // Never persist raw Set-Cookie values in AsyncStorage; record only a secret-free session marker.
+    } else if (body?.ok) {
+      // Record only a secret-free local session hint (never raw Set-Cookie values in AsyncStorage).
       const marker = JSON.stringify({ active: true, baseURL: base, updatedAt: Date.now() });
       const keychain = NativeModules?.OrionSessionCookies;
-      if (typeof keychain?.writeSecureItem === "function") {
-        await keychain.writeSecureItem("orion_sec_legacy_session", marker);
-      } else {
-        await AsyncStorage.setItem("mytv_legacy_session_state", marker);
-      }
-      if (typeof AsyncStorage.removeItem === "function") {
-        await AsyncStorage.removeItem("authCookies");
+      try {
+        if (typeof keychain?.writeSecureItem === "function") {
+          const saved = await keychain.writeSecureItem("orion_sec_legacy_session", marker);
+          if (saved && typeof AsyncStorage.removeItem === "function") {
+            await AsyncStorage.removeItem("authCookies");
+          }
+        } else {
+          await AsyncStorage.setItem("mytv_legacy_session_state", marker);
+          if (typeof AsyncStorage.removeItem === "function") {
+            await AsyncStorage.removeItem("authCookies");
+          }
+        }
+      } catch {
+        // Non-fatal: session validity is always verified against the server.
       }
     }
 
-    return response.json();
+    return body;
   }
 
   async logout(): Promise<{ ok: boolean }> {
     const base = this.baseURL;
-    if (this.isLibreTV) {this.authEpoch++;this.searchSnapshots.clear();this.cancelNativeRequests();}
+    this.authEpoch++;
+    this.searchSnapshots.clear();
+    this.cancelNativeRequests();
     const epoch = this.authEpoch;
     try {
-      const response = await this._fetch("/api/logout", { method: "POST" });
+      const response = await this._fetch("/api/logout", { method: "POST", credentials: "include" });
       return await response.json();
     } finally {
       if (base === this.baseURL && epoch === this.authEpoch) {
@@ -462,16 +544,7 @@ export class API {
           this.invalidateSession(base, epoch);
           await this.waitForPersistence(base, this.authEpoch);
         }
-        const keychain = NativeModules?.OrionSessionCookies;
-        if (typeof keychain?.deleteSecureItem === "function") {
-          await keychain.deleteSecureItem("orion_sec_legacy_session");
-        }
-        if (typeof AsyncStorage.removeItem === "function") {
-          await AsyncStorage.removeItem("mytv_legacy_session_state");
-          await AsyncStorage.removeItem("authCookies");
-        } else {
-          await AsyncStorage.setItem("authCookies", "");
-        }
+        await this.clearLegacySessionHint();
       }
     }
   }

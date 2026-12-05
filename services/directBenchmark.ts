@@ -1,3 +1,16 @@
+/**
+ * 直连测速安全边界说明：
+ * 1. 已实现的 URL 与重定向安全约束（JS safeDirectURL 与 tvOS 原生 OrionDirectProbe 严格一致）：
+ *    - 强制仅允许 https: 协议与 443 端口，拒绝携带凭据、Fragment 或长度 > 4096 的 URL；
+ *    - 拒绝 IPv4/IPv6 字面量（含纯数字 TLD 与 0x 十六进制变体）、单标签主机名及 .local/.lan/.internal 等内网后缀；
+ *    - 拒绝 /orion、/orion/*、/media-proxy、/media-proxy/* 代理路径；
+ *    - 初始请求、每一跳重定向（最多 3 跳 GET/HEAD）及最终响应 URL 均拦截与已配置 api.baseURL 同源的目标地址，
+ *      防止外部片源通过 30x 重定向绕过已配置后端同源隔离。
+ * 2. 尚未闭合的 DNS 解析层边界：
+ *    - JS URL 与系统高层 NSURLSession 无法在 connect() 前审查系统 DNS 返回的 A/AAAA 目标 IP，因此恶意公网域名
+ *      映射私网地址或跨连接 DNS Rebinding 仍未在套接字 IP 层拦截；当前依赖端口 443 标准 ATS TLS 证书校验、
+ *      无凭据 ephemeralSessionConfiguration、重定向剥离敏感头及 <= 256 KiB 采样上限控制风险边界。
+ */
 import { NativeModules, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { storageConfig } from "@/services/storageConfig";
@@ -33,7 +46,7 @@ const AFFINITY_TTL_MS = 12 * 60 * 60 * 1000;
 const native = () => NativeModules.OrionDirectProbe;
 export const directBenchmarkAvailable = () => Platform.isTV && !!native()?.sample && api.isLibreTV;
 
-export function safeDirectURL(raw?: string | null): string | undefined {
+export function safeDirectURL(raw?: string | null, blockedBaseUrl: string = api.baseURL || ""): string | undefined {
   try {
     if (!raw || raw.length > 4096) return;
     const u = new URL(raw);
@@ -45,20 +58,23 @@ export function safeDirectURL(raw?: string | null): string | undefined {
       u.hash ||
       (u.port && u.port !== "443") ||
       !host.includes(".") ||
+      host.startsWith(".") ||
+      host.endsWith(".") ||
+      host.includes("..") ||
       /^[0-9.]+$/.test(host) ||
       /\.[0-9]+$/.test(host) ||
       /(?:^|\.)0x[0-9a-f]+(?:$|\.)/.test(host) ||
       host.includes(":") ||
       /\.(local|localhost|internal|lan|home\.arpa|localdomain|intranet|private|corp)$/.test(host) ||
-      host.endsWith(".") ||
       u.pathname === "/orion" ||
       u.pathname.startsWith("/orion/") ||
-      ["/orion/api/play", "/media-proxy"].includes(u.pathname)
+      u.pathname === "/media-proxy" ||
+      u.pathname.startsWith("/media-proxy/")
     )
       return;
-    if (api.baseURL) {
+    if (blockedBaseUrl) {
       try {
-        const configured = new URL(api.baseURL);
+        const configured = new URL(blockedBaseUrl);
         if (u.origin === configured.origin) return;
       } catch {
         // Ignore malformed configured base URL during pure URL check.
@@ -296,24 +312,51 @@ async function withSlot<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<
 }
 
 let probeSequence = 0;
-async function nativeSample(url: string, manifest: boolean, signal?: AbortSignal): Promise<NativeSample> {
+async function nativeSample(url: string, manifest: boolean, blockedBase: string, signal?: AbortSignal): Promise<NativeSample> {
   if (signal?.aborted) throw Error("PROBE_CANCELLED");
+  if (!safeDirectURL(url, blockedBase)) throw Error("UNSAFE_DIRECT_URL");
   const bridge = native(),
     token = "probe-" + ++probeSequence;
-  if (!bridge?.sampleCancelable || !bridge?.cancelSample) return bridge.sample(url, manifest);
-  const cancel = () => {
+  let result: NativeSample;
+  if (bridge?.sampleCancelableWithOrigin && bridge?.cancelSample) {
+    const cancel = () => {
+      try {
+        bridge.cancelSample(token);
+      } catch {}
+    };
+    const pending = bridge.sampleCancelableWithOrigin(url, manifest, token, blockedBase);
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (signal?.aborted) cancel();
     try {
-      bridge.cancelSample(token);
-    } catch {}
-  };
-  const pending = bridge.sampleCancelable(url, manifest, token);
-  signal?.addEventListener("abort", cancel, { once: true });
-  if (signal?.aborted) cancel();
-  try {
-    return await pending;
-  } finally {
-    signal?.removeEventListener("abort", cancel);
+      result = await pending;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
+  } else if (bridge?.sampleCancelable && bridge?.cancelSample) {
+    const cancel = () => {
+      try {
+        bridge.cancelSample(token);
+      } catch {}
+    };
+    const pending = bridge.sampleCancelable(url, manifest, token);
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (signal?.aborted) cancel();
+    try {
+      result = await pending;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
+  } else if (bridge?.sampleWithOrigin) {
+    result = await bridge.sampleWithOrigin(url, manifest, blockedBase);
+  } else {
+    result = await bridge.sample(url, manifest);
   }
+  // Always re-verify final post-redirect URL against the exact same JS + blockedBase rules.
+  const verifiedFinalUrl = safeDirectURL(result?.url || url, blockedBase);
+  if (!verifiedFinalUrl) {
+    throw Error("UNSAFE_DIRECT_REDIRECT");
+  }
+  return { ...result, url: verifiedFinalUrl };
 }
 
 const inflight = new Map<string, Promise<DirectSample>>();
@@ -336,6 +379,7 @@ export async function benchmarkDirect(
 ): Promise<DirectSample> {
   const cache = session?.memory || memory,
     pending = session?.inflight || inflight;
+  const blockedBase = api.baseURL || "";
   const direct = directEpisode(item, index),
     id = sourceSampleKey(item, index),
     table = storageConfig.scopedKey("orion_direct_speed_table_v1"),
@@ -370,8 +414,9 @@ export async function benchmarkDirect(
         let segment = false;
         for (let depth = 0; depth < 3; depth++) {
           if (signal?.aborted) return { status: "unavailable", at: Date.now() };
-          const response: NativeSample = await nativeSample(url, true, signal);
+          const response: NativeSample = await nativeSample(url, true, blockedBase, signal);
           const parsed = parsePlaylist(response.text || "", response.url || url);
+          if (!safeDirectURL(parsed.url, blockedBase)) throw Error("UNSAFE_PLAYLIST_URL");
           manifestMs += response.elapsedMs;
           resolution = parsed.resolution || resolution;
           url = parsed.url;
@@ -383,7 +428,7 @@ export async function benchmarkDirect(
         if (!segment) throw Error("PLAYLIST_DEPTH");
       }
       if (signal?.aborted) return { status: "unavailable", at: Date.now() };
-      const sample: NativeSample = await nativeSample(url, false, signal);
+      const sample: NativeSample = await nativeSample(url, false, blockedBase, signal);
       if (sample.bytes < 1 || !Number.isFinite(sample.elapsedMs) || sample.elapsedMs <= 0) throw Error("EMPTY_SAMPLE");
       const payloadMs =
         Number.isFinite(sample.transferMs) && sample.transferMs! > 0

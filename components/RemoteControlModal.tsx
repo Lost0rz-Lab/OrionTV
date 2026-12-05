@@ -24,16 +24,19 @@ export const RemoteControlModal: React.FC = () => {
           {pairingUrl ? (
             <QRCode value={pairingUrl} size={200} backgroundColor="white" color="black" />
           ) : (
-            <ThemedText style={styles.statusText}>{error ? `错误: ${error}` : "正在生成临时配对码..."}</ThemedText>
+            <ThemedText style={styles.statusText}>
+              {error ? `错误: ${error}` : "当前二维码已使用或已过期，请点击下方刷新配对码"}
+            </ThemedText>
           )}
         </View>
         {pairingCode ? (
           <View style={styles.pinBadge}>
-            <ThemedText style={styles.pinText}>临时配对码：{pairingCode}（5 分钟内有效）</ThemedText>
+            <ThemedText style={styles.pinText}>一次性配对码：{pairingCode}（5 分钟内有效）</ThemedText>
           </View>
         ) : null}
         <ThemedText style={styles.instructions}>
-          使用手机扫描上方二维码即可直接配对发送文本；或访问 {serverUrl || "局域网地址"} 输入上方 6 位临时配对码。
+          二维码与配对码仅限单次配对并绑定当前页面；局域网内采用 HTTP 传输，请仅在受信任家庭网络中使用。也可访问{" "}
+          {serverUrl || "局域网地址"} 输入上方 6 位配对码。
         </ThemedText>
         <View style={styles.buttonRow}>
           {serverUrl ? (

@@ -50,14 +50,41 @@ export interface LoginCredentials {
   password: string;
 }
 
+export type CredentialStorageStatus =
+  | "ok"
+  | "migrated"
+  | "unsupported"
+  | "read_failed"
+  | "write_failed"
+  | "delete_failed";
+
+export interface CredentialOperationResult {
+  status: CredentialStorageStatus;
+  credentials?: LoginCredentials | null;
+  error?: string;
+}
+
+export type SecureStorageBackend = "keychain" | "web_session" | "unsupported";
+
 type SecureKeychainBridge = {
   readSecureItem?: (key: string) => Promise<string | null>;
   writeSecureItem?: (key: string, value: string) => Promise<boolean>;
   deleteSecureItem?: (key: string) => Promise<boolean>;
 };
 
+let testKeychainBridgeOverride: SecureKeychainBridge | null | undefined = undefined;
+
+export function setKeychainBridgeForTesting(
+  bridge: SecureKeychainBridge | null | undefined
+): void {
+  testKeychainBridgeOverride = bridge;
+}
+
 function getNativeKeychainBridge(): SecureKeychainBridge | undefined {
-  const bridge = NativeModules?.OrionSessionCookies as SecureKeychainBridge | undefined;
+  const bridge =
+    testKeychainBridgeOverride !== undefined
+      ? testKeychainBridgeOverride ?? undefined
+      : (NativeModules?.OrionSessionCookies as SecureKeychainBridge | undefined);
   if (
     bridge &&
     typeof bridge.readSecureItem === "function" &&
@@ -79,6 +106,12 @@ function getWebSessionStorage(): Storage | undefined {
     return undefined;
   }
   return undefined;
+}
+
+function detectSecureBackend(): SecureStorageBackend {
+  if (getNativeKeychainBridge()) return "keychain";
+  if (getWebSessionStorage()) return "web_session";
+  return "unsupported";
 }
 
 // --- Helper ---
@@ -486,27 +519,40 @@ export class SettingsManager {
 }
 
 // --- LegacySessionManager ---
-// Replaces raw Set-Cookie persistence ("authCookies") in AsyncStorage with a secret-free
-// origin-scoped session marker (stored in OS Keychain when available), transparently migrating
-// and scrubbing legacy "authCookies" entries on upgrade without dropping active sessions.
+// Stores ONLY a secret-free, origin-scoped local hint indicating that a legacy server login
+// previously occurred on this baseURL.
+// SECURITY CONTRACT: A local `active: true` hint NEVER proves that the remote server session is
+// still valid; callers (authStore.checkLoginStatus) MUST verify with the server (`api.verifyLegacySession`)
+// to detect expired cookies, server restarts, or revoked sessions.
 export class LegacySessionManager {
-  static async markAuthenticated(baseURL: string): Promise<void> {
-    if (!baseURL) return;
+  static async markAuthenticated(baseURL: string): Promise<CredentialStorageStatus> {
+    if (!baseURL) return "write_failed";
     const payload = JSON.stringify({ active: true, baseURL, updatedAt: Date.now() });
     const keychain = getNativeKeychainBridge();
     try {
       if (keychain?.writeSecureItem) {
-        await keychain.writeSecureItem(STORAGE_KEYS.SECURE_LEGACY_SESSION, payload);
+        const written = await keychain.writeSecureItem(STORAGE_KEYS.SECURE_LEGACY_SESSION, payload);
+        if (written !== true) {
+          return "write_failed";
+        }
       } else {
         await AsyncStorage.setItem(STORAGE_KEYS.LEGACY_SESSION_STATE, payload);
       }
-      await AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_AUTH_COOKIE_KEY);
     } catch (error) {
-      logger.warn("Failed to persist legacy session state:", error);
+      logger.warn("Failed to persist legacy session hint:", error);
+      return "write_failed";
+    }
+
+    try {
+      await AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_AUTH_COOKIE_KEY);
+      return "ok";
+    } catch (error) {
+      logger.warn("Failed to delete legacy raw authCookies entry:", error);
+      return "delete_failed";
     }
   }
 
-  static async hasActiveSession(baseURL: string): Promise<boolean> {
+  static async hasLocalSessionHint(baseURL: string): Promise<boolean> {
     if (!baseURL) return false;
     const keychain = getNativeKeychainBridge();
     try {
@@ -516,46 +562,59 @@ export class LegacySessionManager {
 
       if (rawState) {
         const parsed = JSON.parse(rawState);
-        if (parsed?.active === true && (!parsed.baseURL || parsed.baseURL === baseURL)) {
+        if (parsed?.active === true && parsed.baseURL === baseURL) {
           return true;
         }
       }
 
-      // Lossless one-time upgrade migration: if legacy raw "authCookies" exists, migrate to
-      // secret-free session marker and immediately purge raw cookie value from AsyncStorage.
+      // Upgrade path: if legacy raw "authCookies" exists in AsyncStorage, convert it into a
+      // secret-free local hint ONLY if writing the hint succeeds (never claiming server validity).
       const legacyRawCookie = await AsyncStorage.getItem(STORAGE_KEYS.LEGACY_AUTH_COOKIE_KEY);
       if (typeof legacyRawCookie === "string" && legacyRawCookie.trim().length > 0) {
-        await this.markAuthenticated(baseURL);
-        return true;
+        const status = await this.markAuthenticated(baseURL);
+        return status === "ok" || status === "delete_failed";
       }
     } catch (error) {
-      logger.info("Failed to inspect legacy session state:", error);
+      logger.info("Failed to inspect legacy session hint:", error);
     }
     return false;
   }
 
-  static async clear(): Promise<void> {
+  // Alias preserved for compatibility; returns ONLY the local hint, never authoritative server state.
+  static async hasActiveSession(baseURL: string): Promise<boolean> {
+    return this.hasLocalSessionHint(baseURL);
+  }
+
+  static async clear(): Promise<CredentialStorageStatus> {
     const keychain = getNativeKeychainBridge();
-    try {
-      if (keychain?.deleteSecureItem) {
-        await keychain.deleteSecureItem(STORAGE_KEYS.SECURE_LEGACY_SESSION);
+    let deleteFailed = false;
+    if (keychain?.deleteSecureItem) {
+      try {
+        const removed = await keychain.deleteSecureItem(STORAGE_KEYS.SECURE_LEGACY_SESSION);
+        if (removed === false) deleteFailed = true;
+      } catch (error) {
+        logger.warn("Failed to delete Keychain legacy session hint:", error);
+        deleteFailed = true;
       }
+    }
+    try {
       await Promise.all([
         AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_SESSION_STATE),
         AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_AUTH_COOKIE_KEY),
       ]);
     } catch (error) {
-      logger.warn("Failed to clear legacy session state:", error);
+      logger.warn("Failed to clear AsyncStorage legacy session hint:", error);
+      deleteFailed = true;
     }
+    return deleteFailed ? "delete_failed" : "ok";
   }
 }
 
 // --- LoginCredentialsManager ---
-// Uses native OS Keychain (tvOS Security.framework via OrionSessionCookies) or Web sessionStorage.
-// When no hardware Keychain bridge is present (e.g. non-tvOS RN runtime), passwords are kept only in
-// process memory for runtime 401 session recovery while only the non-secret username hint is stored
-// on disk, and legacy plaintext "mytv_login_credentials" in AsyncStorage is migrated & purged.
+// Explicitly distinguishes `unsupported`, `read_failed`, `write_failed`, `delete_failed`, `migrated`, and `ok`.
+// Never deletes legacy `mytv_login_credentials` or claims `migrated` when secure storage is unsupported or fails to write.
 let memoryCredentials: LoginCredentials | null = null;
+let lastCredentialStatus: CredentialStorageStatus = "ok";
 
 function parseCredentials(raw: string | null | undefined): LoginCredentials | null {
   if (!raw) return null;
@@ -575,114 +634,284 @@ function parseCredentials(raw: string | null | undefined): LoginCredentials | nu
   return null;
 }
 
-export class LoginCredentialsManager {
-  static async get(): Promise<LoginCredentials | null> {
+async function writeToSecureBackend(
+  backend: SecureStorageBackend,
+  payload: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (backend === "keychain") {
+    const keychain = getNativeKeychainBridge();
+    if (!keychain?.writeSecureItem) return { ok: false, error: "KEYCHAIN_UNSUPPORTED" };
     try {
-      const keychain = getNativeKeychainBridge();
-      if (keychain?.readSecureItem) {
-        const secureRaw = await keychain.readSecureItem(STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS);
+      const saved = await keychain.writeSecureItem(STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS, payload);
+      return saved === true ? { ok: true } : { ok: false, error: "KEYCHAIN_WRITE_RETURNED_FALSE" };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "KEYCHAIN_WRITE_REJECTED" };
+    }
+  }
+  if (backend === "web_session") {
+    const webSession = getWebSessionStorage();
+    if (!webSession) return { ok: false, error: "WEB_SESSION_UNSUPPORTED" };
+    try {
+      webSession.setItem(STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS, payload);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "WEB_SESSION_WRITE_FAILED" };
+    }
+  }
+  return { ok: false, error: "SECURE_STORAGE_UNSUPPORTED" };
+}
+
+export class LoginCredentialsManager {
+  static getBackend(): SecureStorageBackend {
+    return detectSecureBackend();
+  }
+
+  static getLastStatus(): CredentialStorageStatus {
+    return lastCredentialStatus;
+  }
+
+  static async getWithStatus(): Promise<CredentialOperationResult> {
+    const backend = detectSecureBackend();
+
+    if (backend === "keychain") {
+      const keychain = getNativeKeychainBridge()!;
+      let secureRaw: string | null = null;
+      try {
+        secureRaw = (await keychain.readSecureItem!(STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS)) ?? null;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "KEYCHAIN_READ_FAILED";
+        logger.warn("Keychain credential read failed:", message);
+        lastCredentialStatus = "read_failed";
+        return { status: "read_failed", credentials: null, error: message };
+      }
+
+      if (secureRaw !== null) {
         const secureCreds = parseCredentials(secureRaw);
-        if (secureCreds) {
-          memoryCredentials = secureCreds;
-          return { ...secureCreds };
+        if (!secureCreds) {
+          lastCredentialStatus = "read_failed";
+          return { status: "read_failed", credentials: null, error: "CORRUPT_KEYCHAIN_CREDENTIALS" };
         }
-      }
-
-      const webSession = getWebSessionStorage();
-      if (webSession) {
-        const webCreds = parseCredentials(webSession.getItem(STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS));
-        if (webCreds) {
-          memoryCredentials = webCreds;
-          return { ...webCreds };
+        memoryCredentials = { ...secureCreds };
+        try {
+          const leftover = await AsyncStorage.getItem(STORAGE_KEYS.LEGACY_LOGIN_CREDENTIALS);
+          if (leftover !== null) {
+            await AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_LOGIN_CREDENTIALS);
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "LEGACY_DELETE_FAILED";
+          lastCredentialStatus = "delete_failed";
+          return { status: "delete_failed", credentials: { ...secureCreds }, error: message };
         }
+        lastCredentialStatus = "ok";
+        return { status: "ok", credentials: { ...secureCreds } };
       }
+    } else if (backend === "web_session") {
+      const webSession = getWebSessionStorage()!;
+      try {
+        const raw = webSession.getItem(STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS);
+        if (raw !== null) {
+          const webCreds = parseCredentials(raw);
+          if (!webCreds) {
+            lastCredentialStatus = "read_failed";
+            return { status: "read_failed", credentials: null, error: "CORRUPT_WEB_SESSION_CREDENTIALS" };
+          }
+          memoryCredentials = { ...webCreds };
+          lastCredentialStatus = "ok";
+          return { status: "ok", credentials: { ...webCreds } };
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "WEB_SESSION_READ_FAILED";
+        lastCredentialStatus = "read_failed";
+        return { status: "read_failed", credentials: null, error: message };
+      }
+    }
 
-      // Check and migrate legacy plaintext AsyncStorage credentials once on upgrade.
-      const legacyRaw = await AsyncStorage.getItem(STORAGE_KEYS.LEGACY_LOGIN_CREDENTIALS);
+    let legacyRaw: string | null = null;
+    try {
+      legacyRaw = await AsyncStorage.getItem(STORAGE_KEYS.LEGACY_LOGIN_CREDENTIALS);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "LEGACY_READ_FAILED";
+      logger.warn("Failed to read legacy credentials:", message);
+      lastCredentialStatus = "read_failed";
+      return { status: "read_failed", credentials: null, error: message };
+    }
+
+    if (legacyRaw !== null) {
       const legacyCreds = parseCredentials(legacyRaw);
-      if (legacyCreds) {
-        await this.save(legacyCreds);
-        return { ...legacyCreds };
-      }
-      if (legacyRaw !== null) {
-        await AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_LOGIN_CREDENTIALS);
+      if (!legacyCreds) {
+        lastCredentialStatus = "read_failed";
+        return { status: "read_failed", credentials: null, error: "CORRUPT_LEGACY_CREDENTIALS" };
       }
 
-      if (memoryCredentials) {
-        return { ...memoryCredentials };
+      if (backend === "unsupported") {
+        memoryCredentials = { ...legacyCreds };
+        lastCredentialStatus = "unsupported";
+        return {
+          status: "unsupported",
+          credentials: { ...legacyCreds },
+          error: "SECURE_STORAGE_UNSUPPORTED",
+        };
       }
 
+      const writeOutcome = await writeToSecureBackend(backend, JSON.stringify(legacyCreds));
+      if (!writeOutcome.ok) {
+        memoryCredentials = { ...legacyCreds };
+        logger.error("Refusing to purge legacy credentials after secure write failure:", writeOutcome.error);
+        lastCredentialStatus = "write_failed";
+        return {
+          status: "write_failed",
+          credentials: { ...legacyCreds },
+          error: writeOutcome.error,
+        };
+      }
+
+      try {
+        await Promise.all([
+          AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_LOGIN_CREDENTIALS),
+          AsyncStorage.removeItem(STORAGE_KEYS.LOGIN_USERNAME_HINT),
+        ]);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "LEGACY_DELETE_FAILED";
+        memoryCredentials = { ...legacyCreds };
+        lastCredentialStatus = "delete_failed";
+        return {
+          status: "delete_failed",
+          credentials: { ...legacyCreds },
+          error: message,
+        };
+      }
+
+      memoryCredentials = { ...legacyCreds };
+      lastCredentialStatus = "migrated";
+      return { status: "migrated", credentials: { ...legacyCreds } };
+    }
+
+    if (memoryCredentials) {
+      const status: CredentialStorageStatus = backend === "unsupported" ? "unsupported" : "ok";
+      lastCredentialStatus = status;
+      return { status, credentials: { ...memoryCredentials } };
+    }
+
+    try {
       const usernameHint = await AsyncStorage.getItem(STORAGE_KEYS.LOGIN_USERNAME_HINT);
       if (typeof usernameHint === "string" && usernameHint.trim()) {
-        return { username: usernameHint, password: "" };
+        const status: CredentialStorageStatus = backend === "unsupported" ? "unsupported" : "ok";
+        lastCredentialStatus = status;
+        return { status, credentials: { username: usernameHint, password: "" } };
       }
-      return null;
-    } catch (error) {
-      logger.info("Failed to get login credentials:", error);
-      return null;
+    } catch {
+      // Ignore optional hint read error.
     }
+
+    const idleStatus: CredentialStorageStatus = backend === "unsupported" ? "unsupported" : "ok";
+    lastCredentialStatus = idleStatus;
+    return { status: idleStatus, credentials: null };
   }
 
-  static async save(credentials: LoginCredentials): Promise<void> {
-    try {
-      const sanitized: LoginCredentials = {
-        username: credentials.username || "",
-        password: credentials.password || "",
-      };
+  static async get(): Promise<LoginCredentials | null> {
+    const res = await this.getWithStatus();
+    return res.credentials ?? null;
+  }
+
+  static async saveWithStatus(credentials: LoginCredentials): Promise<CredentialOperationResult> {
+    const sanitized: LoginCredentials = {
+      username: credentials.username || "",
+      password: credentials.password || "",
+    };
+    const backend = detectSecureBackend();
+
+    if (backend === "unsupported") {
       memoryCredentials = { ...sanitized };
-
-      const keychain = getNativeKeychainBridge();
-      if (keychain?.writeSecureItem) {
-        const saved = await keychain.writeSecureItem(
-          STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS,
-          JSON.stringify(sanitized)
-        );
-        if (saved) {
-          await Promise.all([
-            AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_LOGIN_CREDENTIALS),
-            AsyncStorage.removeItem(STORAGE_KEYS.LOGIN_USERNAME_HINT),
-          ]);
-          return;
+      try {
+        if (sanitized.username) {
+          await AsyncStorage.setItem(STORAGE_KEYS.LOGIN_USERNAME_HINT, sanitized.username);
+        } else {
+          await AsyncStorage.removeItem(STORAGE_KEYS.LOGIN_USERNAME_HINT);
         }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "HINT_WRITE_FAILED";
+        lastCredentialStatus = "write_failed";
+        return { status: "write_failed", error: message };
       }
-
-      const webSession = getWebSessionStorage();
-      if (webSession) {
-        webSession.setItem(STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS, JSON.stringify(sanitized));
-        await AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_LOGIN_CREDENTIALS);
-        return;
-      }
-
-      // Fallback when no OS Keychain is present: never write plaintext password to AsyncStorage;
-      // persist only the non-sensitive username hint and purge legacy plaintext credentials.
-      if (sanitized.username) {
-        await AsyncStorage.setItem(STORAGE_KEYS.LOGIN_USERNAME_HINT, sanitized.username);
-      } else {
-        await AsyncStorage.removeItem(STORAGE_KEYS.LOGIN_USERNAME_HINT);
-      }
-      await AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_LOGIN_CREDENTIALS);
-    } catch (error) {
-      logger.error("Failed to save login credentials:", error);
+      lastCredentialStatus = "unsupported";
+      return { status: "unsupported", credentials: { ...sanitized } };
     }
-  }
 
-  static async clear(): Promise<void> {
-    memoryCredentials = null;
+    const writeOutcome = await writeToSecureBackend(backend, JSON.stringify(sanitized));
+    if (!writeOutcome.ok) {
+      logger.error("Failed to write credentials to secure storage:", writeOutcome.error);
+      lastCredentialStatus = "write_failed";
+      return { status: "write_failed", error: writeOutcome.error };
+    }
+
+    memoryCredentials = { ...sanitized };
     try {
-      const keychain = getNativeKeychainBridge();
-      if (keychain?.deleteSecureItem) {
-        await keychain.deleteSecureItem(STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS);
-      }
-      const webSession = getWebSessionStorage();
-      if (webSession) {
-        webSession.removeItem(STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS);
-      }
       await Promise.all([
         AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_LOGIN_CREDENTIALS),
         AsyncStorage.removeItem(STORAGE_KEYS.LOGIN_USERNAME_HINT),
       ]);
     } catch (error) {
-      logger.error("Failed to clear login credentials:", error);
+      const message = error instanceof Error ? error.message : "LEGACY_CLEANUP_DELETE_FAILED";
+      lastCredentialStatus = "delete_failed";
+      return { status: "delete_failed", credentials: { ...sanitized }, error: message };
     }
+
+    lastCredentialStatus = "ok";
+    return { status: "ok", credentials: { ...sanitized } };
+  }
+
+  static async save(credentials: LoginCredentials): Promise<void> {
+    await this.saveWithStatus(credentials);
+  }
+
+  static async clearWithStatus(): Promise<CredentialOperationResult> {
+    memoryCredentials = null;
+    const backend = detectSecureBackend();
+    let deleteFailed = false;
+    let firstError: string | undefined;
+
+    if (backend === "keychain") {
+      const keychain = getNativeKeychainBridge()!;
+      try {
+        const deleted = await keychain.deleteSecureItem!(STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS);
+        if (deleted === false) {
+          deleteFailed = true;
+          firstError = "KEYCHAIN_DELETE_RETURNED_FALSE";
+        }
+      } catch (error) {
+        deleteFailed = true;
+        firstError = error instanceof Error ? error.message : "KEYCHAIN_DELETE_REJECTED";
+      }
+    } else if (backend === "web_session") {
+      const webSession = getWebSessionStorage()!;
+      try {
+        webSession.removeItem(STORAGE_KEYS.SECURE_LOGIN_CREDENTIALS);
+      } catch (error) {
+        deleteFailed = true;
+        firstError = error instanceof Error ? error.message : "WEB_SESSION_DELETE_FAILED";
+      }
+    }
+
+    try {
+      await Promise.all([
+        AsyncStorage.removeItem(STORAGE_KEYS.LEGACY_LOGIN_CREDENTIALS),
+        AsyncStorage.removeItem(STORAGE_KEYS.LOGIN_USERNAME_HINT),
+      ]);
+    } catch (error) {
+      deleteFailed = true;
+      firstError = firstError ?? (error instanceof Error ? error.message : "ASYNC_STORAGE_DELETE_FAILED");
+    }
+
+    const status: CredentialStorageStatus = deleteFailed
+      ? "delete_failed"
+      : backend === "unsupported"
+        ? "unsupported"
+        : "ok";
+    lastCredentialStatus = status;
+    return { status, credentials: null, error: firstError };
+  }
+
+  static async clear(): Promise<void> {
+    await this.clearWithStatus();
   }
 }

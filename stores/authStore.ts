@@ -22,14 +22,17 @@ interface AuthState {
 }
 
 // 并发去重：多个请求同时 401 时只触发一次自动登录
-let restorePromise: Promise<void> | null = null;
+let restoreContext: { base: string; generation: number; promise: Promise<void> } | null = null;
 let authGeneration = 0;
 let manualLogin = false;
 let verifiedBase = "";
 let observedBase = "";
 let sessionCheck: { base: string; generation: number; promise: Promise<void> } | null = null;
 
-async function hasLegacyAuthSession(baseURL: string): Promise<boolean> {
+async function hasLocalLegacyHint(baseURL: string): Promise<boolean> {
+  if (typeof LegacySessionManager?.hasLocalSessionHint === "function") {
+    return LegacySessionManager.hasLocalSessionHint(baseURL);
+  }
   if (typeof LegacySessionManager?.hasActiveSession === "function") {
     return LegacySessionManager.hasActiveSession(baseURL);
   }
@@ -43,6 +46,12 @@ async function clearLegacyAuthSession(): Promise<void> {
     return;
   }
   await AsyncStorage.removeItem?.("authCookies");
+}
+
+async function clearSavedLoginCredentials(): Promise<void> {
+  if (typeof LoginCredentialsManager?.clear === "function") {
+    await LoginCredentialsManager.clear();
+  }
 }
 
 const useAuthStore = create<AuthState>((set, get) => ({
@@ -93,11 +102,13 @@ const useAuthStore = create<AuthState>((set, get) => ({
       observedBase = api.baseURL;
       authGeneration++;
       verifiedBase = "";
+      restoreContext = null;
+      sessionCheck = null;
       set({ isLoggedIn: false, isLoginModalVisible: false });
     }
     if (manualLogin) return;
     const generation = authGeneration;
-    if (api.isLibreTV && apiBaseUrl === verifiedBase && get().isLoggedIn) return;
+    if (apiBaseUrl && apiBaseUrl === verifiedBase && get().isLoggedIn) return;
     if (!apiBaseUrl) {
       set({ isLoggedIn: false, isLoginModalVisible: false });
       return;
@@ -120,10 +131,16 @@ const useAuthStore = create<AuthState>((set, get) => ({
         serverConfig = useSettingsStore.getState().serverConfig;
       }
 
-      if (manualLogin || generation !== authGeneration) return;
+      if (manualLogin || generation !== authGeneration || api.baseURL !== apiBaseUrl) return;
       if (!serverConfig?.StorageType) {
         Toast.show({ type: "error", text1: "请检查网络或者服务器地址是否可用" });
         return;
+      }
+
+      const base = apiBaseUrl;
+      const current = () => !manualLogin && authGeneration === generation && api.baseURL === base;
+      if (sessionCheck?.base === base && sessionCheck.generation === generation) {
+        return sessionCheck.promise;
       }
 
       if (api.isLibreTV) {
@@ -132,10 +149,6 @@ const useAuthStore = create<AuthState>((set, get) => ({
           Toast.show({ type: "error", text1: "LibreTV API 版本不兼容" });
           return;
         }
-        if (manualLogin || generation !== authGeneration || api.baseURL !== apiBaseUrl) return;
-        const base = apiBaseUrl;
-        if (sessionCheck?.base === base && sessionCheck.generation === generation) return sessionCheck.promise;
-        const current = () => !manualLogin && authGeneration === generation && api.baseURL === base;
         const promise = (async () => {
           try {
             const session = await api.getSession();
@@ -160,23 +173,52 @@ const useAuthStore = create<AuthState>((set, get) => ({
         return;
       }
 
-      const sessionActive = await hasLegacyAuthSession(apiBaseUrl);
-      if (!sessionActive) {
-        if (serverConfig && serverConfig.StorageType === "localstorage") {
-          const loginResult = await api.login().catch(() => {
-            set({ isLoggedIn: false, isLoginModalVisible: true });
-          });
-          if (loginResult && loginResult.ok) {
-            set({ isLoggedIn: true });
+      // Non-LibreTV backend: NEVER treat local LegacySessionManager hint alone as proof of a live
+      // server session. Always verify against the server to catch expired cookies or server restarts.
+      const promise = (async () => {
+        const localHint = await hasLocalLegacyHint(base);
+        if (!current()) return;
+
+        if (localHint || serverConfig!.StorageType === "localstorage") {
+          const serverValid = await api.verifyLegacySession(serverConfig!.StorageType);
+          if (!current()) return;
+          if (serverValid) {
+            if (!localHint && typeof LegacySessionManager?.markAuthenticated === "function") {
+              await LegacySessionManager.markAuthenticated(base);
+            }
+            if (!current()) return;
+            verifiedBase = base;
+            set({ isLoggedIn: true, isLoginModalVisible: false });
+            return;
           }
-        } else {
-          await get().restoreSession();
+          // Server rejected cookie/session: clear stale local hint and attempt recovery.
+          await clearLegacyAuthSession();
+          if (!current()) return;
         }
-      } else {
-        set({ isLoggedIn: true, isLoginModalVisible: false });
+
+        if (serverConfig!.StorageType === "localstorage") {
+          const loginResult = await api.login().catch(() => null);
+          if (!current()) return;
+          if (loginResult && loginResult.ok) {
+            verifiedBase = base;
+            set({ isLoggedIn: true, isLoginModalVisible: false });
+            return;
+          }
+        }
+
+        await get().restoreSession();
+      })();
+
+      sessionCheck = { base, generation, promise };
+      try {
+        await promise;
+      } finally {
+        if (sessionCheck?.promise === promise) sessionCheck = null;
       }
     } catch (error) {
+      if (manualLogin || generation !== authGeneration || api.baseURL !== apiBaseUrl) return;
       logger.error("Failed to check login status:", error);
+      verifiedBase = "";
       if (error instanceof Error && error.message === "UNAUTHORIZED") {
         await get().restoreSession();
       } else {
@@ -193,40 +235,73 @@ const useAuthStore = create<AuthState>((set, get) => ({
       set({ isLoggedIn: false, isLoginModalVisible: true });
       return;
     }
-    if (!restorePromise) {
-      restorePromise = (async () => {
-        const creds = await LoginCredentialsManager.get();
-        if (!creds || !creds.username || !creds.password) {
-          set({ isLoggedIn: false, isLoginModalVisible: true });
-          return;
-        }
-        try {
-          const result = await api.login(creds.username, creds.password);
-          if (result && result.ok) {
-            set({ isLoggedIn: true, isLoginModalVisible: false });
-          } else {
-            throw new Error("UNAUTHORIZED");
-          }
-        } catch (error) {
-          logger.warn("restoreSession auto-login failed, showing login modal.", error);
-          await clearLegacyAuthSession();
-          set({ isLoggedIn: false, isLoginModalVisible: true });
-        }
-      })().finally(() => {
-        restorePromise = null;
-      });
+
+    const base = api.baseURL;
+    if (!base || manualLogin) return;
+    if (observedBase !== base) {
+      observedBase = base;
+      authGeneration++;
+      verifiedBase = "";
     }
-    return restorePromise;
+    const generation = authGeneration;
+    const current = () => !manualLogin && api.baseURL === base && authGeneration === generation;
+
+    if (restoreContext?.base === base && restoreContext.generation === generation) {
+      return restoreContext.promise;
+    }
+
+    const promise = (async () => {
+      const serverConfig = useSettingsStore.getState().serverConfig;
+      const passwordOnly = serverConfig?.StorageType === "localstorage";
+      const creds = await LoginCredentialsManager.get();
+      if (!current()) return;
+
+      if (!creds || !creds.password || (!passwordOnly && !creds.username)) {
+        await clearLegacyAuthSession();
+        if (!current()) return;
+        verifiedBase = "";
+        set({ isLoggedIn: false, isLoginModalVisible: true });
+        return;
+      }
+
+      try {
+        const result = await api.login(passwordOnly ? undefined : creds.username, creds.password);
+        if (!current()) return;
+        if (result && result.ok) {
+          verifiedBase = base;
+          set({ isLoggedIn: true, isLoginModalVisible: false });
+        } else {
+          throw new Error("UNAUTHORIZED");
+        }
+      } catch (error) {
+        if (!current()) return;
+        logger.warn("restoreSession auto-login failed, showing login modal.", error);
+        verifiedBase = "";
+        await clearLegacyAuthSession();
+        if (!current()) return;
+        set({ isLoggedIn: false, isLoginModalVisible: true });
+      }
+    })().finally(() => {
+      if (restoreContext?.promise === promise) {
+        restoreContext = null;
+      }
+    });
+
+    restoreContext = { base, generation, promise };
+    return promise;
   },
   logout: async () => {
     const base = api.baseURL,
       generation = ++authGeneration;
     verifiedBase = "";
+    restoreContext = null;
+    sessionCheck = null;
     try {
       await api.logout();
     } catch (error) {
       logger.error("Failed to logout:", error);
     } finally {
+      await Promise.all([clearLegacyAuthSession(), clearSavedLoginCredentials()]);
       if (base === api.baseURL && generation === authGeneration) {
         if (api.isLibreTV) storageConfig.setScope(base + ":anonymous");
         set({ isLoggedIn: false, isLoginModalVisible: true });
@@ -236,8 +311,9 @@ const useAuthStore = create<AuthState>((set, get) => ({
 }));
 
 api.setSessionRestorer(async () => {
+  const baseBefore = api.baseURL;
   await useAuthStore.getState().restoreSession();
-  return useAuthStore.getState().isLoggedIn;
+  return api.baseURL === baseBefore && useAuthStore.getState().isLoggedIn;
 });
 
 export default useAuthStore;

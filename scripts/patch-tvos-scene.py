@@ -392,6 +392,42 @@ static BOOL OrionValidSecureKey(NSString *key)
       [key rangeOfString:@"^orion_sec_[A-Za-z0-9_.:-]+$" options:NSRegularExpressionSearch].location != NSNotFound;
 }
 
+static NSString *OrionCopySecureRandomHex(NSInteger count)
+{
+  if (count < 1 || count > 256) return nil;
+  NSMutableData *buffer = [NSMutableData dataWithLength:(NSUInteger)count];
+  if (!buffer) return nil;
+  int rc = SecRandomCopyBytes(kSecRandomDefault, (size_t)count, buffer.mutableBytes);
+  if (rc != errSecSuccess) {
+    [buffer resetBytesInRange:NSMakeRange(0, buffer.length)];
+    return nil;
+  }
+  const uint8_t *raw = (const uint8_t *)buffer.bytes;
+  NSMutableString *hex = [NSMutableString stringWithCapacity:(NSUInteger)count * 2];
+  for (NSInteger i = 0; i < count; i++) {
+    [hex appendFormat:@"%02x", raw[i]];
+  }
+  [buffer resetBytesInRange:NSMakeRange(0, buffer.length)];
+  return hex;
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(NSString *, randomBytesHexSync:(nonnull NSNumber *)count)
+{
+  return OrionCopySecureRandomHex(count.integerValue);
+}
+
+RCT_EXPORT_METHOD(randomBytesHex:(NSInteger)count
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSString *hex = OrionCopySecureRandomHex(count);
+  if (!hex.length) {
+    reject(@"ORION_CSPRNG_FAILED", @"SecRandomCopyBytes failed", nil);
+    return;
+  }
+  resolve(hex);
+}
+
 RCT_EXPORT_METHOD(readSecureItem:(NSString *)key
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
@@ -414,12 +450,16 @@ RCT_EXPORT_METHOD(readSecureItem:(NSString *)key
     return;
   }
   if (status != errSecSuccess || !item) {
-    reject(@"ORION_KEYCHAIN_READ", @"Keychain read failed", nil);
+    reject(@"ORION_KEYCHAIN_READ", [NSString stringWithFormat:@"Keychain read failed (%d)", (int)status], nil);
     return;
   }
   NSData *data = (__bridge_transfer NSData *)item;
   NSString *value = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-  resolve(value ?: [NSNull null]);
+  if (!value) {
+    reject(@"ORION_KEYCHAIN_CORRUPT", @"Stored Keychain item is not valid UTF-8", nil);
+    return;
+  }
+  resolve(value);
 }
 
 RCT_EXPORT_METHOD(writeSecureItem:(NSString *)key
@@ -451,7 +491,11 @@ RCT_EXPORT_METHOD(writeSecureItem:(NSString *)key
     [addQuery addEntriesFromDictionary:attributes];
     status = SecItemAdd((__bridge CFDictionaryRef)addQuery, NULL);
   }
-  resolve(@(status == errSecSuccess));
+  if (status != errSecSuccess) {
+    reject(@"ORION_KEYCHAIN_WRITE", [NSString stringWithFormat:@"Keychain write failed (%d)", (int)status], nil);
+    return;
+  }
+  resolve(@YES);
 }
 
 RCT_EXPORT_METHOD(deleteSecureItem:(NSString *)key
@@ -468,7 +512,11 @@ RCT_EXPORT_METHOD(deleteSecureItem:(NSString *)key
     (__bridge id)kSecAttrAccount: key,
   };
   OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
-  resolve(@(status == errSecSuccess || status == errSecItemNotFound));
+  if (status != errSecSuccess && status != errSecItemNotFound) {
+    reject(@"ORION_KEYCHAIN_DELETE", [NSString stringWithFormat:@"Keychain delete failed (%d)", (int)status], nil);
+    return;
+  }
+  resolve(@YES);
 }
 
 #if TARGET_OS_SIMULATOR
@@ -600,7 +648,7 @@ static void OrionRunMediaFixture(NSString *base, NSString *cookie, void (^comple
 @implementation AppDelegate""".replace("__ORION_APP_VERSION__", app_version)
 
 if "@interface OrionSessionCookies" in app:
-    if "readSecureItem:" not in app:
+    if "randomBytesHexSync:" not in app or "ORION_KEYCHAIN_WRITE" not in app:
         app = re.sub(
             r"#if TARGET_OS_TV\n.*?\n#endif\n\n@implementation AppDelegate",
             lambda _m: bridge_block,

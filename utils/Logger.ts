@@ -16,19 +16,21 @@ interface LoggerOptions {
 }
 
 const SENSITIVE_KEY_PATTERN =
-  /^(?:password|passwd|pwd|secret|cookie|cookies|set-cookie|authcookies|sessioncookie|token|pair|pairing|pairingurl|pairingcode|authorization|x-orion-token|api[_-]?key|access[_-]?token)$/i;
+  /^(?:password|passwd|pwd|secret|cookie|cookies|set-cookie|authcookies|sessioncookie|orion_remote_session|token|sessiontoken|session_token|pairingtoken|pairing_token|qrtoken|qr_token|pair|pairing|pairingurl|pairing_url|pairingcode|pairing_code|pincode|pin_code|authorization|bearer|x-orion-token|x-orion-remote-session|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token)$/i;
 
 const SENSITIVE_QUERY_PARAM_PATTERN =
-  /([?&](?:password|passwd|pwd|secret|cookie|session|token|pair|pairing|key|ticket|auth|sig|signature|access_token)=)[^&#\s"'<>]*/gi;
+  /([?&](?:password|passwd|pwd|secret|cookie|session|sessionToken|session_token|token|pair|pairing|pairingToken|pairing_token|qrToken|qr_token|pairingCode|pairing_code|pinCode|pin_code|key|ticket|auth|sig|signature|access_token|refresh_token)=)[^&#\s"'<>]*/gi;
 
 const COOKIE_VALUE_PATTERN =
-  /((?:__Host-lt_session|session|auth|token)\s*=\s*)[A-Za-z0-9_./+=-]+/gi;
+  /((?:__Host-lt_session|orion_remote_session|sessionToken|pairingToken|qrToken|session|auth|token)\s*=\s*)[A-Za-z0-9_./+=-]+/gi;
 
 const HEADER_SECRET_PATTERN =
-  /((?:Set-Cookie|Cookie|Authorization|X-Orion-Token)\s*:\s*)[^\r\n,;]+/gi;
+  /((?:Set-Cookie|Cookie|Authorization|X-Orion-Remote-Session|X-Orion-Token)\s*:\s*)[^\r\n,;]+/gi;
+
+const BEARER_TOKEN_PATTERN = /\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi;
 
 const JSON_SECRET_PATTERN =
-  /("(?:password|passwd|pwd|secret|cookie|sessionCookie|authCookies|token|pair|pairingUrl)"\s*:\s*)"[^"]*"/gi;
+  /(['"](?:password|passwd|pwd|secret|cookie|sessionCookie|authCookies|orion_remote_session|token|sessionToken|session_token|pairingToken|pairing_token|qrToken|qr_token|pair|pairingUrl|pairingCode|pinCode|authorization|x-orion-remote-session|x-orion-token|accessToken|access_token|refreshToken|refresh_token)['"]\s*:\s*)(['"])[^'"]*\2/gi;
 
 const URL_IN_TEXT_PATTERN = /https?:\/\/[^\s"'<>)+]+/gi;
 
@@ -70,8 +72,9 @@ export function redactUrlForLog(rawUrl: string): string {
 export function redactSensitiveString(input: string): string {
   if (!input) return input;
   return input
-    .replace(JSON_SECRET_PATTERN, '$1"[REDACTED]"')
+    .replace(JSON_SECRET_PATTERN, "$1$2[REDACTED]$2")
     .replace(HEADER_SECRET_PATTERN, "$1[REDACTED]")
+    .replace(BEARER_TOKEN_PATTERN, "$1[REDACTED]")
     .replace(COOKIE_VALUE_PATTERN, "$1[REDACTED]")
     .replace(SENSITIVE_QUERY_PARAM_PATTERN, "$1[REDACTED]")
     .replace(URL_IN_TEXT_PATTERN, (matched) => redactUrlForLog(matched));
@@ -84,7 +87,7 @@ export function sanitizeLogArg(value: unknown, depth = 0): unknown {
   if (value instanceof Error) {
     return `${value.name}: ${redactSensitiveString(value.message)}`;
   }
-  if (depth >= 4) return "[Object]";
+  if (depth >= 4) return "[REDACTED_OBJECT]";
   if (Array.isArray(value)) {
     return value.slice(0, 20).map((item) => sanitizeLogArg(item, depth + 1));
   }
@@ -99,7 +102,7 @@ export function sanitizeLogArg(value: unknown, depth = 0): unknown {
     }
     return out;
   }
-  return String(value);
+  return redactSensitiveString(String(value));
 }
 
 class LoggerClass {

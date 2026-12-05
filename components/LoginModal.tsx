@@ -105,7 +105,13 @@ const LoginModal = () => {
         if (!result.ok) throw new Error("服务器未确认登录");
         await checkLoginStatus(apiBaseUrl);
         if (!useAuthStore.getState().isLoggedIn) throw new Error("会话验证失败，请重试");
-        await LoginCredentialsManager.save({ username, password });
+        const saveOutcome =
+          typeof LoginCredentialsManager.saveWithStatus === "function"
+            ? await LoginCredentialsManager.saveWithStatus({ username, password })
+            : { status: "ok" as const };
+        if (saveOutcome.status === "write_failed") {
+          Toast.show({ type: "error", text1: "登录成功，但安全凭据保存失败，重启后可能需要重新登录" });
+        }
       }
       hideLoginModal();
       setIsModalReady(false);
